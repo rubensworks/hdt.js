@@ -79,6 +79,30 @@ for await (const quads of document.searchTripleBatches(subject, predicate, objec
 }
 ```
 
+### Searching bindings
+
+Instead of quads, [RDF/JS bindings](https://rdf.js.org/query-spec/#bindings-interface) can be produced for the variables of a pattern,
+via a given bindings factory, such as the one of [Comunica](https://comunica.dev/).
+This avoids creating terms for the non-variable positions of the pattern.
+
+```typescript
+import { BindingsFactory } from '@comunica/utils-bindings-factory';
+
+const bindingsFactory = new BindingsFactory(DF);
+for await (const bindings of document.searchBindings(
+  bindingsFactory,
+  DF.variable('s'),
+  DF.namedNode('http://example.org/p'),
+  DF.variable('o'),
+)) {
+  console.log(bindings.get('s'), bindings.get('o'));
+}
+```
+
+Undefined and `null` terms are wildcards that are not bound.
+Repeated variables are bound once, and only match equal terms.
+Bindings can also be consumed in batches via `searchBindingBatches`.
+
 ### Counting triples
 
 ```typescript

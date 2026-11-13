@@ -356,15 +356,93 @@ export class HdtDocument {
    * Search triples matching the given pattern, produced in batches.
    * Variables and undefined terms are wildcards.
    */
-  public async* searchTripleBatches(
+  public searchTripleBatches(
     subject?: RDF.Term | null,
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     options: ISearchTriplesOptions = {},
   ): AsyncGenerator<RDF.Quad[]> {
-    const patterns = await this.toIdPatterns(subject, predicate, object);
     const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    const direct = patterns.length === 1 && !repeated;
+    return this.searchMaterialized(subject, predicate, object, options, repeated, (batch) => {
+      const quads = this.materializeSteps(batch);
+      if (!repeated) {
+        return quads;
+      }
+      return HdtDocument.mapSteps(quads, all => all
+        .filter(quad => HdtDocument.matchesRepeatedVariables(quad, subject, predicate, object)));
+    });
+  }
+
+  /**
+   * Search bindings for the variables in the given pattern, produced in batches.
+   * Undefined terms are wildcards that are not bound.
+   * @param bindingsFactory Factory for bindings.
+   * @param subject Subject term or variable.
+   * @param predicate Predicate term or variable.
+   * @param object Object term or variable.
+   * @param options Search options.
+   */
+  public searchBindingBatches(
+    bindingsFactory: RDF.BindingsFactory,
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    options: ISearchTriplesOptions = {},
+  ): AsyncGenerator<RDF.Bindings[]> {
+    const variables = [ subject, predicate, object ]
+      .map(term => term?.termType === 'Variable' ? term : undefined);
+    const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
+    return this.searchMaterialized(
+      subject,
+      predicate,
+      object,
+      options,
+      repeated,
+      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables),
+    );
+  }
+
+  /**
+   * Search bindings for the variables in the given pattern.
+   * Undefined terms are wildcards that are not bound.
+   * @param bindingsFactory Factory for bindings.
+   * @param subject Subject term or variable.
+   * @param predicate Predicate term or variable.
+   * @param object Object term or variable.
+   * @param options Search options.
+   */
+  public async* searchBindings(
+    bindingsFactory: RDF.BindingsFactory,
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    options: ISearchTriplesOptions = {},
+  ): AsyncGenerator<RDF.Bindings> {
+    for await (const bindings of this.searchBindingBatches(bindingsFactory, subject, predicate, object, options)) {
+      yield* bindings;
+    }
+  }
+
+  /**
+   * Search a pattern of terms, and materialize the resulting batches of ids.
+   * @param subject Subject term.
+   * @param predicate Predicate term.
+   * @param object Object term.
+   * @param options Search options.
+   * @param filtering If materialization may filter out results,
+   * in which case offsets and limits are applied afterwards.
+   * @param materialize Materializes a batch of ids.
+   */
+  protected async* searchMaterialized<T>(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    options: ISearchTriplesOptions,
+    filtering: boolean,
+    materialize: (batch: ITripleIdBatch) => Steps<T[]>,
+  ): AsyncGenerator<T[]> {
+    const patterns = await this.toIdPatterns(subject, predicate, object);
+    const direct = patterns.length === 1 && !filtering;
     let skip = direct ? 0 : options.offset ?? 0;
     let remaining = direct ? Number.POSITIVE_INFINITY : options.limit ?? Number.POSITIVE_INFINITY;
     const searchOptions = {
@@ -378,34 +456,38 @@ export class HdtDocument {
           await step;
           continue;
         }
-        let quads: RDF.Quad[];
-        const materializing = this.materializeSteps(step);
+        // Avoid the overhead of awaiting if nothing must be loaded
+        const materializing = materialize(step);
         let materialized = materializing.next();
         while (!materialized.done) {
           await materialized.value;
           materialized = materializing.next();
         }
-        quads = materialized.value;
-        if (repeated) {
-          quads = quads.filter(quad => HdtDocument.matchesRepeatedVariables(quad, subject, predicate, object));
-        }
+        let items = materialized.value;
         if (skip > 0) {
-          const skipped = Math.min(skip, quads.length);
-          quads = quads.slice(skipped);
+          const skipped = Math.min(skip, items.length);
+          items = items.slice(skipped);
           skip -= skipped;
         }
-        if (quads.length > remaining) {
-          quads = quads.slice(0, remaining);
+        if (items.length > remaining) {
+          items = items.slice(0, remaining);
         }
-        remaining -= quads.length;
-        if (quads.length > 0) {
-          yield quads;
+        remaining -= items.length;
+        if (items.length > 0) {
+          yield items;
         }
         if (remaining <= 0) {
           return;
         }
       }
     }
+  }
+
+  /**
+   * Transform the result of steps.
+   */
+  protected static* mapSteps<TIn, TOut>(steps: Steps<TIn>, mapper: (value: TIn) => TOut): Steps<TOut> {
+    return mapper(yield* steps);
   }
 
   /**
@@ -444,6 +526,72 @@ export class HdtDocument {
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Convert a batch of triple ids into bindings, as steps that only yield when dictionary data must be loaded.
+   * Only the terms of variables are materialized.
+   * @param batch The batch of ids.
+   * @param bindingsFactory Factory for bindings.
+   * @param variables Variable per triple position, if any.
+   */
+  public* materializeBindingsSteps(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+  ): Steps<RDF.Bindings[]> {
+    const { length } = batch;
+    const ids = [ batch.subjects, batch.predicates, batch.objects ];
+    const pins = new PinSet();
+    try {
+      const terms: (RDF.Term[] | undefined)[] = [];
+      for (let position = 0; position < 3; position++) {
+        terms.push(variables[position] ?
+          yield* this.resolveTerms(ids[position], length, position, pins) :
+          undefined);
+      }
+      return this.createBindings(batch, bindingsFactory, variables, terms);
+    } finally {
+      pins.release();
+    }
+  }
+
+  protected createBindings(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    terms: (RDF.Term[] | undefined)[],
+  ): RDF.Bindings[] {
+    const [ subjectVariable, predicateVariable, objectVariable ] = variables;
+    const [ subjectTerms, predicateTerms, objectTerms ] = terms;
+    // Positions of repeated variables, which must have equal terms, and are bound once
+    const subjectObject = Boolean(subjectVariable?.equals(objectVariable));
+    const subjectPredicate = Boolean(subjectVariable?.equals(predicateVariable));
+    const predicateObject = !subjectPredicate && Boolean(predicateVariable?.equals(objectVariable));
+    const bindings: RDF.Bindings[] = [];
+    for (let i = 0; i < batch.length; i++) {
+      // Subjects and objects are equal if they have the same id in the shared section
+      if (subjectObject &&
+        (batch.subjects[i] !== batch.objects[i] || batch.subjects[i] > this.dictionary.numShared)) {
+        continue;
+      }
+      if ((subjectPredicate && !subjectTerms![i].equals(predicateTerms![i])) ||
+        (predicateObject && !predicateTerms![i].equals(objectTerms![i]))) {
+        continue;
+      }
+      const entries: [RDF.Variable, RDF.Term][] = [];
+      if (subjectVariable) {
+        entries.push([ subjectVariable, subjectTerms![i] ]);
+      }
+      if (predicateVariable && !subjectPredicate) {
+        entries.push([ predicateVariable, predicateTerms![i] ]);
+      }
+      if (objectVariable && !subjectObject && !predicateObject) {
+        entries.push([ objectVariable, objectTerms![i] ]);
+      }
+      bindings.push(bindingsFactory.bindings(entries));
+    }
+    return bindings;
   }
 
   // Hot loops are kept out of generators, which V8 optimizes less well

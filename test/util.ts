@@ -92,3 +92,11 @@ export function createReader(data: Uint8Array): import('../lib/io/WindowReader')
   const { WindowReader } = require('../lib/io/WindowReader');
   return new WindowReader(new PagedRegion(new ByteSourceBuffer(data), new PageCache(1_000_000), 0, data.length, 64));
 }
+
+/**
+ * A minimal bindings factory, which represents bindings as their entries.
+ */
+export const BF = <import('@rdfjs/types').BindingsFactory> <unknown> {
+  bindings: (entries: [import('@rdfjs/types').Variable, import('@rdfjs/types').Term][] = []) =>
+    Object.fromEntries(entries.map(([ variable, term ]) => [ variable.value, term ])),
+};
