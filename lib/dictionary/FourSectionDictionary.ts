@@ -1,7 +1,10 @@
 import { parseControlInformation } from '../format/ControlInformation';
-import type { PageCache, PinSet } from '../io/PageCache';
+import type { PageCache } from '../io/PageCache';
+import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
 import { allocateUint8Array } from '../util/Allocate';
+import type { Steps } from '../util/Steps';
+import { runSteps } from '../util/Steps';
 import { PfcSection } from './PfcSection';
 
 export const DICTIONARY_FOUR = '<http://purl.org/HDT/hdt#dictionaryFour>';
@@ -155,10 +158,25 @@ export class FourSectionDictionary {
    * @return The id, or 0 if not found.
    */
   public async stringToId(value: string, role: TripleComponentRole, pins?: PinSet): Promise<number> {
+    const localPins = pins ?? new PinSet();
+    try {
+      return await runSteps(this.stringToIdSteps(value, role, localPins));
+    } finally {
+      if (!pins) {
+        localPins.release();
+      }
+    }
+  }
+
+  /**
+   * Find the id of the given string as steps, which only yield if data must be loaded.
+   * @return The id, or 0 if not found.
+   */
+  public* stringToIdSteps(value: string, role: TripleComponentRole, pins: PinSet): Steps<number> {
     const cache = this.idCaches[role];
     let id = cache.get(value);
     if (id === undefined) {
-      id = await this.locate(this.encode(value), role, pins);
+      id = yield* this.locateSteps(this.encode(value), role, pins);
       if (cache.size >= ID_CACHE_SIZE) {
         cache.clear();
       }
@@ -182,15 +200,15 @@ export class FourSectionDictionary {
     return key;
   }
 
-  protected async locate(key: Uint8Array, role: TripleComponentRole, pins?: PinSet): Promise<number> {
+  protected* locateSteps(key: Uint8Array, role: TripleComponentRole, pins: PinSet): Steps<number> {
     if (role === TripleComponentRole.predicate) {
-      return this.predicates.locate(key, pins);
+      return yield* this.predicates.locateSteps(key, pins);
     }
-    const shared = await this.shared.locate(key, pins);
+    const shared = yield* this.shared.locateSteps(key, pins);
     if (shared > 0) {
       return shared;
     }
-    const local = await (role === TripleComponentRole.subject ? this.subjects : this.objects).locate(key, pins);
+    const local = yield* (role === TripleComponentRole.subject ? this.subjects : this.objects).locateSteps(key, pins);
     return local > 0 ? local + this.numShared : 0;
   }
 }

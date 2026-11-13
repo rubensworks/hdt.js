@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { FourSectionDictionary, TripleComponentRole } from '../../lib/dictionary/FourSectionDictionary';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
-import { PageCache } from '../../lib/io/PageCache';
+import { PageCache, PinSet } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { WindowReader } from '../../lib/io/WindowReader';
 import { crc16 } from '../../lib/util/Crc';
@@ -29,11 +29,14 @@ describe('FourSectionDictionary', () => {
 
   it('caches lookups', async() => {
     const { dictionary } = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
-    const locate = jest.spyOn(dictionary.predicates, 'locate');
+    const locate = jest.spyOn(dictionary.predicates, 'locateSteps');
     await expect(dictionary.stringToId('http://ex.org/p2', TripleComponentRole.predicate)).resolves.toBe(2);
     await expect(dictionary.stringToId('http://ex.org/p2', TripleComponentRole.predicate)).resolves.toBe(2);
     expect(locate).toHaveBeenCalledTimes(1);
     await expect(dictionary.stringToId('http://ex.org/p2', TripleComponentRole.object)).resolves.toBe(0);
+    const pins = new PinSet();
+    await expect(dictionary.stringToId('http://ex.org/s2', TripleComponentRole.subject, pins)).resolves.toBe(4);
+    pins.release();
   });
 
   it('clears the lookup cache when full', async() => {

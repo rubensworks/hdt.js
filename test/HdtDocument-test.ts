@@ -229,6 +229,12 @@ describe('HdtDocument', () => {
     });
   });
 
+  it('converts terms to ids with lazily loaded data', async() => {
+    const paged = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'), { pageSize: 64, syncReads: false });
+    await expect(paged.termToIds(DF.namedNode(`${EX}s2`), TripleComponentRole.subject)).resolves.toEqual([ 4 ]);
+    await paged.close();
+  });
+
   it('produces the same quads with lazily loaded data', async() => {
     const memory = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
     const paged = await HdtDocument

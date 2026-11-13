@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { PfcSection, parsePfcHeader } from '../../lib/dictionary/PfcSection';
 import { HdtDocument } from '../../lib/HdtDocument';
-import { PageCache } from '../../lib/io/PageCache';
+import { PageCache, PinSet } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { LogArray } from '../../lib/structure/LogArray';
 import { crc8 } from '../../lib/util/Crc';
@@ -117,5 +117,8 @@ describe('PfcSection', () => {
     for (const value of [ '', '!', '"', '"zzz', 'http://example.org/resource/thing/1x', '￿' ]) {
       await expect(section.locate(encoder.encode(value))).resolves.toBe(0);
     }
+    const pins = new PinSet();
+    await expect(section.locate(encoder.encode('!'), pins)).resolves.toBe(0);
+    pins.release();
   });
 });

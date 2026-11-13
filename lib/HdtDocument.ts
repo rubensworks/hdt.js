@@ -281,13 +281,33 @@ export class HdtDocument {
    * @return The ids, an empty array if the term does not occur, or undefined if the term is a wildcard.
    */
   public async termToIds(term: RDF.Term | undefined | null, role: TripleComponentRole): Promise<number[] | undefined> {
+    const pins = new PinSet();
+    try {
+      // Avoid the overhead of awaiting if nothing must be loaded
+      const steps = this.termToIdsSteps(term, role, pins);
+      let step = steps.next();
+      while (!step.done) {
+        await step.value;
+        step = steps.next();
+      }
+      return step.value;
+    } finally {
+      pins.release();
+    }
+  }
+
+  protected* termToIdsSteps(
+    term: RDF.Term | undefined | null,
+    role: TripleComponentRole,
+    pins: PinSet,
+  ): Steps<number[] | undefined> {
     const strings = this.converter.termToStrings(term);
     if (!strings) {
       return undefined;
     }
     const ids: number[] = [];
     for (const value of strings) {
-      const id = await this.dictionary.stringToId(value, role);
+      const id = yield* this.dictionary.stringToIdSteps(value, role, pins);
       if (id > 0) {
         ids.push(id);
       }
@@ -535,9 +555,30 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
   ): Promise<[number, number, number][]> {
-    const subjects = await this.termToIds(subject, TripleComponentRole.subject) ?? [ 0 ];
-    const predicates = await this.termToIds(predicate, TripleComponentRole.predicate) ?? [ 0 ];
-    const objects = await this.termToIds(object, TripleComponentRole.object) ?? [ 0 ];
+    const pins = new PinSet();
+    try {
+      const steps = this.toIdPatternsSteps(subject, predicate, object, pins);
+      // Avoid the overhead of awaiting if nothing must be loaded
+      let step = steps.next();
+      while (!step.done) {
+        await step.value;
+        step = steps.next();
+      }
+      return step.value;
+    } finally {
+      pins.release();
+    }
+  }
+
+  protected* toIdPatternsSteps(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    pins: PinSet,
+  ): Steps<[number, number, number][]> {
+    const subjects = (yield* this.termToIdsSteps(subject, TripleComponentRole.subject, pins)) ?? [ 0 ];
+    const predicates = (yield* this.termToIdsSteps(predicate, TripleComponentRole.predicate, pins)) ?? [ 0 ];
+    const objects = (yield* this.termToIdsSteps(object, TripleComponentRole.object, pins)) ?? [ 0 ];
     const patterns: [number, number, number][] = [];
     for (const s of subjects) {
       for (const p of predicates) {

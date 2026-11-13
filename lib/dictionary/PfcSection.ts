@@ -5,6 +5,8 @@ import type { WindowReader } from '../io/WindowReader';
 import { LogArray } from '../structure/LogArray';
 import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import type { Steps } from '../util/Steps';
+import { runSteps } from '../util/Steps';
 import type { IVByteResult } from '../util/VByte';
 import { decodeVByte } from '../util/VByte';
 
@@ -254,19 +256,26 @@ export class PfcSection {
    * @return The id, or 0 if not found.
    */
   public async locate(key: Uint8Array, pins?: PinSet): Promise<number> {
+    const localPins = pins ?? new PinSet();
+    try {
+      return await runSteps(this.locateSteps(key, localPins));
+    } finally {
+      if (!pins) {
+        localPins.release();
+      }
+    }
+  }
+
+  /**
+   * Find the 1-based id of the given encoded string as steps, which only yield if data must be loaded.
+   * @return The id, or 0 if not found.
+   */
+  public* locateSteps(key: Uint8Array, pins: PinSet): Steps<number> {
     if (this.numBlocks === 0) {
       return 0;
     }
     if (this.isResident()) {
       return this.locateLoaded(key);
-    }
-    if (!pins) {
-      const localPins = new PinSet();
-      try {
-        return await this.locate(key, localPins);
-      } finally {
-        localPins.release();
-      }
     }
 
     // Find the last block of which the first string is not larger than the key
@@ -277,7 +286,7 @@ export class PfcSection {
       const mid = Math.floor((low + high) / 2);
       const loading = this.ensureBlocks([ mid ], pins);
       if (loading) {
-        await loading;
+        yield loading;
       }
       const cmp = this.compareBlock(mid, key);
       if (cmp === 0) {
