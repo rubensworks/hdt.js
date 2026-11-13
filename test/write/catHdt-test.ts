@@ -57,7 +57,7 @@ describe('catHdt', () => {
   it('merges lazily loaded documents with many terms', async() => {
     const p = DF.namedNode('http://ex.org/p');
     const quads = Array.from({ length: 10_000 }, (value, i) =>
-      DF.quad(DF.namedNode(`http://ex.org/s${i}`), p, DF.literal(`o${i % 4_500}`)));
+      DF.quad(DF.namedNode(`http://ex.org/s${i}`), p, DF.literal(`o${Math.floor(i / 2)}`)));
     const expected = await collect(serializeHdt(quads, { issued }));
     const documents = await Promise.all([ 0, 1 ].map(async(part) => {
       const hdt = await collect(serializeHdt(quads.filter((quad, i) => i % 2 === part), { issued }));

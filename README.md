@@ -188,8 +188,31 @@ Graphs are ignored, duplicate triples are removed,
 and literals of type `xsd:string` are written without datatype, as RDF/JS does not distinguish them from plain literals.
 The header can be configured via the `baseIri` and `issued` options.
 
-All terms and triples are kept in memory while writing,
-which for example takes 0.9 GiB for 11M triples of WatDiv, and 1.8 GiB for 3.6M triples of BSBM with its long literals.
+Terms and triples are collected in memory up to a `memoryBudget` in bytes,
+which defaults to half of the maximum size of the JavaScript heap.
+Beyond it, the collected triples are written to a chunk, and all chunks are merged at the end,
+`mergeFactor` (default 20) at a time.
+The result is the same either way.
+Chunks are temporary files in Node.js, and are kept in memory otherwise,
+or can be stored elsewhere via `chunkStorage`.
+For example, 11M triples of WatDiv take 43 s and 0.9 GiB at once,
+and 58 s within a budget of 64 MiB, which also succeeds with a heap of 256 MiB.
+
+### Merging HDT files
+
+HDT files can be merged into one, which is the same as writing all their triples at once:
+
+```typescript
+import { catHdt, HdtDocument } from 'hdt-js';
+
+const documents = await Promise.all([ 'a.hdt', 'b.hdt' ].map(file => HdtDocument.fromFile(file, { index: false })));
+await pipeline(Readable.from(catHdt(documents)), createWriteStream('merged.hdt'));
+```
+
+Documents can come from any source, such as files, Blobs, or HTTP, and are read once from start to end.
+Equal terms are merged, including blank nodes with the same label,
+so blank nodes of different files must have different labels to stay apart.
+The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv.
 
 ### Options
 

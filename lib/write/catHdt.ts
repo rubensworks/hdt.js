@@ -161,7 +161,7 @@ async function mergeCursors(
   let current = new Uint8Array(256);
   const group: ICursorEntry[] = [];
   while (heap.size > 0) {
-    const first = heap.pop();
+    const first = heap.peek();
     const { bytes } = first.cursor;
     if (bytes.length > current.length) {
       current = new Uint8Array(bytes.length * 2);
@@ -169,7 +169,21 @@ async function mergeCursors(
     current.set(bytes);
     const value = current.subarray(0, bytes.length);
     group.length = 0;
-    group.push(first);
+    // Strings that occur in a single cursor stay on top of the heap, which only needs to be updated
+    if (heap.topIsUnique()) {
+      group.push(first);
+      visit(value, group);
+      let next = first.cursor.next();
+      if (next !== true && next !== false) {
+        next = await next;
+      }
+      if (next) {
+        heap.update();
+      } else {
+        heap.pop();
+      }
+      continue;
+    }
     while (heap.size > 0 && compareBytes(heap.peek().cursor.bytes, value) === 0) {
       group.push(heap.pop());
     }
@@ -243,10 +257,14 @@ export async function mergeTriples(
   try {
     while (heap.size > 0) {
       group.length = 0;
-      group.push(heap.pop());
+      // Subjects of a single document stay on top of the heap, which only needs to be updated
+      const unique = heap.topIsUnique();
+      group.push(unique ? heap.peek() : heap.pop());
       const merged = group[0].merged;
-      while (heap.size > 0 && heap.peek().merged === merged) {
-        group.push(heap.pop());
+      if (!unique) {
+        while (heap.size > 0 && heap.peek().merged === merged) {
+          group.push(heap.pop());
+        }
       }
       for (const cursor of group) {
         const { triples } = documents[cursor.input];
@@ -265,8 +283,14 @@ export async function mergeTriples(
           dictionary.objects[cursor.input],
           documents[cursor.input].dictionary.numShared,
         );
-        if (advanceSubject(cursor, numShared)) {
+        if (!unique && advanceSubject(cursor, numShared)) {
           heap.push(cursor);
+        } else if (unique) {
+          if (advanceSubject(cursor, numShared)) {
+            heap.update();
+          } else {
+            heap.pop();
+          }
         }
       }
       output.endSubject();
@@ -571,26 +595,51 @@ class Heap<T> {
   }
 
   public pop(): T {
-    const { items, compare } = this;
+    const { items } = this;
     const top = items[0];
     const last = items.pop()!;
     if (items.length > 0) {
-      let index = 0;
-      for (;;) {
-        const left = (index * 2) + 1;
-        if (left >= items.length) {
-          break;
-        }
-        const right = left + 1;
-        const child = right < items.length && compare(items[right], items[left]) < 0 ? right : left;
-        if (compare(items[child], last) >= 0) {
-          break;
-        }
-        items[index] = items[child];
-        index = child;
-      }
-      items[index] = last;
+      this.siftDown(last);
     }
     return top;
+  }
+
+  /**
+   * If no other item compares equal to the top, which is the case if neither of its children does,
+   * since items that equal the top form a subtree under it.
+   */
+  public topIsUnique(): boolean {
+    const { items, compare } = this;
+    return !(items.length > 1 && compare(items[1], items[0]) === 0) &&
+      !(items.length > 2 && compare(items[2], items[0]) === 0);
+  }
+
+  /**
+   * Restore the order after the top increased.
+   */
+  public update(): void {
+    this.siftDown(this.items[0]);
+  }
+
+  /**
+   * Place the given item from the top downwards.
+   */
+  protected siftDown(item: T): void {
+    const { items, compare } = this;
+    let index = 0;
+    for (;;) {
+      const left = (index * 2) + 1;
+      if (left >= items.length) {
+        break;
+      }
+      const right = left + 1;
+      const child = right < items.length && compare(items[right], items[left]) < 0 ? right : left;
+      if (compare(items[child], item) >= 0) {
+        break;
+      }
+      items[index] = items[child];
+      index = child;
+    }
+    items[index] = item;
   }
 }
