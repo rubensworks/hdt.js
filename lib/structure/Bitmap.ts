@@ -8,6 +8,8 @@ import { decodeVByte } from '../util/VByte';
 
 // Rank directory: absolute counts per superblock, and counts per word relative to their superblock
 const WORDS_PER_SUPER = 2_048;
+// Select directory: the word of every n-th one
+const ONES_PER_SAMPLE = 512;
 
 /**
  * Header of a serialized bitmap.
@@ -48,6 +50,7 @@ export class Bitmap {
   private readonly numWords: number;
   private readonly superRanks: Float64Array;
   private readonly wordRanks: Uint16Array;
+  private readonly selectSamples: Float64Array;
 
   public constructor(bits: number, words: Uint32Array) {
     this.bits = bits;
@@ -55,6 +58,8 @@ export class Bitmap {
     this.numWords = Math.ceil(bits / 32);
     this.superRanks = new Float64Array(Math.ceil(this.numWords / WORDS_PER_SUPER) + 1);
     this.wordRanks = new Uint16Array(this.numWords + 1);
+    const samples: number[] = [];
+    let nextSample = 1;
     let total = 0;
     let relative = 0;
     for (let word = 0; word < this.numWords; word++) {
@@ -66,7 +71,12 @@ export class Bitmap {
       const count = popcount32(words[word]);
       relative += count;
       total += count;
+      while (nextSample <= total) {
+        samples.push(word);
+        nextSample += ONES_PER_SAMPLE;
+      }
     }
+    this.selectSamples = Float64Array.from(samples);
     this.superRanks[this.superRanks.length - 1] = total;
     this.ones = total;
   }
@@ -141,31 +151,28 @@ export class Bitmap {
       return this.bits;
     }
 
-    // Last superblock with fewer than k ones before it
-    let low = 0;
-    let high = this.superRanks.length - 2;
+    // The word of the k-th one lies in between the words of the surrounding samples
+    const sample = Math.floor((k - 1) / ONES_PER_SAMPLE);
+    let low = this.selectSamples[sample];
+    let high = sample + 1 < this.selectSamples.length ? this.selectSamples[sample + 1] : this.numWords - 1;
+
+    // Last word with fewer than k ones before it
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (this.superRanks[mid] < k) {
+      if (this.rankBeforeWord(mid) < k) {
         low = mid;
       } else {
         high = mid - 1;
       }
     }
-    const remaining = k - this.superRanks[low];
+    return (low * 32) + selectInWord32(this.words[low], k - this.rankBeforeWord(low));
+  }
 
-    // Last word within the superblock with fewer than k ones before it
-    let wordLow = low * WORDS_PER_SUPER;
-    let wordHigh = Math.min(this.numWords - 1, wordLow + WORDS_PER_SUPER - 1);
-    while (wordLow < wordHigh) {
-      const mid = Math.ceil((wordLow + wordHigh) / 2);
-      if (this.wordRanks[mid] < remaining) {
-        wordLow = mid;
-      } else {
-        wordHigh = mid - 1;
-      }
-    }
-    return (wordLow * 32) + selectInWord32(this.words[wordLow], remaining - this.wordRanks[wordLow]);
+  /**
+   * Number of one-bits before the given word.
+   */
+  private rankBeforeWord(word: number): number {
+    return this.superRanks[(word - (word & (WORDS_PER_SUPER - 1))) / WORDS_PER_SUPER] + this.wordRanks[word];
   }
 
   /**

@@ -128,8 +128,9 @@ export class TriplesIndex {
       const objectPositions = TriplesIndex.createIdArray(numZ, numY);
       for (let i = 0; i < numY; i++) {
         const y = predicatePositions[i];
-        const end = triples.zEnd(y);
-        for (let z = triples.zStart(y); z < end; z++) {
+        const start = triples.zStart(y);
+        const end = triples.zEndFrom(start);
+        for (let z = start; z < end; z++) {
           objectPositions[objectStarts[arrayZ.get(z)]++] = y;
         }
       }

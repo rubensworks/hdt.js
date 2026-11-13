@@ -14,14 +14,33 @@ export function lowestBit32(x: number): number {
   return 31 - Math.clz32(x & -x);
 }
 
+// Number of set bits per byte, and the index of the k-th set bit per byte at (k - 1) * 256 + byte
+const POPCOUNT_8 = new Uint8Array(256);
+const SELECT_8 = new Uint8Array(8 * 256);
+for (let byte = 0; byte < 256; byte++) {
+  let count = 0;
+  for (let bit = 0; bit < 8; bit++) {
+    if (byte & (1 << bit)) {
+      SELECT_8[(count * 256) + byte] = bit;
+      count++;
+    }
+  }
+  POPCOUNT_8[byte] = count;
+}
+
 /**
  * Index (0-31) of the k-th (1-based) set bit in a 32-bit integer that has at least k set bits.
  */
 export function selectInWord32(x: number, k: number): number {
-  for (let i = 1; i < k; i++) {
-    x &= x - 1;
+  let position = 0;
+  let count = POPCOUNT_8[x & 0xFF];
+  while (count < k) {
+    k -= count;
+    x >>>= 8;
+    position += 8;
+    count = POPCOUNT_8[x & 0xFF];
   }
-  return lowestBit32(x);
+  return position + SELECT_8[((k - 1) * 256) + (x & 0xFF)];
 }
 
 /**

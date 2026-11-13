@@ -76,13 +76,6 @@ export class BitmapTriples {
   }
 
   /**
-   * Last Y position (exclusive) of the given 1-based subject.
-   */
-  public yEnd(subject: number): number {
-    return this.bitmapY.select1(subject) + 1;
-  }
-
-  /**
    * First Z position (inclusive) of the given Y position.
    */
   public zStart(y: number): number {
@@ -94,6 +87,21 @@ export class BitmapTriples {
    */
   public zEnd(y: number): number {
     return this.bitmapZ.select1(y + 1) + 1;
+  }
+
+  /**
+   * Last Y position (exclusive) of the list that starts at the given Y position.
+   */
+  public yEndFrom(yStart: number): number {
+    return this.bitmapY.nextOne(yStart) + 1;
+  }
+
+  /**
+   * Last Z position (exclusive) of the list that starts at the given Z position.
+   * This is faster than `zEnd` if the start is known, since lists are short.
+   */
+  public zEndFrom(zStart: number): number {
+    return this.bitmapZ.nextOne(zStart) + 1;
   }
 
   /**

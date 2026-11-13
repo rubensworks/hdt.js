@@ -81,17 +81,19 @@ export class TriplesSearcher {
         return { count: 0, exact: true };
       }
       const yFrom = triples.yStart(subject);
-      const yTo = triples.yEnd(subject);
+      const yTo = triples.yEndFrom(yFrom);
       if (predicate > 0) {
         const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
         if (y < 0) {
           return { count: 0, exact: true };
         }
+        const zFrom = triples.zStart(y);
+        const zTo = triples.zEndFrom(zFrom);
         if (object > 0) {
-          const z = yield* triples.arrayZ.binarySearchSteps(object, triples.zStart(y), triples.zEnd(y), pins);
+          const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
           return { count: z < 0 ? 0 : 1, exact: true };
         }
-        return { count: triples.zEnd(y) - triples.zStart(y), exact: true };
+        return { count: zTo - zFrom, exact: true };
       }
       const count = triples.zEnd(yTo - 1) - triples.zStart(yFrom);
       return { count, exact: object === 0 };
@@ -126,7 +128,7 @@ export class TriplesSearcher {
         return;
       }
       const yFrom = triples.yStart(subject);
-      const yTo = triples.yEnd(subject);
+      const yTo = triples.yEndFrom(yFrom);
       if (predicate > 0) {
         yield* this.searchSubjectPredicate(subject, yFrom, yTo, predicate, object, options);
       } else if (object > 0) {
@@ -192,16 +194,22 @@ export class TriplesSearcher {
     const pins = new PinSet();
     let y: number;
     let z = -1;
+    let zFrom = 0;
+    let zTo = 0;
     try {
       y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+      if (y >= 0) {
+        zFrom = triples.zStart(y);
+        zTo = triples.zEndFrom(zFrom);
+      }
       if (y >= 0 && object > 0) {
-        z = yield* triples.arrayZ.binarySearchSteps(object, triples.zStart(y), triples.zEnd(y), pins);
+        z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
       }
     } finally {
       pins.release();
     }
     if (y >= 0 && object === 0) {
-      yield* this.searchSequential(triples.zStart(y), triples.zEnd(y), 0, 0, options);
+      yield* this.searchSequential(zFrom, zTo, 0, 0, options);
     } else if (z >= 0 && options.offset === 0) {
       const batch = createTripleIdBatch(1);
       batch.subjects[0] = subject;
@@ -309,8 +317,12 @@ export class TriplesSearcher {
       if (loading) {
         yield loading;
       }
+      // Z lists of consecutive Y positions are consecutive
+      let zTo = this.triples.zStart(yFrom);
       for (let y = yFrom; y < yTo && remaining > 0; y++) {
-        const z = yield* arrayZ.binarySearchSteps(object, this.triples.zStart(y), this.triples.zEnd(y), pins);
+        const zFrom = zTo;
+        zTo = this.triples.zEndFrom(zFrom);
+        const z = yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
         if (z >= 0) {
           if (skip > 0) {
             skip--;
@@ -371,7 +383,7 @@ export class TriplesSearcher {
         for (; i < chunkEnd && rangesSize < remaining; i++) {
           const y = ys[i - chunkStart];
           const zFrom = this.triples.zStart(y);
-          const zTo = this.triples.zEnd(y);
+          const zTo = this.triples.zEndFrom(zFrom);
           if (skip >= zTo - zFrom) {
             skip -= zTo - zFrom;
           } else {

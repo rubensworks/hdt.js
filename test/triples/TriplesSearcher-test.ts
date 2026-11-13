@@ -42,6 +42,7 @@ describe('TriplesSearcher', () => {
     await expect(document.searcher.count(0, 0, 100_000)).resolves.toEqual({ count: 0, exact: true });
     await expect(collect(document.searcher, 0, 1, 100_000)).resolves.toEqual([]);
     await expect(document.searcher.count(1, 100_000, 1)).resolves.toEqual({ count: 0, exact: true });
+    await expect(collect(document.searcher, 1, 100_000, 0)).resolves.toEqual([]);
     const [ triple ] = await collect(document.searcher, 0, 0, 0, { limit: 1 });
     await expect(document.searcher.count(triple, 0, 0)).resolves.toMatchObject({ exact: true });
     const first = await collect(document.searcher, 1, 0, 0, { limit: 1 });
