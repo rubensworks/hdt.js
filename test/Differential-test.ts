@@ -35,7 +35,7 @@ const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
   },
 };
 
-const cases = [ 'edge', 'single', 'synthetic' ]
+const cases = [ 'edge', 'single', 'synthetic', 'lists' ]
   .flatMap(name => Object.keys(modes).map(mode => <const> [ name, mode ]));
 
 describe.each(cases)('HdtDocument compared to hdt-cpp for %s in %s mode', (name, mode) => {

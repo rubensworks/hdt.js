@@ -32,6 +32,9 @@ export class TriplesSearcher {
   private readonly getIndex: () => Promise<TriplesIndex | undefined>;
   private index: TriplesIndex | undefined;
   private indexLoaded = false;
+  // Buffers for decoded values, which are only used in between yields, so they can be shared by searches
+  private bufferA = new Float64Array(64);
+  private bufferB = new Float64Array(64);
 
   /**
    * @param triples The triples.
@@ -147,6 +150,20 @@ export class TriplesSearcher {
     }
   }
 
+  protected getBufferA(size: number): Float64Array {
+    if (this.bufferA.length < size) {
+      this.bufferA = new Float64Array(size);
+    }
+    return this.bufferA;
+  }
+
+  protected getBufferB(size: number): Float64Array {
+    if (this.bufferB.length < size) {
+      this.bufferB = new Float64Array(size);
+    }
+    return this.bufferB;
+  }
+
   /**
    * Get the index, only yielding if it was not loaded before.
    */
@@ -219,18 +236,26 @@ export class TriplesSearcher {
     let zListEnd = bitmapZ.nextOne(z);
     let yListEnd = bitmapY.nextOne(y);
     const batch = createTripleIdBatch(Math.min(options.batchSize, end - z, remaining));
+    const chunkSize = Math.min(options.batchSize, end - z);
     while (z < end && remaining > 0) {
-      const chunkEnd = Math.min(end, z + options.batchSize);
+      const chunkStart = z;
+      const chunkEnd = Math.min(end, z + chunkSize);
+      const yStart = y;
+      const yEnd = this.triples.yOfZ(chunkEnd - 1) + 1;
       const pins = new PinSet();
       const loadingZ = arrayZ.ensure(z, chunkEnd, pins);
-      const loadingY = arrayY.ensure(y, this.triples.yOfZ(chunkEnd - 1) + 1, pins);
+      const loadingY = arrayY.ensure(y, yEnd, pins);
       if (loadingZ ?? loadingY) {
         yield Promise.all([ loadingZ, loadingY ]).then(() => {});
       }
-      let currentPredicate = arrayY.get(y);
+      const objects = this.getBufferA(chunkSize);
+      const predicates = this.getBufferB(chunkSize + 1);
+      arrayZ.decode(chunkStart, chunkEnd, objects, 0);
+      arrayY.decode(yStart, yEnd, predicates, 0);
+      let currentPredicate = predicates[0];
       let count = 0;
       for (; z < chunkEnd; z++) {
-        const currentObject = arrayZ.get(z);
+        const currentObject = objects[z - chunkStart];
         if (!filtering ||
           ((predicate === 0 || currentPredicate === predicate) && (object === 0 || currentObject === object))) {
           if (skip > 0) {
@@ -251,9 +276,7 @@ export class TriplesSearcher {
           }
           y++;
           zListEnd = bitmapZ.nextOne(z + 1);
-          if (z + 1 < chunkEnd) {
-            currentPredicate = arrayY.get(y);
-          }
+          currentPredicate = predicates[y - yStart];
         }
       }
       pins.release();
@@ -331,6 +354,7 @@ export class TriplesSearcher {
     const ranges: number[] = [];
     let count = 0;
     while (i < end && remaining > 0) {
+      const chunkStart = i;
       const chunkEnd = Math.min(end, i + options.batchSize);
       const pins = new PinSet();
       try {
@@ -342,8 +366,10 @@ export class TriplesSearcher {
         // Determine the Z ranges of this chunk, taking into account the offset
         ranges.length = 0;
         let rangesSize = 0;
+        const ys = this.getBufferA(chunkEnd - chunkStart);
+        predicateArray.decode(chunkStart, chunkEnd, ys, 0);
         for (; i < chunkEnd && rangesSize < remaining; i++) {
-          const y = predicateArray.get(i);
+          const y = ys[i - chunkStart];
           const zFrom = this.triples.zStart(y);
           const zTo = this.triples.zEnd(y);
           if (skip >= zTo - zFrom) {
@@ -368,11 +394,24 @@ export class TriplesSearcher {
         for (let r = 0; r < ranges.length && remaining > 0; r += 3) {
           const subject = this.triples.subjectOfY(ranges[r]);
           const zTo = ranges[r + 2];
-          for (let z = ranges[r + 1]; z < zTo && remaining > 0; z++) {
-            batch.subjects[count] = subject;
-            batch.predicates[count] = predicate;
-            batch.objects[count++] = arrayZ.get(z);
-            remaining--;
+          let z = ranges[r + 1];
+          while (z < zTo && remaining > 0) {
+            const n = Math.min(zTo - z, batchSize - count, remaining);
+            // Most lists are short, for which decoding a range is slower than reading values directly
+            if (n < 16) {
+              for (let k = 0; k < n; k++) {
+                batch.subjects[count + k] = subject;
+                batch.predicates[count + k] = predicate;
+                batch.objects[count + k] = arrayZ.get(z + k);
+              }
+            } else {
+              arrayZ.decode(z, z + n, batch.objects, count);
+              batch.subjects.fill(subject, count, count + n);
+              batch.predicates.fill(predicate, count, count + n);
+            }
+            count += n;
+            z += n;
+            remaining -= n;
             if (count === batchSize) {
               batch.length = count;
               count = 0;
@@ -416,7 +455,6 @@ export class TriplesSearcher {
     }
     const batchSize = Math.min(options.batchSize, end - i);
     const batch = createTripleIdBatch(batchSize);
-    const positions = new Float64Array(batchSize);
     while (i < end) {
       const chunkEnd = Math.min(end, i + batchSize);
       const count = chunkEnd - i;
@@ -425,13 +463,15 @@ export class TriplesSearcher {
       if (loading) {
         yield loading;
       }
-      for (let j = 0; j < count; j++) {
-        positions[j] = objectArray.get(i + j);
-      }
+      let positions = this.getBufferA(count);
+      objectArray.decode(i, chunkEnd, positions, 0);
       if (predicate === 0) {
         const loadingY = arrayY.ensureIndexes(positions, 0, count, pins);
         if (loadingY) {
           yield loadingY;
+          // The shared buffer may have been used by other searches in the meantime
+          positions = this.getBufferA(count);
+          objectArray.decode(i, chunkEnd, positions, 0);
         }
       }
       for (let j = 0; j < count; j++) {

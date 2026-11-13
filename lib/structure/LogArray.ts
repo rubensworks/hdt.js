@@ -196,6 +196,53 @@ export class LogArray {
   }
 
   /**
+   * Decode a range of values, which must be loaded, into the given array.
+   * This is faster than calling `get` for each value.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @param out Target array.
+   * @param outOffset Position in the target array.
+   */
+  public decode(from: number, to: number, out: Float64Array, outOffset: number): void {
+    const bits = this.bits;
+    if (bits > 32) {
+      for (let i = from; i < to; i++) {
+        out[outOffset++] = this.get(i);
+      }
+      return;
+    }
+    const mask = this.mask;
+    const pageBits = this.wordsPerPage * 32;
+    let i = from;
+    while (i < to) {
+      // Values that start in a page can be read completely from that page, due to the page overlap
+      let words: Uint32Array;
+      let bit: number;
+      let end: number;
+      if (this.region.resident) {
+        words = this.region.pages[0]!.words;
+        bit = i * bits;
+        end = to;
+      } else {
+        const pageIndex = Math.floor((i * bits) / pageBits);
+        words = this.region.pages[pageIndex]!.words;
+        bit = (i * bits) - (pageIndex * pageBits);
+        end = Math.min(to, Math.floor((((pageIndex + 1) * pageBits) - 1) / bits) + 1);
+      }
+      for (; i < end; i++) {
+        const shift = bit & 31;
+        const word = (bit - shift) / 32;
+        let value = words[word] >>> shift;
+        if (shift + bits > 32) {
+          value |= words[word + 1] << (32 - shift);
+        }
+        out[outOffset++] = (value & mask) >>> 0;
+        bit += bits;
+      }
+    }
+  }
+
+  /**
    * Binary search for a value in a sorted range, loading values as needed.
    * @param value The value to find.
    * @param from First index (inclusive).

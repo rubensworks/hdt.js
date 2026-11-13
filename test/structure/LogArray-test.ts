@@ -84,6 +84,22 @@ describe('LogArray', () => {
     expect(array.ensure(5, 5)).toBeUndefined();
   });
 
+  it.each([ 1, 7, 31, 32, 33, 53 ])('decodes ranges of %d-bit values', async(bits) => {
+    const values = Array.from({ length: 300 }, () => Math.floor(random() * (2 ** bits)));
+    const resident = LogArray.fromValues(values, bits, cache);
+    const out = new Float64Array(310);
+    resident.decode(5, 290, out, 3);
+    expect([ ...out.subarray(3, 288) ]).toEqual(values.slice(5, 290));
+
+    const data = serialize(resident);
+    const reader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
+    const { array } = await LogArray.read(reader, 0, new PageCache(Number.POSITIVE_INFINITY), 16);
+    await array.ensure(0, 300);
+    const pagedOut = new Float64Array(300);
+    array.decode(0, 300, pagedOut, 0);
+    expect([ ...pagedOut ]).toEqual(values);
+  });
+
   it('reads values at bit positions beyond 32 bits', () => {
     const words = new Uint32Array([ 0xFFFFFFFF, 0xFF, 0 ]);
     const region = <PagedRegion> <unknown> { resident: false, pageSize: 2 ** 30, pages: { 5: { words }}};

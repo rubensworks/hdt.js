@@ -1,7 +1,8 @@
+import { join } from 'node:path';
 import { HdtDocument } from '../../lib/HdtDocument';
 import type { ISearchOptions } from '../../lib/triples/TriplesSearcher';
 import { TriplesSearcher } from '../../lib/triples/TriplesSearcher';
-import { readAsset, readExpected } from '../util';
+import { ASSETS, readAsset, readExpected } from '../util';
 
 async function collect(
   searcher: TriplesSearcher,
@@ -52,6 +53,41 @@ describe('TriplesSearcher', () => {
     await expect(collect(document.searcher, 0, 0, 1, { offset: 1_000_000 })).resolves.toEqual([]);
     await expect(collect(document.searcher, 0, 1, 0, { offset: 1_000_000 })).resolves.toEqual([]);
     await expect(collect(document.searcher, 1, 0, 0, { offset: 1_000_000 })).resolves.toEqual([]);
+  });
+
+  it('produces correct results for interleaved searches over lazily loaded data', async() => {
+    const paged = await HdtDocument.fromFile(join(ASSETS, 'synthetic.hdt'), {
+      pageSize: 64,
+      cacheSize: 4_096,
+      batchSize: 5,
+    });
+    const patterns = readExpected('synthetic').patterns
+      .filter(([ ,,, offset ]) => offset === 0)
+      .slice(0, 40)
+      .map(([ s, p, o ]) => <const> [ s, p, o ]);
+    const iterators = patterns.map(([ s, p, o ]) => paged.searchTripleIds(s, p, o, { limit: 200 }));
+    const actual: number[][] = patterns.map(() => []);
+    let active = iterators.length;
+    const done = iterators.map(() => false);
+    while (active > 0) {
+      await Promise.all(iterators.map(async(iterator, i) => {
+        if (!done[i]) {
+          const result = await iterator.next();
+          if (result.done) {
+            done[i] = true;
+            active--;
+          } else {
+            for (let j = 0; j < result.value.length; j++) {
+              actual[i].push(result.value.subjects[j], result.value.predicates[j], result.value.objects[j]);
+            }
+          }
+        }
+      }));
+    }
+    for (const [ i, [ s, p, o ]] of patterns.entries()) {
+      await expect(collect(document.searcher, s, p, o, { limit: 200 })).resolves.toEqual(actual[i]);
+    }
+    await paged.close();
   });
 
   it('scans without index', async() => {
