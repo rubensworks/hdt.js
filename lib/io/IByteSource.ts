@@ -1,0 +1,29 @@
+/**
+ * Random-access source of bytes, such as a buffer, file, blob, or HTTP resource.
+ */
+export interface IByteSource {
+  /**
+   * The total number of bytes.
+   */
+  getSize: () => Promise<number>;
+  /**
+   * Read the given range. May return fewer bytes only when the end of the source is reached.
+   * The returned array may be a view that is only valid until the next call.
+   * @param offset Start position.
+   * @param length Number of bytes.
+   */
+  read: (offset: number, length: number) => Promise<Uint8Array>;
+  /**
+   * Release any underlying resources.
+   */
+  close: () => Promise<void>;
+  /**
+   * If all bytes are already in memory.
+   * In that case, paging is disabled.
+   */
+  readonly inMemory: boolean;
+  /**
+   * The page size that works best for this source, if any.
+   */
+  readonly preferredPageSize?: number;
+}

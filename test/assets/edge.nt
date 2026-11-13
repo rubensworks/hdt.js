@@ -1,0 +1,12 @@
+<http://ex.org/s1> <http://ex.org/p1> <http://ex.org/o1> .
+<http://ex.org/s1> <http://ex.org/p1> "plain" .
+<http://ex.org/s1> <http://ex.org/p2> "hello"@en .
+<http://ex.org/s1> <http://ex.org/p2> "hallo"@nl-BE .
+<http://ex.org/s1> <http://ex.org/p2> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/s1> <http://ex.org/p2> "esc \"q\" \\ \n nl é \U0001F600" .
+<http://ex.org/s2> <http://ex.org/p2> "x" .
+<http://ex.org/s2> <http://ex.org/p2> "x"^^<http://www.w3.org/2001/XMLSchema#string> .
+_:b1 <http://ex.org/p1> <http://ex.org/s1> .
+<http://ex.org/o1> <http://ex.org/p3> _:b1 .
+<http://ex.org/o1> <http://ex.org/p1> <http://ex.org/o1> .
+<http://ex.org/o1> <http://ex.org/p3> "x"^^<http://www.w3.org/2001/XMLSchema#string> .

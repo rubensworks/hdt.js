@@ -1,0 +1,179 @@
+import { parseControlInformation } from '../format/ControlInformation';
+import type { PageCache, PinSet } from '../io/PageCache';
+import type { WindowReader } from '../io/WindowReader';
+import { PfcSection } from './PfcSection';
+
+export const DICTIONARY_FOUR = '<http://purl.org/HDT/hdt#dictionaryFour>';
+const ID_CACHE_SIZE = 65_536;
+
+/**
+ * The position of a term in a triple.
+ */
+export enum TripleComponentRole {
+  subject = 0,
+  predicate = 1,
+  object = 2,
+}
+
+/**
+ * Dictionary with sections for shared subject-objects, subjects, predicates, and objects.
+ * Subject and object ids start with the shared section, followed by their own section.
+ */
+export class FourSectionDictionary {
+  public readonly shared: PfcSection;
+  public readonly subjects: PfcSection;
+  public readonly predicates: PfcSection;
+  public readonly objects: PfcSection;
+  public readonly numShared: number;
+  private readonly encoder = new TextEncoder();
+  private readonly idCaches: Map<string, number>[] = [
+    new Map<string, number>(),
+    new Map<string, number>(),
+    new Map<string, number>(),
+  ];
+
+  public constructor(shared: PfcSection, subjects: PfcSection, predicates: PfcSection, objects: PfcSection) {
+    this.shared = shared;
+    this.subjects = subjects;
+    this.predicates = predicates;
+    this.objects = objects;
+    this.numShared = shared.numStrings;
+  }
+
+  /**
+   * Read a dictionary at the given offset.
+   * @param reader Reader for the whole source.
+   * @param offset Offset of the dictionary's control information.
+   * @param cache The page cache.
+   * @param pageSize Page size.
+   * @return The dictionary and the total number of serialized bytes.
+   */
+  public static async read(
+    reader: WindowReader,
+    offset: number,
+    cache: PageCache,
+    pageSize: number,
+  ): Promise<{ dictionary: FourSectionDictionary; byteLength: number }> {
+    const ci = await reader.parse(offset, parseControlInformation);
+    if (ci.format !== DICTIONARY_FOUR) {
+      throw new Error(`Unsupported HDT dictionary format ${ci.format}`);
+    }
+    let position = offset + ci.byteLength;
+    const sections: PfcSection[] = [];
+    for (let i = 0; i < 4; i++) {
+      const { section, byteLength } = await PfcSection.read(reader, position, cache, pageSize);
+      sections.push(section);
+      position += byteLength;
+    }
+    return {
+      dictionary: new FourSectionDictionary(sections[0], sections[1], sections[2], sections[3]),
+      byteLength: position - offset,
+    };
+  }
+
+  public get numSubjects(): number {
+    return this.numShared + this.subjects.numStrings;
+  }
+
+  public get numPredicates(): number {
+    return this.predicates.numStrings;
+  }
+
+  public get numObjects(): number {
+    return this.numShared + this.objects.numStrings;
+  }
+
+  /**
+   * Get the section and local id for the given id and role.
+   */
+  public section(id: number, role: TripleComponentRole): [ PfcSection, number ] {
+    if (role === TripleComponentRole.predicate) {
+      return [ this.predicates, id ];
+    }
+    if (id <= this.numShared) {
+      return [ this.shared, id ];
+    }
+    return [ role === TripleComponentRole.subject ? this.subjects : this.objects, id - this.numShared ];
+  }
+
+  /**
+   * Make sure the strings of the given ids can be extracted.
+   * Returns undefined if nothing had to be loaded.
+   */
+  public ensureIds(
+    ids: ArrayLike<number>,
+    count: number,
+    role: TripleComponentRole,
+    pins?: PinSet,
+  ): Promise<void> | undefined {
+    if (this.isResident(role)) {
+      return undefined;
+    }
+    const blocks = new Map<PfcSection, Set<number>>();
+    for (let i = 0; i < count; i++) {
+      const [ section, localId ] = this.section(ids[i], role);
+      let sectionBlocks = blocks.get(section);
+      if (!sectionBlocks) {
+        sectionBlocks = new Set();
+        blocks.set(section, sectionBlocks);
+      }
+      sectionBlocks.add(section.blockOf(localId));
+    }
+    const loads: Promise<void>[] = [];
+    for (const [ section, sectionBlocks ] of blocks) {
+      const loading = section.ensureBlocks([ ...sectionBlocks ], pins);
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    return loads.length > 0 ? Promise.all(loads).then(() => {}) : undefined;
+  }
+
+  /**
+   * If all sections for the given role are fully loaded and can not be evicted.
+   */
+  public isResident(role: TripleComponentRole): boolean {
+    if (role === TripleComponentRole.predicate) {
+      return this.predicates.isResident();
+    }
+    return this.shared.isResident() &&
+      (role === TripleComponentRole.subject ? this.subjects : this.objects).isResident();
+  }
+
+  /**
+   * Get the string for the given id, which must be loaded via `ensureIds`.
+   */
+  public idToString(id: number, role: TripleComponentRole): string {
+    const [ section, localId ] = this.section(id, role);
+    return section.extract(localId);
+  }
+
+  /**
+   * Find the id of the given string, loading data as needed.
+   * @return The id, or 0 if not found.
+   */
+  public async stringToId(value: string, role: TripleComponentRole, pins?: PinSet): Promise<number> {
+    const cache = this.idCaches[role];
+    let id = cache.get(value);
+    if (id === undefined) {
+      id = await this.locate(this.encoder.encode(value), role, pins);
+      if (cache.size >= ID_CACHE_SIZE) {
+        cache.clear();
+      }
+      cache.set(value, id);
+    }
+    return id;
+  }
+
+  protected async locate(key: Uint8Array, role: TripleComponentRole, pins?: PinSet): Promise<number> {
+    if (role === TripleComponentRole.predicate) {
+      return this.predicates.locate(key, pins);
+    }
+    const shared = await this.shared.locate(key, pins);
+    if (shared > 0) {
+      return shared;
+    }
+    const local = await (role === TripleComponentRole.subject ? this.subjects : this.objects).locate(key, pins);
+    return local > 0 ? local + this.numShared : 0;
+  }
+}

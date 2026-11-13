@@ -1,0 +1,232 @@
+import type { PageCache } from '../io/PageCache';
+import { PinSet } from '../io/PageCache';
+import { PagedRegion } from '../io/PagedRegion';
+import type { WindowReader } from '../io/WindowReader';
+import { crc8 } from '../util/Crc';
+import { EndOfWindowError } from '../util/EndOfWindowError';
+import { decodeVByte } from '../util/VByte';
+
+const TWO_POW_32 = 4_294_967_296;
+
+/**
+ * Header of a serialized log array.
+ */
+export interface ILogArrayHeader {
+  bits: number;
+  length: number;
+  /**
+   * Byte length of the header.
+   */
+  headerLength: number;
+  /**
+   * Byte length of the packed data.
+   */
+  dataLength: number;
+}
+
+/**
+ * Parse the header of a serialized log array.
+ */
+export function parseLogArrayHeader(data: Uint8Array): ILogArrayHeader {
+  if (data.length < 3) {
+    throw new EndOfWindowError();
+  }
+  if (data[0] !== 1) {
+    throw new Error(`Unsupported HDT sequence type ${data[0]}`);
+  }
+  const bits = data[1];
+  if (bits > 53) {
+    throw new Error(`Unsupported HDT sequence with ${bits} bits per entry`);
+  }
+  const { value: length, position } = decodeVByte(data, 2, { value: 0, position: 0 });
+  if (data.length <= position) {
+    throw new EndOfWindowError();
+  }
+  if (crc8(data, 0, position) !== data[position]) {
+    throw new Error('Invalid HDT sequence: header CRC mismatch');
+  }
+  return { bits, length, headerLength: position + 1, dataLength: Math.ceil((bits * length) / 8) };
+}
+
+/**
+ * A sequence of unsigned integers of a fixed number of bits each, packed in little-endian words.
+ * Values must be loaded via `ensure` before reading them with `get`.
+ */
+export class LogArray {
+  public readonly bits: number;
+  public readonly length: number;
+  public readonly region: PagedRegion;
+  private readonly mask: number;
+  private readonly highMask: number;
+  private readonly wordsPerPage: number;
+
+  public constructor(bits: number, length: number, region: PagedRegion) {
+    this.bits = bits;
+    this.length = length;
+    this.region = region;
+    this.mask = bits >= 32 ? 0xFFFFFFFF : (2 ** bits) - 1;
+    this.highMask = bits > 32 ? (2 ** (bits - 32)) - 1 : 0;
+    this.wordsPerPage = region.pageSize / 4;
+  }
+
+  /**
+   * Read a log array at the given offset.
+   * @param reader Reader for the whole source.
+   * @param offset Offset of the log array.
+   * @param cache The page cache.
+   * @param pageSize Page size.
+   * @return The array and the total number of serialized bytes.
+   */
+  public static async read(
+    reader: WindowReader,
+    offset: number,
+    cache: PageCache,
+    pageSize: number,
+  ): Promise<{ array: LogArray; byteLength: number }> {
+    const header = await reader.parse(offset, parseLogArrayHeader, 64);
+    const region = new PagedRegion(
+      reader.region.source,
+      cache,
+      offset + header.headerLength,
+      header.dataLength,
+      pageSize,
+    );
+    return {
+      array: new LogArray(header.bits, header.length, region),
+      byteLength: header.headerLength + header.dataLength + 4,
+    };
+  }
+
+  /**
+   * Create an in-memory log array from the given values.
+   */
+  public static fromValues(values: number[] | Uint32Array | Float64Array, bits: number, cache: PageCache): LogArray {
+    const words = new Uint32Array(Math.ceil((values.length * bits) / 32) + 2);
+    for (const [ i, value ] of values.entries()) {
+      const bit = i * bits;
+      const word = Math.floor(bit / 32);
+      const shift = bit - (word * 32);
+      const low = value % TWO_POW_32;
+      words[word] |= low << shift;
+      if (shift > 0 && shift + bits > 32) {
+        words[word + 1] |= low >>> (32 - shift);
+      }
+      if (bits > 32) {
+        const high = Math.floor(value / TWO_POW_32);
+        words[word + 1] |= high << shift;
+        if (shift > 0 && shift + bits > 64) {
+          words[word + 2] |= high >>> (32 - shift);
+        }
+      }
+    }
+    const bytes = new Uint8Array(words.buffer, 0, Math.ceil((values.length * bits) / 8));
+    return new LogArray(bits, values.length, PagedRegion.fromBytes(bytes, cache));
+  }
+
+  /**
+   * Make sure that the values in the given index range are loaded.
+   * Returns undefined if nothing had to be loaded.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @param pins Optional pin set.
+   */
+  public ensure(from: number, to: number, pins?: PinSet): Promise<void> | undefined {
+    if (to <= from) {
+      return undefined;
+    }
+    return this.region.ensure(Math.floor((from * this.bits) / 8), Math.floor(((to - 1) * this.bits) / 8) + 1, pins);
+  }
+
+  /**
+   * Make sure that the values at the given indexes are loaded.
+   * Returns undefined if nothing had to be loaded.
+   * @param indexes Array of indexes.
+   * @param from First position in the array of indexes (inclusive).
+   * @param to Last position in the array of indexes (exclusive).
+   * @param pins Optional pin set.
+   */
+  public ensureIndexes(
+    indexes: ArrayLike<number>,
+    from: number,
+    to: number,
+    pins?: PinSet,
+  ): Promise<void> | undefined {
+    if (this.region.resident) {
+      return undefined;
+    }
+    const loads: Promise<void>[] = [];
+    for (let i = from; i < to; i++) {
+      const loading = this.ensure(indexes[i], indexes[i] + 1, pins);
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    return loads.length > 0 ? Promise.all(loads).then(() => {}) : undefined;
+  }
+
+  /**
+   * Get the value at the given index, which must be loaded.
+   */
+  public get(index: number): number {
+    const bit = index * this.bits;
+    // Exact for all safe integers, and int32 arithmetic for small ones
+    const shift = bit & 31;
+    let word = (bit - shift) / 32;
+    let words: Uint32Array;
+    if (this.region.resident) {
+      words = this.region.pages[0]!.words;
+    } else {
+      const pageIndex = Math.floor(word / this.wordsPerPage);
+      words = this.region.pages[pageIndex]!.words;
+      word -= pageIndex * this.wordsPerPage;
+    }
+    if (this.bits <= 32) {
+      if (shift + this.bits <= 32) {
+        return ((words[word] >>> shift) & this.mask) >>> 0;
+      }
+      return (((words[word] >>> shift) | (words[word + 1] << (32 - shift))) & this.mask) >>> 0;
+    }
+    const low = shift === 0 ? words[word] : ((words[word] >>> shift) | (words[word + 1] << (32 - shift))) >>> 0;
+    const high = shift === 0 ?
+      words[word + 1] & this.highMask :
+        ((words[word + 1] >>> shift) | (words[word + 2] << (32 - shift))) & this.highMask;
+    return (high * TWO_POW_32) + low;
+  }
+
+  /**
+   * Binary search for a value in a sorted range, loading values as needed.
+   * @param value The value to find.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @param pins Optional pin set.
+   * @return The index, or -1 if not found.
+   */
+  public async binarySearch(value: number, from: number, to: number, pins?: PinSet): Promise<number> {
+    if (!pins) {
+      const localPins = new PinSet();
+      try {
+        return await this.binarySearch(value, from, to, localPins);
+      } finally {
+        localPins.release();
+      }
+    }
+    let low = from;
+    let high = to - 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const loading = this.ensure(mid, mid + 1, pins);
+      if (loading) {
+        await loading;
+      }
+      const current = this.get(mid);
+      if (current < value) {
+        low = mid + 1;
+      } else if (current > value) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+    return -1;
+  }
+}

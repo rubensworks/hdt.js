@@ -1,0 +1,72 @@
+import { HdtDocument } from '../../lib/HdtDocument';
+import type { ISearchOptions } from '../../lib/triples/TriplesSearcher';
+import { TriplesSearcher } from '../../lib/triples/TriplesSearcher';
+import { readAsset, readExpected } from '../util';
+
+async function collect(
+  searcher: TriplesSearcher,
+  s: number,
+  p: number,
+  o: number,
+  options: Partial<ISearchOptions> = {},
+): Promise<number[]> {
+  const result: number[] = [];
+  const allOptions = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: 3, ...options };
+  for await (const batch of searcher.search(s, p, o, allOptions)) {
+    for (let i = 0; i < batch.length; i++) {
+      result.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
+    }
+  }
+  return result;
+}
+
+describe('TriplesSearcher', () => {
+  let document: HdtDocument;
+
+  beforeAll(async() => {
+    document = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+  });
+
+  it('produces nothing for a zero limit', async() => {
+    await expect(collect(document.searcher, 0, 0, 0, { limit: 0 })).resolves.toEqual([]);
+  });
+
+  it('produces nothing for unknown ids', async() => {
+    const { numSubjects } = document.triples;
+    await expect(collect(document.searcher, numSubjects + 1, 0, 0)).resolves.toEqual([]);
+    await expect(document.searcher.count(numSubjects + 1, 0, 0)).resolves.toEqual({ count: 0, exact: true });
+    await expect(collect(document.searcher, 0, 100_000, 0)).resolves.toEqual([]);
+    await expect(document.searcher.count(0, 100_000, 0)).resolves.toEqual({ count: 0, exact: true });
+    await expect(collect(document.searcher, 0, 0, 100_000)).resolves.toEqual([]);
+    await expect(document.searcher.count(0, 0, 100_000)).resolves.toEqual({ count: 0, exact: true });
+    await expect(collect(document.searcher, 0, 1, 100_000)).resolves.toEqual([]);
+    await expect(document.searcher.count(1, 100_000, 1)).resolves.toEqual({ count: 0, exact: true });
+    const [ triple ] = await collect(document.searcher, 0, 0, 0, { limit: 1 });
+    await expect(document.searcher.count(triple, 0, 0)).resolves.toMatchObject({ exact: true });
+    const first = await collect(document.searcher, 1, 0, 0, { limit: 1 });
+    await expect(document.searcher.count(first[0], first[1], first[2])).resolves.toEqual({ count: 1, exact: true });
+    await expect(document.searcher.count(first[0], first[1], 100_000)).resolves.toEqual({ count: 0, exact: true });
+  });
+
+  it('produces nothing for offsets beyond the results', async() => {
+    await expect(collect(document.searcher, 0, 0, 1, { offset: 1_000_000 })).resolves.toEqual([]);
+    await expect(collect(document.searcher, 0, 1, 0, { offset: 1_000_000 })).resolves.toEqual([]);
+    await expect(collect(document.searcher, 1, 0, 0, { offset: 1_000_000 })).resolves.toEqual([]);
+  });
+
+  it('scans without index', async() => {
+    const searcher = new TriplesSearcher(document.triples, async() => undefined);
+    const expected = readExpected('synthetic').patterns
+      .filter(([ s, p, o, offset, limit ]) => s === 0 && (p > 0 || o > 0) && offset === 0 && limit > 100_000);
+    expect(expected.length).toBeGreaterThan(0);
+    const sorted = (ids: number[]): string[] => Array
+      .from({ length: ids.length / 3 }, (_, i) => ids.slice(i * 3, (i * 3) + 3).join(' '))
+      .sort();
+    for (const [ s, p, o,,,,, triples ] of expected) {
+      expect(sorted(await collect(searcher, s, p, o))).toEqual(sorted(triples));
+      await expect(collect(searcher, s, p, o, { offset: 1, limit: 2 })).resolves
+        .toEqual((await collect(searcher, s, p, o)).slice(3, 9));
+      await expect(searcher.count(s, p, o)).resolves.toEqual({ count: document.triples.numTriples, exact: false });
+    }
+  });
+});

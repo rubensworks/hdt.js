@@ -1,0 +1,251 @@
+import { copyFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type * as RDF from '@rdfjs/types';
+import { DataFactory } from 'rdf-data-factory';
+import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
+import { HdtDocument, OptionalByteSource, OptionalSourceMissingError } from '../lib/HdtDocument';
+import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
+import type { IByteSource } from '../lib/io/IByteSource';
+import { ASSETS, createControlInformation, createFetch, readAsset } from './util';
+
+const DF = new DataFactory();
+const EX = 'http://ex.org/';
+const XSD = 'http://www.w3.org/2001/XMLSchema#';
+
+async function collect(iterable: AsyncIterable<RDF.Quad>): Promise<string[]> {
+  const result: string[] = [];
+  for await (const quad of iterable) {
+    result.push(`${quad.subject.value} ${quad.predicate.value} ${quad.object.termType}:${quad.object.value}`);
+  }
+  return result;
+}
+
+describe('HdtDocument', () => {
+  describe('opening', () => {
+    it('throws on invalid page sizes', async() => {
+      await expect(HdtDocument.fromBuffer(readAsset('edge.hdt'), { pageSize: 12 }))
+        .rejects.toThrow('The page size must be a positive multiple of 8, got 12');
+      await expect(HdtDocument.fromBuffer(readAsset('edge.hdt'), { pageSize: 0 }))
+        .rejects.toThrow('The page size must be a positive multiple of 8, got 0');
+    });
+
+    it('throws on unsupported containers', async() => {
+      await expect(HdtDocument.fromBuffer(createControlInformation(1, '<other>', '')))
+        .rejects.toThrow('Unsupported HDT container format <other>');
+      await expect(HdtDocument.fromBuffer(createControlInformation(2, '<http://purl.org/HDT/hdt#HDTv1>', '')))
+        .rejects.toThrow('Unsupported HDT container format');
+    });
+
+    it('throws on unsupported headers', async() => {
+      const data = new Uint8Array([
+        ...createControlInformation(1, '<http://purl.org/HDT/hdt#HDTv1>', ''),
+        ...createControlInformation(2, 'other', 'length=0;'),
+      ]);
+      await expect(HdtDocument.fromBuffer(data)).rejects.toThrow('Unsupported HDT header format other');
+    });
+
+    it('reads the header', async() => {
+      const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+      expect(document.header).toContain('<http://purl.org/HDT/hdt#triplesnumTriples> "12"');
+    });
+
+    it('accepts empty headers', async() => {
+      const data = new Uint8Array([
+        ...createControlInformation(1, '<http://purl.org/HDT/hdt#HDTv1>', ''),
+        ...createControlInformation(2, 'ntriples', 'length=0;'),
+        ...createControlInformation(3, '<other>', ''),
+      ]);
+      await expect(HdtDocument.fromBuffer(data)).rejects.toThrow('Unsupported HDT dictionary format <other>');
+    });
+
+    it('finds index files next to files', async() => {
+      const directory = mkdtempSync(join(tmpdir(), 'hdt-'));
+      copyFileSync(join(ASSETS, 'edge.hdt'), join(directory, 'edge.hdt'));
+      const generated = await HdtDocument.fromFile(join(directory, 'edge.hdt'), { generateIndex: false });
+      await expect(generated.getIndex()).resolves.toBeUndefined();
+      await generated.close();
+
+      copyFileSync(join(ASSETS, 'edge.hdt.index.v1-1'), join(directory, 'edge.hdt.index'));
+      for (const loadIntoMemory of [ false, true ]) {
+        const document = await HdtDocument
+          .fromFile(join(directory, 'edge.hdt'), { generateIndex: false, loadIntoMemory });
+        await expect(document.getIndex()).resolves.toBeDefined();
+        await document.close();
+      }
+    });
+
+    it('discovers indexes over HTTP', async() => {
+      const fetch = createFetch({
+        'http://example.org/edge.hdt': readAsset('edge.hdt'),
+        'http://example.org/edge.hdt.index.v1-1': readAsset('edge.hdt.index.v1-1'),
+      });
+      const document = await HdtDocument.fromUrl('http://example.org/edge.hdt', { fetch, generateIndex: false });
+      await expect(document.getIndex()).resolves.toBeDefined();
+      expect(fetch.requests.some(request => request.url.endsWith('.index.v1-1'))).toBe(true);
+    });
+
+    it('opens with default options', async() => {
+      const fetch = createFetch({ 'http://example.org/edge.hdt': readAsset('edge.hdt') });
+      const spy = jest.spyOn(globalThis, 'fetch').mockImplementation(fetch);
+      const documents = [
+        await HdtDocument.fromUrl('http://example.org/edge.hdt'),
+        await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ])),
+        await HdtDocument.fromSource(new ByteSourceBuffer(readAsset('edge.hdt'))),
+      ];
+      for (const document of documents) {
+        let count = 0;
+        for await (const batch of document.searchTripleIds(0, 0, 0)) {
+          count += batch.length;
+        }
+        expect(count).toBe(12);
+      }
+      spy.mockRestore();
+    });
+
+    it('generates indexes over HTTP if they do not exist', async() => {
+      const fetch = createFetch({ 'http://example.org/edge.hdt': readAsset('edge.hdt') });
+      const document = await HdtDocument.fromUrl('http://example.org/edge.hdt', { fetch });
+      await expect(document.getIndex()).resolves.toBeDefined();
+      await expect(collect(document.searchTriples(null, null, DF.namedNode(`${EX}s1`))))
+        .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+    });
+
+    it('does not read indexes if disabled', async() => {
+      const fetch = createFetch({ 'http://example.org/edge.hdt': readAsset('edge.hdt') });
+      const document = await HdtDocument.fromUrl('http://example.org/edge.hdt', {
+        fetch,
+        index: false,
+        generateIndex: false,
+      });
+      await expect(document.getIndex()).resolves.toBeUndefined();
+      expect(fetch.requests.some(request => request.url.endsWith('.index.v1-1'))).toBe(false);
+    });
+
+    it('throws on invalid explicit indexes', async() => {
+      const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
+      });
+      await expect(document.getIndex()).rejects.toThrow('Invalid HDT index: has 1 triples instead of 12');
+    });
+  });
+
+  describe('querying', () => {
+    let document: HdtDocument;
+
+    beforeAll(async() => {
+      document = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+    });
+
+    it('converts terms to ids', async() => {
+      await expect(document.termToIds(undefined, TripleComponentRole.subject)).resolves.toBeUndefined();
+      await expect(document.termToIds(DF.variable('v'), TripleComponentRole.subject)).resolves.toBeUndefined();
+      await expect(document.termToIds(DF.namedNode(`${EX}x`), TripleComponentRole.subject)).resolves.toEqual([]);
+      await expect(document.termToIds(DF.namedNode(`${EX}s2`), TripleComponentRole.subject)).resolves.toEqual([ 4 ]);
+      await expect(document.termToIds(DF.literal('x'), TripleComponentRole.object)).resolves.toHaveLength(2);
+    });
+
+    it('searches all triples', async() => {
+      const quads = await collect(document.searchTriples());
+      expect(quads).toHaveLength(12);
+      expect(quads[0]).toBe(`b1 ${EX}p1 NamedNode:${EX}s1`);
+      await expect(document.countTriples()).resolves.toEqual({ count: 12, exact: true });
+    });
+
+    it('produces RDF/JS quads', async() => {
+      const quads: RDF.Quad[] = [];
+      for await (const quad of document.searchTriples(DF.namedNode(`${EX}s1`), DF.namedNode(`${EX}p2`))) {
+        quads.push(quad);
+      }
+      expect(quads.map(quad => quad.object)).toEqual([
+        DF.literal('1', DF.namedNode(`${XSD}integer`)),
+        DF.literal('esc "q" \\ \n nl é 😀'),
+        DF.literal('hallo', 'nl-BE'),
+        DF.literal('hello', 'en'),
+      ]);
+      expect(quads[0].graph).toEqual(DF.defaultGraph());
+    });
+
+    it('finds literals with any language tag casing', async() => {
+      await expect(collect(document.searchTriples(null, null, DF.literal('hallo', 'nl-be'))))
+        .resolves.toEqual([ `${EX}s1 ${EX}p2 Literal:hallo` ]);
+    });
+
+    it('finds both forms of string literals', async() => {
+      await expect(collect(document.searchTriples(null, null, DF.literal('x')))).resolves.toEqual([
+        `${EX}s2 ${EX}p2 Literal:x`,
+        `${EX}s2 ${EX}p2 Literal:x`,
+        `${EX}o1 ${EX}p3 Literal:x`,
+      ]);
+      await expect(document.countTriples(null, null, DF.literal('x'))).resolves.toEqual({ count: 3, exact: true });
+    });
+
+    it('applies offsets and limits over multiple forms of terms', async() => {
+      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { offset: 1, limit: 1 })))
+        .resolves.toEqual([ `${EX}s2 ${EX}p2 Literal:x` ]);
+      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { offset: 2 })))
+        .resolves.toEqual([ `${EX}o1 ${EX}p3 Literal:x` ]);
+      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { limit: 2 }))).resolves.toHaveLength(2);
+    });
+
+    it('applies offsets and limits', async() => {
+      await expect(collect(document.searchTriples(DF.namedNode(`${EX}s1`), null, null, { offset: 1, limit: 2 })))
+        .resolves.toEqual([ `${EX}s1 ${EX}p1 Literal:plain`, `${EX}s1 ${EX}p2 Literal:1` ]);
+    });
+
+    it('produces nothing for unknown terms', async() => {
+      await expect(collect(document.searchTriples(DF.namedNode(`${EX}x`)))).resolves.toEqual([]);
+      await expect(document.countTriples(DF.namedNode(`${EX}x`))).resolves.toEqual({ count: 0, exact: true });
+    });
+
+    it('filters repeated variables', async() => {
+      const x = DF.variable('x');
+      await expect(collect(document.searchTriples(x, null, x))).resolves.toEqual([ `${EX}o1 ${EX}p1 NamedNode:${EX}o1` ]);
+      await expect(collect(document.searchTriples(x, x, null))).resolves.toEqual([]);
+      await expect(collect(document.searchTriples(null, x, x))).resolves.toEqual([]);
+      await expect(collect(document.searchTriples(x, null, x, { offset: 1 }))).resolves.toEqual([]);
+      await expect(document.countTriples(x, null, x)).resolves.toEqual({ count: 12, exact: false });
+      await expect(document.countTriples(x, DF.variable('y'), DF.variable('z')))
+        .resolves.toEqual({ count: 12, exact: true });
+    });
+
+    it('produces batches of quads', async() => {
+      const batches: RDF.Quad[][] = [];
+      for await (const batch of document.searchTripleBatches()) {
+        batches.push(batch);
+      }
+      expect(batches.flat()).toHaveLength(12);
+    });
+  });
+
+  it('produces the same quads with lazily loaded data', async() => {
+    const memory = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    const paged = await HdtDocument
+      .fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 64, cacheSize: 2_048, batchSize: 50 });
+    const expected = await collect(memory.searchTriples());
+    expect(expected.length).toBeGreaterThan(1_000);
+    await expect(collect(paged.searchTriples())).resolves.toEqual(expected);
+    // Again, with cached terms
+    await expect(collect(paged.searchTriples())).resolves.toEqual(expected);
+    await paged.close();
+  });
+});
+
+describe('OptionalByteSource', () => {
+  it('delegates to the source', async() => {
+    const source = new OptionalByteSource(new ByteSourceBuffer(new Uint8Array([ 1, 2, 3 ])));
+    expect(source.inMemory).toBe(true);
+    await expect(source.getSize()).resolves.toBe(3);
+    await expect(source.read(1, 1)).resolves.toEqual(new Uint8Array([ 2 ]));
+    await source.close();
+  });
+
+  it('throws a missing error if the size can not be determined', async() => {
+    const source = new OptionalByteSource(<IByteSource> <unknown> {
+      getSize: async() => {
+        throw new Error('missing');
+      },
+    });
+    await expect(source.getSize()).rejects.toThrow(OptionalSourceMissingError);
+  });
+});

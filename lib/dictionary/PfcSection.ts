@@ -1,0 +1,366 @@
+import type { PageCache } from '../io/PageCache';
+import { PinSet } from '../io/PageCache';
+import { PagedRegion } from '../io/PagedRegion';
+import type { WindowReader } from '../io/WindowReader';
+import { LogArray } from '../structure/LogArray';
+import { crc8 } from '../util/Crc';
+import { EndOfWindowError } from '../util/EndOfWindowError';
+import type { IVByteResult } from '../util/VByte';
+import { decodeVByte } from '../util/VByte';
+
+const PFC_TYPE = 2;
+
+/**
+ * Header of a serialized PFC section.
+ */
+export interface IPfcHeader {
+  numStrings: number;
+  textLength: number;
+  blockSize: number;
+  headerLength: number;
+}
+
+/**
+ * Parse the header of a serialized Plain Front Coding section.
+ */
+export function parsePfcHeader(data: Uint8Array): IPfcHeader {
+  if (data.length === 0) {
+    throw new EndOfWindowError();
+  }
+  if (data[0] !== PFC_TYPE) {
+    throw new Error(`Unsupported HDT dictionary section type ${data[0]}`);
+  }
+  const result: IVByteResult = { value: 0, position: 1 };
+  const numStrings = decodeVByte(data, result.position, result).value;
+  const textLength = decodeVByte(data, result.position, result).value;
+  const blockSize = decodeVByte(data, result.position, result).value;
+  if (data.length <= result.position) {
+    throw new EndOfWindowError();
+  }
+  if (crc8(data, 0, result.position) !== data[result.position]) {
+    throw new Error('Invalid HDT dictionary section: header CRC mismatch');
+  }
+  return { numStrings, textLength, blockSize, headerLength: result.position + 1 };
+}
+
+/**
+ * Allocate a byte array, which is a Node.js Buffer if available for faster string decoding.
+ */
+function allocateBytes(length: number): Uint8Array {
+  return typeof Buffer === 'undefined' ? new Uint8Array(length) : Buffer.allocUnsafe(length);
+}
+
+/**
+ * Compare a null-terminated string at the given position with a key, bytewise.
+ * @return Negative, zero, or positive.
+ */
+function compareNullTerminated(data: Uint8Array, position: number, key: Uint8Array): number {
+  for (let i = 0; ; i++) {
+    const byte = data[position + i];
+    if (i === key.length) {
+      return byte === 0 ? 0 : 1;
+    }
+    if (byte !== key[i]) {
+      return byte - key[i];
+    }
+  }
+}
+
+/**
+ * A dictionary section of strings, sorted and compressed with Plain Front Coding.
+ * Strings are grouped in blocks, of which the first string is stored completely,
+ * and the others as a VByte shared-prefix length followed by a null-terminated suffix.
+ */
+export class PfcSection {
+  public readonly numStrings: number;
+  public readonly blockSize: number;
+  public readonly numBlocks: number;
+  public readonly blocks: LogArray;
+  public readonly text: PagedRegion;
+
+  private readonly decoder = new TextDecoder();
+  private scratch = allocateBytes(256);
+  // State of the last extracted string, so that subsequent strings in the same block can be decoded incrementally
+  private cursorBlock = -1;
+  private cursorIndex = 0;
+  private cursorPosition = 0;
+  private cursorLength = 0;
+  private cursorData: Uint8Array = this.scratch;
+
+  public constructor(header: IPfcHeader, blocks: LogArray, text: PagedRegion) {
+    this.numStrings = header.numStrings;
+    this.blockSize = header.blockSize;
+    this.numBlocks = Math.max(0, blocks.length - 1);
+    this.blocks = blocks;
+    this.text = text;
+  }
+
+  /**
+   * Read a PFC section at the given offset.
+   * @param reader Reader for the whole source.
+   * @param offset Offset of the section.
+   * @param cache The page cache.
+   * @param pageSize Page size.
+   * @return The section and the total number of serialized bytes.
+   */
+  public static async read(
+    reader: WindowReader,
+    offset: number,
+    cache: PageCache,
+    pageSize: number,
+  ): Promise<{ section: PfcSection; byteLength: number }> {
+    const header = await reader.parse(offset, parsePfcHeader, 64);
+    const blocksOffset = offset + header.headerLength;
+    const { array: blocks, byteLength: blocksLength } = await LogArray.read(reader, blocksOffset, cache, pageSize);
+    const textOffset = blocksOffset + blocksLength;
+    const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize);
+    return {
+      section: new PfcSection(header, blocks, text),
+      byteLength: textOffset + header.textLength + 4 - offset,
+    };
+  }
+
+  /**
+   * Make sure the given blocks are loaded.
+   * Returns undefined if nothing had to be loaded.
+   */
+  public ensureBlocks(blocks: number[], pins?: PinSet): Promise<void> | undefined {
+    if (this.isResident()) {
+      return undefined;
+    }
+    const localPins = pins ?? new PinSet();
+    const loads: Promise<void>[] = [];
+    for (const block of blocks) {
+      const loading = this.blocks.ensure(block, block + 2, localPins);
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    const result = loads.length > 0 ?
+      Promise.all(loads).then(() => this.ensureBlocksText(blocks, localPins)) :
+      this.ensureBlocksText(blocks, localPins);
+    if (pins) {
+      return result;
+    }
+    if (result) {
+      return result.finally(() => localPins.release());
+    }
+    localPins.release();
+    return undefined;
+  }
+
+  private ensureBlocksText(blocks: number[], pins: PinSet): Promise<void> | undefined {
+    const loads: Promise<void>[] = [];
+    for (const block of blocks) {
+      const loading = this.text.ensure(this.blocks.get(block), this.blocks.get(block + 1), pins);
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    return loads.length > 0 ? Promise.all(loads).then(() => {}) : undefined;
+  }
+
+  /**
+   * Block index of the given 1-based id.
+   */
+  public blockOf(id: number): number {
+    return Math.floor((id - 1) / this.blockSize);
+  }
+
+  /**
+   * If all data is loaded and can not be evicted.
+   */
+  public isResident(): boolean {
+    return this.text.resident && this.blocks.region.resident;
+  }
+
+  /**
+   * Get the string with the given 1-based id, of which the block must be loaded.
+   */
+  public extract(id: number): string {
+    if (!(id >= 1 && id <= this.numStrings)) {
+      throw new Error(`Invalid dictionary id ${id}, expected a value between 1 and ${this.numStrings}`);
+    }
+    const block = Math.floor((id - 1) / this.blockSize);
+    const index = id - 1 - (block * this.blockSize);
+    if (block !== this.cursorBlock || index < this.cursorIndex) {
+      const data = this.text.bytes(this.blocks.get(block), this.blocks.get(block + 1));
+      this.cursorData = data;
+      this.cursorBlock = block;
+      this.cursorIndex = 0;
+      this.cursorPosition = 0;
+      this.cursorLength = 0;
+      this.appendSuffix(data);
+    }
+    while (this.cursorIndex < index) {
+      this.cursorIndex++;
+      const data = this.cursorData;
+      // Inline VByte decoding of the shared prefix length
+      let length = 0;
+      let multiplier = 1;
+      for (;;) {
+        const byte = data[this.cursorPosition++];
+        if (byte === undefined) {
+          throw new Error(`Invalid dictionary block ${block}`);
+        }
+        length += (byte & 0x7F) * multiplier;
+        if (byte & 0x80) {
+          break;
+        }
+        multiplier *= 128;
+      }
+      this.cursorLength = length;
+      this.appendSuffix(data);
+    }
+    return this.decodeScratch(this.cursorLength);
+  }
+
+  /**
+   * Append the null-terminated suffix at the cursor position to the scratch buffer.
+   */
+  private appendSuffix(data: Uint8Array): void {
+    let position = this.cursorPosition;
+    let length = this.cursorLength;
+    // The suffix can not be longer than the remainder of the block
+    if (length + data.length - position > this.scratch.length) {
+      const scratch = allocateBytes((length + data.length - position) * 2);
+      scratch.set(this.scratch.subarray(0, length));
+      this.scratch = scratch;
+    }
+    const scratch = this.scratch;
+    while (position < data.length) {
+      const byte = data[position];
+      if (byte === 0) {
+        break;
+      }
+      scratch[length++] = byte;
+      position++;
+    }
+    this.cursorLength = length;
+    this.cursorPosition = position + 1;
+  }
+
+  private decodeScratch(length: number): string {
+    const scratch = <Uint8Array & { utf8Slice?: (start: number, end: number) => string }> this.scratch;
+    return scratch.utf8Slice ? scratch.utf8Slice(0, length) : this.decoder.decode(scratch.subarray(0, length));
+  }
+
+  /**
+   * Find the 1-based id of the given encoded string, loading data as needed.
+   * @return The id, or 0 if not found.
+   */
+  public async locate(key: Uint8Array, pins?: PinSet): Promise<number> {
+    if (this.numBlocks === 0) {
+      return 0;
+    }
+    if (this.isResident()) {
+      return this.locateLoaded(key);
+    }
+    if (!pins) {
+      const localPins = new PinSet();
+      try {
+        return await this.locate(key, localPins);
+      } finally {
+        localPins.release();
+      }
+    }
+
+    // Find the last block of which the first string is not larger than the key
+    let low = 0;
+    let high = this.numBlocks - 1;
+    let candidate = -1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const loading = this.ensureBlocks([ mid ], pins);
+      if (loading) {
+        await loading;
+      }
+      const cmp = this.compareBlock(mid, key);
+      if (cmp === 0) {
+        return (mid * this.blockSize) + 1;
+      }
+      if (cmp < 0) {
+        candidate = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    // The candidate block is still pinned from the binary search
+    return candidate < 0 ? 0 : this.locateInBlock(candidate, key);
+  }
+
+  /**
+   * Synchronous variant of `locate` for resident sections.
+   */
+  protected locateLoaded(key: Uint8Array): number {
+    let low = 0;
+    let high = this.numBlocks - 1;
+    let candidate = -1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const cmp = this.compareBlock(mid, key);
+      if (cmp === 0) {
+        return (mid * this.blockSize) + 1;
+      }
+      if (cmp < 0) {
+        candidate = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return candidate < 0 ? 0 : this.locateInBlock(candidate, key);
+  }
+
+  /**
+   * Compare the first string of a loaded block with the given key.
+   */
+  protected compareBlock(block: number, key: Uint8Array): number {
+    const start = this.blocks.get(block);
+    if (this.text.resident) {
+      return compareNullTerminated(this.text.pages[0]!.bytes, start, key);
+    }
+    return compareNullTerminated(this.text.bytes(start, this.blocks.get(block + 1)), 0, key);
+  }
+
+  private locateInBlock(block: number, key: Uint8Array): number {
+    const data = this.text.bytes(this.blocks.get(block), this.blocks.get(block + 1));
+    const result: IVByteResult = { value: 0, position: 0 };
+    // Length of the prefix shared by the previous string and the key
+    let common = 0;
+    while (common < key.length && data[common] === key[common]) {
+      common++;
+    }
+    let position = data.indexOf(0) + 1;
+    for (let i = 1; i < this.blockSize && position < data.length; i++) {
+      const prefix = decodeVByte(data, position, result).value;
+      position = result.position;
+      let end = data.indexOf(0, position);
+      if (end < 0) {
+        end = data.length;
+      }
+      if (prefix < common) {
+        // This string diverges earlier from the key than the previous one, so it is larger
+        return 0;
+      }
+      if (prefix === common) {
+        // Compare the suffix with the remainder of the key
+        let j = 0;
+        while (position + j < end && common + j < key.length && data[position + j] === key[common + j]) {
+          j++;
+        }
+        if (position + j === end && common + j === key.length) {
+          return (block * this.blockSize) + i + 1;
+        }
+        if (position + j < end && (common + j === key.length || data[position + j] > key[common + j])) {
+          return 0;
+        }
+        common += j;
+      }
+      position = end + 1;
+    }
+    return 0;
+  }
+}

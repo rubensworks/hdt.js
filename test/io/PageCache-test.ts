@@ -1,0 +1,46 @@
+import type { IPage } from '../../lib/io/PageCache';
+import { PageCache, PinSet } from '../../lib/io/PageCache';
+
+function page(size: number): IPage {
+  return { bytes: new Uint8Array(size), words: new Uint32Array(size / 4), size, pins: 0, evict: jest.fn() };
+}
+
+describe('PageCache', () => {
+  it('evicts least recently used unpinned pages', () => {
+    const cache = new PageCache(16);
+    const pages = [ page(8), page(8), page(8), page(8) ];
+    for (const p of pages) {
+      cache.add(p);
+    }
+    expect(cache.size).toBe(32);
+    cache.touch(pages[0]);
+    const pins = new PinSet();
+    pins.pin(pages[1]);
+    cache.evict();
+    expect(cache.size).toBe(16);
+    expect(pages[0].evict).not.toHaveBeenCalled();
+    expect(pages[1].evict).not.toHaveBeenCalled();
+    expect(pages[2].evict).toHaveBeenCalledTimes(1);
+    expect(pages[3].evict).toHaveBeenCalledTimes(1);
+    cache.touch(pages[2]);
+    pins.release();
+    expect(pages[1].pins).toBe(0);
+  });
+
+  it('does nothing within budget', () => {
+    const cache = new PageCache(16);
+    const p = page(8);
+    cache.add(p);
+    cache.evict();
+    expect(p.evict).not.toHaveBeenCalled();
+  });
+
+  it('stays over budget if all pages are pinned', () => {
+    const cache = new PageCache(4);
+    const p = page(8);
+    cache.add(p);
+    new PinSet().pin(p);
+    cache.evict();
+    expect(cache.size).toBe(8);
+  });
+});

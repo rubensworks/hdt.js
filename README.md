@@ -1,0 +1,153 @@
+# HDT.js
+
+[![Build status](https://github.com/rubensworks/hdt.js/workflows/CI/badge.svg)](https://github.com/rubensworks/hdt.js/actions?query=workflow%3ACI)
+[![Coverage Status](https://coveralls.io/repos/github/rubensworks/hdt.js/badge.svg?branch=master)](https://coveralls.io/github/rubensworks/hdt.js?branch=master)
+[![npm version](https://badge.fury.io/js/hdt-js.svg)](https://www.npmjs.com/package/hdt-js)
+
+A pure TypeScript/JavaScript reader for [HDT](https://www.rdfhdt.org/) files,
+which works in both Node.js and browsers.
+
+HDT files can be read from memory, local files, Blobs, or remotely over HTTP(S).
+Except for in-memory buffers, only the parts of a file that are needed for a query are read,
+which means that large HDT files can be queried over HTTP using Range requests without downloading them completely.
+
+Triple patterns produce [RDF/JS](http://rdf.js.org/data-model-spec/) quads.
+
+## Installation
+
+```bash
+$ npm install hdt-js
+```
+or
+```bash
+$ yarn add hdt-js
+```
+
+This package also works out-of-the-box in browsers via tools such as [webpack](https://webpack.js.org/) and [vite](https://vite.dev/).
+
+## Usage
+
+### Opening HDT files
+
+```typescript
+import { HdtDocument } from 'hdt-js';
+
+// Over HTTP(S), via Range requests
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt');
+
+// From a local file in Node.js, read lazily
+const document = await HdtDocument.fromFile('data.hdt');
+
+// From a local file in Node.js, read completely into memory, which is faster but uses more memory
+const document = await HdtDocument.fromFile('data.hdt', { loadIntoMemory: true });
+
+// From a Blob, such as a File from an <input type="file"> in a browser, read lazily
+const document = await HdtDocument.fromBlob(file);
+
+// From a buffer
+const document = await HdtDocument.fromBuffer(uint8Array);
+```
+
+When reading over HTTP, the server must support Range requests.
+In browsers, it must also allow the `range` request header and expose the `content-range` response header via CORS.
+If the server does not support Range requests, the complete file is downloaded.
+
+### Searching triples
+
+```typescript
+import { DataFactory } from 'rdf-data-factory';
+
+const DF = new DataFactory();
+
+for await (const quad of document.searchTriples(DF.namedNode('http://example.org/s'), null, null)) {
+  console.log(quad);
+}
+```
+
+Undefined, `null`, and variable terms are wildcards.
+Repeated variables are taken into account, such as in `?x <p> ?x`.
+
+Results can be paged with `offset` and `limit`:
+```typescript
+document.searchTriples(null, DF.namedNode('http://example.org/p'), null, { offset: 100, limit: 10 });
+```
+
+Results can also be consumed as arrays of quads, which is slightly faster:
+```typescript
+for await (const quads of document.searchTripleBatches(subject, predicate, object)) {
+  console.log(quads.length);
+}
+```
+
+### Counting triples
+
+```typescript
+const { count, exact } = await document.countTriples(null, DF.namedNode('http://example.org/p'), null);
+```
+
+If `exact` is false, `count` is an estimate.
+
+### Indexes
+
+Patterns of which the subject is a wildcard, but the predicate or object is not, require an additional index.
+This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates next to HDT files, ending with `.hdt.index.v1-1`.
+
+`fromFile` and `fromUrl` automatically use such an index if it exists next to the HDT file.
+Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
+
+### Options
+
+All methods to open HDT files accept the following options:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `dataFactory` | `new DataFactory()` | An RDF/JS data factory for producing terms and quads. |
+| `index` | auto-discovered | A source of an hdt-cpp index, or `false` to never read an index. |
+| `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
+| `pageSize` | 256 KiB for files and blobs, 64 KiB otherwise | Number of bytes that are read at once. |
+| `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
+| `batchSize` | 4096 | Number of triples that are produced per batch. |
+
+`fromUrl` additionally accepts a custom `fetch` function and `headers`.
+
+### Custom sources
+
+Any random-access source of bytes can be used by implementing `IByteSource`:
+
+```typescript
+import { HdtDocument, IByteSource } from 'hdt-js';
+
+const source: IByteSource = {
+  inMemory: false,
+  getSize: async() => 123,
+  read: async(offset, length) => new Uint8Array(length),
+  close: async() => {},
+};
+const document = await HdtDocument.fromSource(source);
+```
+
+### Triple ids
+
+For lower-level access, triples can also be searched by dictionary ids, where 0 is a wildcard:
+
+```typescript
+import { TripleComponentRole } from 'hdt-js';
+
+const [ subjectId ] = await document.termToIds(DF.namedNode('http://example.org/s'), TripleComponentRole.subject);
+for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
+  for (let i = 0; i < batch.length; i++) {
+    console.log(batch.subjects[i], batch.predicates[i], batch.objects[i]);
+  }
+}
+```
+
+### Limitations
+
+Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt crate are supported:
+a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
+Compressed (`.hdt.gz`) files must be decompressed first.
+
+## License
+This software is written by [Ruben Taelman](http://rubensworks.net/).
+
+This code is released under the [MIT license](http://opensource.org/licenses/MIT).

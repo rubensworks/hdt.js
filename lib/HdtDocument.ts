@@ -1,0 +1,558 @@
+import type * as RDF from '@rdfjs/types';
+import { DataFactory } from 'rdf-data-factory';
+import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
+import { TermConverter } from './dictionary/TermConverter';
+import { ControlInformationType, parseControlInformation } from './format/ControlInformation';
+import { ByteSourceBlob } from './io/ByteSourceBlob';
+import { ByteSourceBuffer } from './io/ByteSourceBuffer';
+import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFile';
+import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
+import { ByteSourceHttp } from './io/ByteSourceHttp';
+import type { IByteSource } from './io/IByteSource';
+import { PageCache, PinSet } from './io/PageCache';
+import { PagedRegion } from './io/PagedRegion';
+import { WindowReader } from './io/WindowReader';
+import { BitmapTriples } from './triples/BitmapTriples';
+import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
+import { TriplesIndex } from './triples/TriplesIndex';
+import { TriplesSearcher } from './triples/TriplesSearcher';
+
+const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
+const TERM_CACHE_SIZE = 16_384;
+
+/**
+ * Options for opening an HDT document.
+ */
+export interface IHdtDocumentOptions {
+  /**
+   * Factory for the produced terms and quads.
+   */
+  dataFactory?: RDF.DataFactory;
+  /**
+   * Source of an hdt-cpp compatible index (`.hdt.index.v1-1`), or false to never read one.
+   */
+  index?: IByteSource | false;
+  /**
+   * If an index may be generated in memory when it is needed but not available, which loads all triples.
+   * Defaults to true.
+   */
+  generateIndex?: boolean;
+  /**
+   * Page size in bytes for lazily loaded data.
+   * Defaults to 256 KiB for files and blobs, and 64 KiB otherwise.
+   */
+  pageSize?: number;
+  /**
+   * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 128 MiB.
+   */
+  cacheSize?: number;
+  /**
+   * Number of triples produced per batch. Defaults to 4096.
+   */
+  batchSize?: number;
+}
+
+/**
+ * Options for searching triples.
+ */
+export interface ISearchTriplesOptions {
+  /**
+   * Number of matching triples to skip.
+   */
+  offset?: number;
+  /**
+   * Maximum number of triples to produce.
+   */
+  limit?: number;
+}
+
+/**
+ * An HDT document that can be searched by triple patterns.
+ */
+export class HdtDocument {
+  public readonly source: IByteSource;
+  public readonly header: string;
+  public readonly dictionary: FourSectionDictionary;
+  public readonly triples: BitmapTriples;
+  public readonly searcher: TriplesSearcher;
+  public readonly dataFactory: RDF.DataFactory;
+  public readonly converter: TermConverter;
+
+  private readonly indexSource: IByteSource | undefined;
+  private readonly generateIndex: boolean;
+  private readonly residentCache: PageCache;
+  private readonly cache: PageCache;
+  private readonly pageSize: number;
+  private readonly batchSize: number;
+  private index: Promise<TriplesIndex | undefined> | undefined;
+
+  private readonly predicateTerms: RDF.Term[] = [];
+  private readonly subjectTermKeys = new Float64Array(TERM_CACHE_SIZE).fill(-1);
+  private readonly subjectTerms: RDF.Term[] = Array.from({ length: TERM_CACHE_SIZE });
+  private readonly objectTermKeys = new Float64Array(TERM_CACHE_SIZE).fill(-1);
+  private readonly objectTerms: RDF.Term[] = Array.from({ length: TERM_CACHE_SIZE });
+  private readonly defaultGraph: RDF.DefaultGraph;
+
+  protected constructor(args: {
+    source: IByteSource;
+    header: string;
+    dictionary: FourSectionDictionary;
+    triples: BitmapTriples;
+    dataFactory: RDF.DataFactory;
+    indexSource: IByteSource | undefined;
+    generateIndex: boolean;
+    residentCache: PageCache;
+    cache: PageCache;
+    pageSize: number;
+    batchSize: number;
+  }) {
+    this.source = args.source;
+    this.header = args.header;
+    this.dictionary = args.dictionary;
+    this.triples = args.triples;
+    this.dataFactory = args.dataFactory;
+    this.converter = new TermConverter(args.dataFactory);
+    this.indexSource = args.indexSource;
+    this.generateIndex = args.generateIndex;
+    this.residentCache = args.residentCache;
+    this.cache = args.cache;
+    this.pageSize = args.pageSize;
+    this.batchSize = args.batchSize;
+    this.searcher = new TriplesSearcher(this.triples, () => this.getIndex());
+    this.defaultGraph = this.dataFactory.defaultGraph();
+  }
+
+  /**
+   * Open an HDT document from any byte source.
+   * @param source The byte source.
+   * @param options Options.
+   */
+  public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    const pageSize = options.pageSize ?? source.preferredPageSize ?? 65_536;
+    if (pageSize % 8 !== 0 || pageSize <= 0) {
+      throw new Error(`The page size must be a positive multiple of 8, got ${pageSize}`);
+    }
+    const residentCache = new PageCache(Number.POSITIVE_INFINITY);
+    const cache = source.inMemory ? residentCache : new PageCache(options.cacheSize ?? 134_217_728);
+    const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
+    const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize));
+
+    // Global control information
+    const global = await reader.parse(0, parseControlInformation);
+    if (global.type !== ControlInformationType.global || !global.format.startsWith(HDT_CONTAINER_PREFIX)) {
+      throw new Error(`Unsupported HDT container format ${global.format}`);
+    }
+    let position = global.byteLength;
+
+    // Header
+    const headerCi = await reader.parse(position, parseControlInformation);
+    if (headerCi.format !== 'ntriples') {
+      throw new Error(`Unsupported HDT header format ${headerCi.format}`);
+    }
+    position += headerCi.byteLength;
+    const headerLength = Number(headerCi.properties.length);
+    const header = new TextDecoder().decode(headerLength > 0 ? await reader.window(position, headerLength) : undefined);
+    position += headerLength;
+
+    // Dictionary and triples
+    const { dictionary, byteLength } = await FourSectionDictionary.read(reader, position, cache, regionPageSize);
+    position += byteLength;
+    const triples = await BitmapTriples.read(reader, position, residentCache, cache, regionPageSize);
+
+    // Load everything upfront if the source is in memory anyway
+    if (source.inMemory) {
+      await Promise.all([
+        ...[ dictionary.shared, dictionary.subjects, dictionary.predicates, dictionary.objects ]
+          .flatMap(section => [ section.blocks.region, section.text ]),
+        triples.arrayY.region,
+        triples.arrayZ.region,
+      ].map(region => region.ensure(0, region.length)));
+    }
+
+    return new HdtDocument({
+      source,
+      header,
+      dictionary,
+      triples,
+      dataFactory: options.dataFactory ?? new DataFactory(),
+      indexSource: options.index === false ? undefined : options.index,
+      generateIndex: options.generateIndex ?? true,
+      residentCache,
+      cache,
+      pageSize: regionPageSize,
+      batchSize: options.batchSize ?? 4_096,
+    });
+  }
+
+  /**
+   * Open an HDT document from a buffer.
+   * @param buffer The HDT file contents.
+   * @param options Options.
+   */
+  public static fromBuffer(buffer: Uint8Array, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.fromSource(new ByteSourceBuffer(buffer), options);
+  }
+
+  /**
+   * Open an HDT document from a Blob, such as a File in a browser, only reading the parts that are needed.
+   * @param blob The HDT file.
+   * @param options Options.
+   */
+  public static fromBlob(blob: Blob, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.fromSource(new ByteSourceBlob(blob), options);
+  }
+
+  /**
+   * Open an HDT document from a local file in Node.js.
+   * Unless an index is passed in the options, an index at `<path>.index.v1-1` or `<path>.index` is used if it exists.
+   * @param path The HDT file path.
+   * @param options Options.
+   */
+  public static async fromFile(
+    path: string,
+    options: IHdtDocumentOptions & { loadIntoMemory?: boolean } = {},
+  ): Promise<HdtDocument> {
+    let index = options.index;
+    if (index === undefined) {
+      for (const indexPath of [ `${path}.index.v1-1`, `${path}.index` ]) {
+        if (await fileExists(indexPath)) {
+          index = options.loadIntoMemory ?
+            new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
+            new ByteSourceFile(indexPath);
+          break;
+        }
+      }
+    }
+    const source = options.loadIntoMemory ?
+      new ByteSourceBuffer(await readFileToBuffer(path)) :
+      new ByteSourceFile(path);
+    return HdtDocument.fromSource(source, { ...options, index });
+  }
+
+  /**
+   * Open an HDT document over HTTP(S), only fetching the parts that are needed via Range requests.
+   * Unless an index is passed in the options, an index at `<url>.index.v1-1` is used if it exists.
+   * @param url The HDT file URL.
+   * @param options Options.
+   */
+  public static fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.fromSource(new ByteSourceHttp(url, options), {
+      ...options,
+      index: options.index ?? new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1`, options)),
+    });
+  }
+
+  /**
+   * Get the index, which is loaded or generated on first use.
+   * Resolves to undefined if no index is available and generation is disabled.
+   */
+  public getIndex(): Promise<TriplesIndex | undefined> {
+    if (!this.index) {
+      this.index = this.loadIndex();
+    }
+    return this.index;
+  }
+
+  protected async loadIndex(): Promise<TriplesIndex | undefined> {
+    if (this.indexSource) {
+      try {
+        const reader = new WindowReader(new PagedRegion(
+          this.indexSource,
+          this.cache,
+          0,
+          await this.indexSource.getSize(),
+          Math.min(this.pageSize, 65_536),
+        ));
+        return await TriplesIndex.read(reader, this.triples.numTriples, this.residentCache, this.cache, this.pageSize);
+      } catch (error: unknown) {
+        if (!(error instanceof OptionalSourceMissingError)) {
+          throw error;
+        }
+      }
+    }
+    return this.generateIndex ? TriplesIndex.generate(this.triples, this.residentCache) : undefined;
+  }
+
+  /**
+   * Get the ids of a term for the given role.
+   * @return The ids, an empty array if the term does not occur, or undefined if the term is a wildcard.
+   */
+  public async termToIds(term: RDF.Term | undefined | null, role: TripleComponentRole): Promise<number[] | undefined> {
+    const strings = this.converter.termToStrings(term);
+    if (!strings) {
+      return undefined;
+    }
+    const ids: number[] = [];
+    for (const value of strings) {
+      const id = await this.dictionary.stringToId(value, role);
+      if (id > 0) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Count the number of triples matching the given pattern.
+   * Variables and undefined terms are wildcards.
+   */
+  public async countTriples(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+  ): Promise<ITripleCount> {
+    const patterns = await this.toIdPatterns(subject, predicate, object);
+    let count = 0;
+    let exact = !HdtDocument.hasRepeatedVariables(subject, predicate, object);
+    for (const [ s, p, o ] of patterns) {
+      const result = await this.searcher.count(s, p, o);
+      count += result.count;
+      exact &&= result.exact;
+    }
+    return { count, exact };
+  }
+
+  /**
+   * Search triple ids matching the given pattern of ids, where 0 is a wildcard.
+   * The arrays of produced batches may be reused for subsequent batches.
+   */
+  public searchTripleIds(
+    subject: number,
+    predicate: number,
+    object: number,
+    options: ISearchTriplesOptions = {},
+  ): AsyncGenerator<ITripleIdBatch> {
+    return this.searcher.search(subject, predicate, object, {
+      offset: options.offset ?? 0,
+      limit: options.limit ?? Number.POSITIVE_INFINITY,
+      batchSize: this.batchSize,
+    });
+  }
+
+  /**
+   * Search triples matching the given pattern, produced in batches.
+   * Variables and undefined terms are wildcards.
+   */
+  public async* searchTripleBatches(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    options: ISearchTriplesOptions = {},
+  ): AsyncGenerator<RDF.Quad[]> {
+    const patterns = await this.toIdPatterns(subject, predicate, object);
+    const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
+    const direct = patterns.length === 1 && !repeated;
+    let skip = direct ? 0 : options.offset ?? 0;
+    let remaining = direct ? Number.POSITIVE_INFINITY : options.limit ?? Number.POSITIVE_INFINITY;
+    for (const [ s, p, o ] of patterns) {
+      for await (const batch of this.searchTripleIds(s, p, o, direct ? options : {})) {
+        let quads = await this.materialize(batch);
+        if (repeated) {
+          quads = quads.filter(quad => HdtDocument.matchesRepeatedVariables(quad, subject, predicate, object));
+        }
+        if (skip > 0) {
+          const skipped = Math.min(skip, quads.length);
+          quads = quads.slice(skipped);
+          skip -= skipped;
+        }
+        if (quads.length > remaining) {
+          quads = quads.slice(0, remaining);
+        }
+        remaining -= quads.length;
+        if (quads.length > 0) {
+          yield quads;
+        }
+        if (remaining <= 0) {
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * Search triples matching the given pattern.
+   * Variables and undefined terms are wildcards.
+   */
+  public async* searchTriples(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    options: ISearchTriplesOptions = {},
+  ): AsyncGenerator<RDF.Quad> {
+    for await (const quads of this.searchTripleBatches(subject, predicate, object, options)) {
+      yield* quads;
+    }
+  }
+
+  /**
+   * Convert a batch of triple ids into quads.
+   */
+  public async materialize(batch: ITripleIdBatch): Promise<RDF.Quad[]> {
+    const { subjects, predicates, objects, length } = batch;
+    const subjectTerms = await this.resolveTerms(subjects, length, TripleComponentRole.subject);
+    const predicateTerms = await this.resolveTerms(predicates, length, TripleComponentRole.predicate);
+    const objectTerms = await this.resolveTerms(objects, length, TripleComponentRole.object);
+    const quads: RDF.Quad[] = [];
+    for (let i = 0; i < length; i++) {
+      quads.push(this.dataFactory.quad(
+        <RDF.Quad_Subject> subjectTerms[i],
+        <RDF.Quad_Predicate> predicateTerms[i],
+        <RDF.Quad_Object> objectTerms[i],
+        this.defaultGraph,
+      ));
+    }
+    return quads;
+  }
+
+  /**
+   * Get the terms for the given ids, loading dictionary data for ids that are not cached.
+   */
+  protected async resolveTerms(ids: ArrayLike<number>, length: number, role: TripleComponentRole): Promise<RDF.Term[]> {
+    const terms: RDF.Term[] = [];
+    const missing: number[] = [];
+    for (let i = 0; i < length; i++) {
+      const term = this.cachedTerm(ids[i], role);
+      if (!term) {
+        missing.push(i);
+      }
+      terms.push(term!);
+    }
+    if (missing.length > 0) {
+      const pins = new PinSet();
+      try {
+        const loading = this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins);
+        if (loading) {
+          await loading;
+        }
+        for (const i of missing) {
+          terms[i] = this.term(ids[i], role);
+        }
+      } finally {
+        pins.release();
+      }
+    }
+    return terms;
+  }
+
+  /**
+   * Get the term for an id from the cache, if present.
+   */
+  protected cachedTerm(id: number, role: TripleComponentRole): RDF.Term | undefined {
+    if (role === TripleComponentRole.predicate) {
+      return this.predicateTerms[id];
+    }
+    const slot = id % TERM_CACHE_SIZE;
+    if (role === TripleComponentRole.subject) {
+      return this.subjectTermKeys[slot] === id ? this.subjectTerms[slot] : undefined;
+    }
+    return this.objectTermKeys[slot] === id ? this.objectTerms[slot] : undefined;
+  }
+
+  /**
+   * Get the term of an id, of which the dictionary data must be loaded.
+   */
+  public term(id: number, role: TripleComponentRole): RDF.Term {
+    const term = this.converter.stringToTerm(this.dictionary.idToString(id, role));
+    if (role === TripleComponentRole.predicate) {
+      this.predicateTerms[id] = term;
+    } else {
+      const slot = id % TERM_CACHE_SIZE;
+      if (role === TripleComponentRole.subject) {
+        this.subjectTermKeys[slot] = id;
+        this.subjectTerms[slot] = term;
+      } else {
+        this.objectTermKeys[slot] = id;
+        this.objectTerms[slot] = term;
+      }
+    }
+    return term;
+  }
+
+  /**
+   * Close the underlying sources.
+   */
+  public async close(): Promise<void> {
+    await this.source.close();
+    await this.indexSource?.close();
+  }
+
+  /**
+   * Convert a pattern of terms into patterns of ids, of which there can be multiple
+   * if a term has multiple representations in the dictionary.
+   */
+  protected async toIdPatterns(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+  ): Promise<[number, number, number][]> {
+    const subjects = await this.termToIds(subject, TripleComponentRole.subject) ?? [ 0 ];
+    const predicates = await this.termToIds(predicate, TripleComponentRole.predicate) ?? [ 0 ];
+    const objects = await this.termToIds(object, TripleComponentRole.object) ?? [ 0 ];
+    const patterns: [number, number, number][] = [];
+    for (const s of subjects) {
+      for (const p of predicates) {
+        for (const o of objects) {
+          patterns.push([ s, p, o ]);
+        }
+      }
+    }
+    return patterns;
+  }
+
+  protected static hasRepeatedVariables(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+  ): boolean {
+    const variables = [ subject, predicate, object ]
+      .filter(term => term?.termType === 'Variable')
+      .map(term => term.value);
+    return new Set(variables).size < variables.length;
+  }
+
+  protected static matchesRepeatedVariables(
+    quad: RDF.Quad,
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+  ): boolean {
+    const same = (a?: RDF.Term | null, b?: RDF.Term | null): boolean => Boolean(a?.equals(b));
+    return (!same(subject, predicate) || quad.subject.equals(quad.predicate)) &&
+      (!same(subject, object) || quad.subject.equals(quad.object)) &&
+      (!same(predicate, object) || quad.predicate.equals(quad.object));
+  }
+}
+
+/**
+ * Thrown when an optional byte source does not exist.
+ */
+export class OptionalSourceMissingError extends Error {}
+
+/**
+ * A byte source that may not exist, in which case it throws an OptionalSourceMissingError.
+ */
+export class OptionalByteSource implements IByteSource {
+  public readonly inMemory: boolean;
+  private readonly source: IByteSource;
+
+  public constructor(source: IByteSource) {
+    this.source = source;
+    this.inMemory = source.inMemory;
+  }
+
+  public async getSize(): Promise<number> {
+    try {
+      return await this.source.getSize();
+    } catch (error: unknown) {
+      throw new OptionalSourceMissingError((<Error> error).message);
+    }
+  }
+
+  public read(offset: number, length: number): Promise<Uint8Array> {
+    return this.source.read(offset, length);
+  }
+
+  public close(): Promise<void> {
+    return this.source.close();
+  }
+}
