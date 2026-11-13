@@ -1,20 +1,15 @@
 import type * as RDF from '@rdfjs/types';
-import { DICTIONARY_FOUR } from '../dictionary/FourSectionDictionary';
-import { PFC_TYPE } from '../dictionary/PfcSection';
 import { TermConverter } from '../dictionary/TermConverter';
-import { ControlInformationType, serializeControlInformation } from '../format/ControlInformation';
-import { PageCache } from '../io/PageCache';
-import { LogArray } from '../structure/LogArray';
-import { TRIPLES_BITMAP } from '../triples/BitmapTriples';
-import { bitsFor } from '../util/Bits';
-import { crc32cBytes, crc8 } from '../util/Crc';
-import { encodeVByte } from '../util/VByte';
+import type { HdtDocument } from '../HdtDocument';
+import { catHdt } from './catHdt';
+import type { IChunkStorage, IStoredChunk } from './ChunkStorage';
+import { ChunkStorageMemory } from './ChunkStorage';
+import { ChunkStorageFile, heapSizeLimit } from './ChunkStorageFile';
 import { DictionaryBuilder } from './DictionaryBuilder';
-import type { IBitmapTriplesParts } from './TriplesBuilder';
+import { PfcWriter } from './PfcWriter';
 import { TriplesBuilder } from './TriplesBuilder';
-
-const HDT_V1 = '<http://purl.org/HDT/hdt#HDTv1>';
-const BLOCK_SIZE = 16;
+import type { IDictionaryWriters, IHdtHeaderOptions } from './writeHdt';
+import { writeHdt } from './writeHdt';
 
 /**
  * Quads as an RDF/JS stream, or as an (async) iterable.
@@ -24,224 +19,200 @@ export type QuadSource = RDF.Stream | AsyncIterable<RDF.Quad> | Iterable<RDF.Qua
 /**
  * Options for serializing HDT files.
  */
-export interface ISerializeHdtOptions {
+export interface ISerializeHdtOptions extends IHdtHeaderOptions {
   /**
-   * The IRI of the dataset in the header. Defaults to `file://dataset.hdt`.
+   * An approximate maximum number of bytes of memory for collecting quads.
+   * Once more are needed, the collected quads are written to a chunk, and all chunks are merged at the end.
+   * Defaults to half of the maximum size of the JavaScript heap, or to 1 GiB if that is unknown.
    */
-  baseIri?: string;
+  memoryBudget?: number;
   /**
-   * The publication date in the header. Defaults to the current date.
+   * The number of chunks that are merged at once. Defaults to 20.
    */
-  issued?: Date;
+  mergeFactor?: number;
+  /**
+   * The storage of chunks. Defaults to temporary files in Node.js, and to memory otherwise.
+   */
+  chunkStorage?: IChunkStorage;
 }
 
 /**
  * Serialize quads into an HDT file, with the same dictionary and triples as hdt-cpp would produce.
  * Graphs of quads are ignored, and duplicate triples are removed.
- * All quads are kept in memory until the stream ends.
+ * Quads are collected in memory, and if they exceed the memory budget, they are written in chunks that are merged.
+ * The result is the same either way.
  * @param quads The quads.
  * @param options Options.
  * @return Chunks of bytes.
  */
 export async function* serializeHdt(quads: QuadSource, options: ISerializeHdtOptions = {}): AsyncGenerator<Uint8Array> {
-  const dictionary = new DictionaryBuilder();
-  const triples = new TriplesBuilder();
-  await consumeQuads(quads, (quad) => {
-    triples.add(
-      dictionary.subject(TermConverter.termToString(quad.subject)),
-      dictionary.predicate(TermConverter.termToString(quad.predicate)),
-      dictionary.object(TermConverter.termToString(quad.object)),
-    );
-  });
+  const budget = options.memoryBudget ?? defaultMemoryBudget();
+  const storage = options.chunkStorage ?? (ChunkStorageFile ? new ChunkStorageFile() : new ChunkStorageMemory());
+  const chunks: IStoredChunk[] = [];
+  let dictionary = new DictionaryBuilder();
+  let triples = new TriplesBuilder();
+  try {
+    await consumeQuads(quads, (quad) => {
+      triples.add(
+        dictionary.subject(TermConverter.termToString(quad.subject)),
+        dictionary.predicate(TermConverter.termToString(quad.predicate)),
+        dictionary.object(TermConverter.termToString(quad.object)),
+      );
+      if (dictionary.estimatedBytes + triples.estimatedBytes > budget) {
+        const chunk = buildHdt(dictionary, triples, {});
+        dictionary = new DictionaryBuilder();
+        triples = new TriplesBuilder();
+        return storage.store(chunk).then((stored) => {
+          chunks.push(stored);
+        });
+      }
+    });
+    if (chunks.length === 0) {
+      yield* buildHdt(dictionary, triples, options);
+      return;
+    }
+    if (triples.length > 0) {
+      chunks.push(await storage.store(buildHdt(dictionary, triples, {})));
+    }
+    yield* mergeChunks(chunks, storage, budget, options);
+  } finally {
+    for (const chunk of chunks) {
+      await chunk.remove();
+    }
+    if (!options.chunkStorage) {
+      await storage.close();
+    }
+  }
+}
+
+/**
+ * The default memory budget, which is half of the maximum size of the JavaScript heap if known.
+ */
+export function defaultMemoryBudget(): number {
+  const limit = heapSizeLimit?.() ??
+    (<{ memory?: { jsHeapSizeLimit?: number }}> globalThis.performance)?.memory?.jsHeapSizeLimit;
+  return limit ? limit / 2 : 1_073_741_824;
+}
+
+/**
+ * Merge stored chunks, of which the number is reduced by merging groups of chunks into new chunks,
+ * until they can all be merged at once into the result.
+ * Chunks are removed once merged.
+ */
+async function* mergeChunks(
+  chunks: IStoredChunk[],
+  storage: IChunkStorage,
+  budget: number,
+  options: ISerializeHdtOptions,
+): AsyncGenerator<Uint8Array> {
+  const factor = Math.max(2, options.mergeFactor ?? 20);
+  // Chunks are read once from start to end, so they need few pages in memory
+  const documentOptions = {
+    index: <const> false,
+    generateIndex: false,
+    cacheSize: Math.max(4_194_304, Math.floor(budget / (4 * factor))),
+  };
+  const open = (group: IStoredChunk[]): Promise<HdtDocument[]> =>
+    Promise.all(group.map(chunk => chunk.open(documentOptions)));
+  const release = async(group: IStoredChunk[], documents: HdtDocument[]): Promise<void> => {
+    for (const document of documents) {
+      await document.close();
+    }
+    for (const chunk of group) {
+      chunks.splice(chunks.indexOf(chunk), 1);
+      await chunk.remove();
+    }
+  };
+  while (chunks.length > factor) {
+    const level = [ ...chunks ];
+    for (let i = 0; i < level.length; i += factor) {
+      const group = level.slice(i, i + factor);
+      if (group.length > 1) {
+        const documents = await open(group);
+        const merged = await storage.store(catHdt(documents, {}));
+        await release(group, documents);
+        chunks.push(merged);
+      }
+    }
+  }
+  const group = [ ...chunks ];
+  const documents = await open(group);
+  try {
+    yield* catHdt(documents, options);
+  } finally {
+    await release(group, documents);
+  }
+}
+
+/**
+ * Serialize collected quads as an HDT file.
+ */
+async function* buildHdt(
+  dictionary: DictionaryBuilder,
+  triples: TriplesBuilder,
+  options: ISerializeHdtOptions,
+): AsyncGenerator<Uint8Array> {
   const sections = dictionary.build();
   const parts = triples.build(sections);
-
-  let sizeStrings = 0;
-  const dictionaryChunks: Uint8Array[] = [];
-  for (const strings of [ sections.shared, sections.subjects, sections.predicates, sections.objects ]) {
-    const section = await serializePfcSection(strings);
-    sizeStrings += section.sizeStrings;
-    dictionaryChunks.push(...section.chunks);
-  }
-  dictionaryChunks.unshift(serializeControlInformation(ControlInformationType.dictionary, DICTIONARY_FOUR, {
-    mapping: '1',
-    sizeStrings: String(sizeStrings),
-  }));
-  const triplesChunks = await serializeBitmapTriples(parts);
-  const global = serializeControlInformation(ControlInformationType.global, HDT_V1, {});
-
-  // The header contains the size of the whole file, including itself
-  const otherSize = [ global, ...dictionaryChunks, ...triplesChunks ].reduce((size, chunk) => size + chunk.length, 0);
-  const statistics: IHeaderStatistics = {
-    baseIri: options.baseIri ?? 'file://dataset.hdt',
-    issued: options.issued ?? new Date(),
-    numTriples: parts.numTriples,
-    numPredicates: sections.predicates.length,
-    numSubjects: sections.shared.length + sections.subjects.length,
-    numObjects: sections.shared.length + sections.objects.length,
-    numShared: sections.shared.length,
-    sizeStrings,
-    hdtSize: otherSize,
-  };
-  let header: Uint8Array[];
-  for (;;) {
-    header = serializeHeader(statistics);
-    const size = otherSize + header[0].length + header[1].length;
-    if (size === statistics.hdtSize) {
-      break;
+  const encoder = new TextEncoder();
+  const writers = [ sections.shared, sections.subjects, sections.predicates, sections.objects ].map((strings) => {
+    const writer = new PfcWriter();
+    for (const value of strings) {
+      writer.add(encoder.encode(value));
     }
-    statistics.hdtSize = size;
-  }
-  yield global;
-  yield* header;
-  yield* dictionaryChunks;
-  yield* triplesChunks;
+    return writer;
+  });
+  yield* writeHdt(<IDictionaryWriters> writers, parts, options);
 }
 
 /**
  * Invoke the callback for all quads of the given source.
  */
-export async function consumeQuads(quads: QuadSource, onQuad: (quad: RDF.Quad) => void): Promise<void> {
+export async function consumeQuads(
+  quads: QuadSource,
+  onQuad: (quad: RDF.Quad) => Promise<void> | undefined | void,
+): Promise<void> {
   if ('on' in quads && typeof quads.on === 'function') {
-    const stream = <RDF.Stream> quads;
+    const stream = <RDF.Stream & { pause?: () => void; resume?: () => void }> quads;
     let failure: Error | undefined;
+    const pending = new Set<Promise<void>>();
     await new Promise<void>((resolve, reject) => {
+      const fail = (error: Error): void => {
+        failure ??= error;
+        stream.removeAllListeners('data');
+        resolve();
+      };
       stream.on('data', (quad: RDF.Quad) => {
         try {
-          onQuad(quad);
+          const result = onQuad(quad);
+          if (result) {
+            // Streams that can pause wait for the result
+            stream.pause?.();
+            pending.add(result);
+            result.then(() => {
+              pending.delete(result);
+              if (pending.size === 0) {
+                stream.resume?.();
+              }
+            }, fail);
+          }
         } catch (error: unknown) {
-          failure = <Error> error;
-          stream.removeAllListeners('data');
-          resolve();
+          fail(<Error> error);
         }
       });
       stream.on('error', (error: Error) => reject(error));
       stream.on('end', resolve);
     });
+    await Promise.allSettled(pending);
     if (failure) {
       throw failure;
     }
     return;
   }
   for await (const quad of <AsyncIterable<RDF.Quad>> quads) {
-    onQuad(quad);
-  }
-}
-
-/**
- * Serialize sorted strings as a dictionary section with Plain Front Coding.
- */
-async function serializePfcSection(strings: string[]): Promise<{ chunks: Uint8Array[]; sizeStrings: number }> {
-  const encoder = new TextEncoder();
-  const numBlocks = Math.ceil(strings.length / BLOCK_SIZE);
-  const offsets = new Float64Array(numBlocks + 1);
-  let text = new Uint8Array(1_024);
-  let length = 0;
-  let sizeStrings = 0;
-  let previous = new Uint8Array(0);
-  const prefix: number[] = [];
-  for (const [ i, value ] of strings.entries()) {
-    const bytes = encoder.encode(value);
-    sizeStrings += bytes.length;
-    // At most 8 bytes for the VByte of the shared prefix length, and a null terminator
-    if (length + bytes.length + 9 > text.length) {
-      const grown = new Uint8Array((length + bytes.length + 9) * 2);
-      grown.set(text.subarray(0, length));
-      text = grown;
+    const result = onQuad(quad);
+    if (result) {
+      await result;
     }
-    if (i % BLOCK_SIZE === 0) {
-      offsets[i / BLOCK_SIZE] = length;
-      text.set(bytes, length);
-      length += bytes.length;
-    } else {
-      let shared = 0;
-      const max = Math.min(previous.length, bytes.length);
-      while (shared < max && previous[shared] === bytes[shared]) {
-        shared++;
-      }
-      prefix.length = 0;
-      encodeVByte(shared, prefix);
-      text.set(prefix, length);
-      length += prefix.length;
-      text.set(bytes.subarray(shared), length);
-      length += bytes.length - shared;
-    }
-    text[length++] = 0;
-    previous = bytes;
   }
-  offsets[numBlocks] = length;
-  text = text.subarray(0, length);
-
-  const header = [ PFC_TYPE ];
-  encodeVByte(strings.length, header);
-  encodeVByte(length, header);
-  encodeVByte(BLOCK_SIZE, header);
-  header.push(crc8(new Uint8Array(header), 0, header.length));
-  const blocks = LogArray.fromValues(offsets, bitsFor(length), new PageCache(Number.POSITIVE_INFINITY));
-  return {
-    chunks: [ new Uint8Array(header), ...await blocks.serialize(), text, crc32cBytes(text) ],
-    sizeStrings,
-  };
-}
-
-async function serializeBitmapTriples(parts: IBitmapTriplesParts): Promise<Uint8Array[]> {
-  return [
-    serializeControlInformation(ControlInformationType.triples, TRIPLES_BITMAP, { order: '1' }),
-    ...parts.bitmapY.serialize(),
-    ...parts.bitmapZ.serialize(),
-    ...await parts.arrayY.serialize(),
-    ...await parts.arrayZ.serialize(),
-  ];
-}
-
-interface IHeaderStatistics {
-  baseIri: string;
-  issued: Date;
-  numTriples: number;
-  numPredicates: number;
-  numSubjects: number;
-  numObjects: number;
-  numShared: number;
-  sizeStrings: number;
-  hdtSize: number;
-}
-
-/**
- * Serialize the header control information and its N-Triples, in the form of hdt-cpp.
- */
-function serializeHeader(statistics: IHeaderStatistics): [ Uint8Array, Uint8Array ] {
-  const RDF_TYPE = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>';
-  const HDT = 'http://purl.org/HDT/hdt#';
-  const VOID = 'http://rdfs.org/ns/void#';
-  const DC = 'http://purl.org/dc/terms/';
-  const base = `<${statistics.baseIri}>`;
-  const issued = `${statistics.issued.toISOString().slice(0, 19)}+00:00`;
-  const lines = [
-    `${base} ${RDF_TYPE} <${HDT}Dataset>`,
-    `${base} ${RDF_TYPE} <${VOID}Dataset>`,
-    `${base} <${VOID}triples> "${statistics.numTriples}"`,
-    `${base} <${VOID}properties> "${statistics.numPredicates}"`,
-    `${base} <${VOID}distinctSubjects> "${statistics.numSubjects}"`,
-    `${base} <${VOID}distinctObjects> "${statistics.numObjects}"`,
-    `${base} <${HDT}statisticalInformation> _:statistics`,
-    `${base} <${HDT}publicationInformation> _:publicationInformation`,
-    `${base} <${HDT}formatInformation> _:format`,
-    `_:format <${HDT}dictionary> _:dictionary`,
-    `_:format <${HDT}triples> _:triples`,
-    `_:dictionary <${DC}format> ${DICTIONARY_FOUR}`,
-    `_:dictionary <${HDT}dictionarynumSharedSubjectObject> "${statistics.numShared}"`,
-    `_:dictionary <${HDT}dictionarymapping> "1"`,
-    `_:dictionary <${HDT}dictionarysizeStrings> "${statistics.sizeStrings}"`,
-    `_:dictionary <${HDT}dictionaryblockSize> "${BLOCK_SIZE}"`,
-    `_:triples <${DC}format> ${TRIPLES_BITMAP}`,
-    `_:triples <${HDT}triplesnumTriples> "${statistics.numTriples}"`,
-    `_:triples <${HDT}triplesOrder> "SPO"`,
-    `_:statistics <${HDT}hdtSize> "${statistics.hdtSize}"`,
-    `_:publicationInformation <${DC}issued> "${issued}"`,
-  ];
-  const text = new TextEncoder().encode(lines.map(line => `${line} .\n`).join(''));
-  return [
-    serializeControlInformation(ControlInformationType.header, 'ntriples', { length: String(text.length) }),
-    text,
-  ];
 }

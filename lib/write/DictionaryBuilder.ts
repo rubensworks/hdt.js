@@ -4,6 +4,8 @@ const SUBJECT = 1;
 const OBJECT = 2;
 // Strings are spread over multiple maps, since a map can hold at most 2^24 entries
 const SHARDS = 16;
+// Estimated number of bytes per string besides its characters, while collecting and sorting
+const BYTES_PER_STRING = 128;
 
 /**
  * The dictionary sections of collected terms, and the mapping of temporary ids to final ids.
@@ -31,6 +33,10 @@ export interface IDictionarySections {
  * Collects the strings of terms, and assigns them temporary ids.
  */
 export class DictionaryBuilder {
+  /**
+   * An estimate of the number of bytes of memory that building the dictionary needs.
+   */
+  public estimatedBytes = 0;
   private readonly nodeIds = Array.from({ length: SHARDS }, () => new Map<string, number>());
   private readonly nodes: string[] = [];
   private roles = new Uint8Array(1_024);
@@ -60,6 +66,7 @@ export class DictionaryBuilder {
       id = this.predicates.length;
       this.predicateIds.set(value, id);
       this.predicates.push(value);
+      this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
     }
     return id;
   }
@@ -71,6 +78,7 @@ export class DictionaryBuilder {
       id = this.nodes.length;
       shard.set(value, id);
       this.nodes.push(value);
+      this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
       if (id === this.roles.length) {
         const roles = new Uint8Array(id * 2);
         roles.set(this.roles);

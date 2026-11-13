@@ -1,0 +1,533 @@
+import type { HdtDocument } from '../HdtDocument';
+import { PageCache, PinSet } from '../io/PageCache';
+import { Bitmap } from '../structure/Bitmap';
+import { LogArray } from '../structure/LogArray';
+import type { BitmapTriples } from '../triples/BitmapTriples';
+import { bitsFor } from '../util/Bits';
+import { compareBytes, PfcCursor } from './PfcCursor';
+import { PfcWriter } from './PfcWriter';
+import type { IBitmapTriplesParts } from './TriplesBuilder';
+import type { IDictionaryWriters, IHdtHeaderOptions } from './writeHdt';
+import { writeHdt } from './writeHdt';
+
+/**
+ * Maps 1-based local ids of a dictionary section of an input to ids of the merged dictionary.
+ */
+export type IdMap = Int32Array | Float64Array;
+
+/**
+ * The merged dictionary, and per input how its ids map to merged ids.
+ */
+interface IMergedDictionary {
+  writers: IDictionaryWriters;
+  numShared: number;
+  numSubjects: number;
+  numObjects: number;
+  numPredicates: number;
+  shared: IdMap[];
+  subjects: IdMap[];
+  objects: IdMap[];
+  predicates: IdMap[];
+}
+
+const SHARED = 0;
+const SUBJECTS = 1;
+const OBJECTS = 2;
+
+interface ICursorEntry {
+  cursor: PfcCursor;
+  input: number;
+  kind: number;
+}
+
+/**
+ * Merge HDT documents into one HDT file, as their union.
+ * Equal terms are merged, including blank nodes with the same label, and duplicate triples are removed.
+ * The result is the same as writing all triples of the documents at once.
+ * @param documents The documents, which may be read from any source.
+ * @param options Options for the header of the result.
+ * @return Chunks of bytes.
+ */
+export async function* catHdt(
+  documents: HdtDocument[],
+  options: IHdtHeaderOptions = {},
+): AsyncGenerator<Uint8Array> {
+  const dictionary = await mergeDictionaries(documents);
+  const parts = await mergeTriples(documents, dictionary);
+  yield* writeHdt(dictionary.writers, parts, options);
+}
+
+/**
+ * Merge the dictionaries of documents, in one pass over each of their sections.
+ */
+export async function mergeDictionaries(documents: HdtDocument[]): Promise<IMergedDictionary> {
+  const writers = <IDictionaryWriters> [ 0, 1, 2, 3 ].map(() => new PfcWriter());
+  const total = documents.reduce((sum, { dictionary }) =>
+    sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
+  const createMap = (length: number): IdMap => createIdMap(length, total);
+  const maps: IdMap[][] = [[], [], []];
+  const predicates: IdMap[] = [];
+  const nodeEntries: ICursorEntry[] = [];
+  const predicateEntries: ICursorEntry[] = [];
+  for (const [ input, { dictionary }] of documents.entries()) {
+    for (const [ kind, section ] of [ dictionary.shared, dictionary.subjects, dictionary.objects ].entries()) {
+      maps[kind].push(createMap(section.numStrings));
+      nodeEntries.push({ cursor: new PfcCursor(section), input, kind });
+    }
+    predicates.push(createMap(dictionary.predicates.numStrings));
+    predicateEntries.push({ cursor: new PfcCursor(dictionary.predicates), input, kind: 0 });
+  }
+
+  // A term is shared if it is a subject in any document and an object in any document.
+  // Ids of terms that are not shared are stored negatively until the number of shared terms is known.
+  let numShared = 0;
+  let numSubjects = 0;
+  let numObjects = 0;
+  await mergeCursors(nodeEntries, (bytes, group) => {
+    let subject = false;
+    let object = false;
+    for (const { kind } of group) {
+      subject ||= kind !== OBJECTS;
+      object ||= kind !== SUBJECTS;
+    }
+    let id: number;
+    if (subject && object) {
+      writers[0].add(bytes);
+      id = ++numShared;
+    } else if (subject) {
+      writers[1].add(bytes);
+      id = -(++numSubjects);
+    } else {
+      writers[3].add(bytes);
+      id = -(++numObjects);
+    }
+    for (const { cursor, input, kind } of group) {
+      maps[kind][input][cursor.id] = id;
+    }
+  });
+  for (const map of [ ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
+    for (let i = 1; i < map.length; i++) {
+      if (map[i] < 0) {
+        map[i] = numShared - map[i];
+      }
+    }
+  }
+
+  let numPredicates = 0;
+  await mergeCursors(predicateEntries, (bytes, group) => {
+    writers[2].add(bytes);
+    numPredicates++;
+    for (const { cursor, input } of group) {
+      predicates[input][cursor.id] = numPredicates;
+    }
+  });
+
+  return {
+    writers,
+    numShared,
+    numSubjects,
+    numObjects,
+    numPredicates,
+    shared: maps[SHARED],
+    subjects: maps[SUBJECTS],
+    objects: maps[OBJECTS],
+    predicates,
+  };
+}
+
+/**
+ * Create a map of 1-based local ids to merged ids, which are smaller than the given maximum.
+ * Ids that are not shared are stored as negative numbers while merging.
+ */
+export function createIdMap(length: number, maximum: number): IdMap {
+  return maximum < 2_147_483_647 ? new Int32Array(length + 1) : new Float64Array(length + 1);
+}
+
+/**
+ * Visit the distinct strings of sorted cursors in order, with the cursors that are at each of them.
+ */
+async function mergeCursors(
+  entries: ICursorEntry[],
+  visit: (bytes: Uint8Array, group: ICursorEntry[]) => void,
+): Promise<void> {
+  const heap = new Heap<ICursorEntry>((left, right) => compareBytes(left.cursor.bytes, right.cursor.bytes));
+  for (const entry of entries) {
+    if (await entry.cursor.next()) {
+      heap.push(entry);
+    }
+  }
+  let current = new Uint8Array(256);
+  const group: ICursorEntry[] = [];
+  while (heap.size > 0) {
+    const first = heap.pop();
+    const { bytes } = first.cursor;
+    if (bytes.length > current.length) {
+      current = new Uint8Array(bytes.length * 2);
+    }
+    current.set(bytes);
+    const value = current.subarray(0, bytes.length);
+    group.length = 0;
+    group.push(first);
+    while (heap.size > 0 && compareBytes(heap.peek().cursor.bytes, value) === 0) {
+      group.push(heap.pop());
+    }
+    visit(value, group);
+    for (const entry of group) {
+      let next = entry.cursor.next();
+      if (next !== true && next !== false) {
+        next = await next;
+      }
+      if (next) {
+        heap.push(entry);
+      }
+    }
+  }
+}
+
+/**
+ * A cursor over the subjects of a document that map to merged ids in increasing order.
+ */
+interface ISubjectCursor {
+  input: number;
+  /**
+   * The current subject id of the document.
+   */
+  subject: number;
+  /**
+   * The merged id of the current subject.
+   */
+  merged: number;
+  end: number;
+  /**
+   * The local ids of the subjects and their merged ids, or undefined for shared subjects.
+   */
+  map: IdMap;
+  offset: number;
+  /**
+   * If the merged ids must be shared, or not, or either for shared subjects.
+   */
+  shared: boolean | undefined;
+}
+
+/**
+ * Merge the triples of documents into bitmap triples, given the merged dictionary.
+ */
+export async function mergeTriples(
+  documents: HdtDocument[],
+  dictionary: IMergedDictionary,
+): Promise<IBitmapTriplesParts> {
+  const { numShared } = dictionary;
+  const heap = new Heap<ISubjectCursor>((left, right) => left.merged - right.merged);
+  for (const [ input, document ] of documents.entries()) {
+    const local = document.dictionary.numShared;
+    const subjects = document.dictionary.subjects.numStrings;
+    // Shared subjects stay shared, while other subjects become shared or not, each in their own order
+    for (const cursor of [
+      { map: dictionary.shared[input], offset: 0, end: local, shared: undefined },
+      { map: dictionary.subjects[input], offset: local, end: local + subjects, shared: true },
+      { map: dictionary.subjects[input], offset: local, end: local + subjects, shared: false },
+    ]) {
+      const subjectCursor: ISubjectCursor = { input, subject: cursor.offset, merged: 0, ...cursor };
+      if (advanceSubject(subjectCursor, numShared)) {
+        heap.push(subjectCursor);
+      }
+    }
+  }
+
+  const output = new TriplesOutput(dictionary.numPredicates, numShared + dictionary.numObjects);
+  const group: ISubjectCursor[] = [];
+  const pins = new PinSet();
+  try {
+    while (heap.size > 0) {
+      group.length = 0;
+      group.push(heap.pop());
+      const merged = group[0].merged;
+      while (heap.size > 0 && heap.peek().merged === merged) {
+        group.push(heap.pop());
+      }
+      for (const cursor of group) {
+        const { triples } = documents[cursor.input];
+        const yFrom = triples.yStart(cursor.subject);
+        const yTo = triples.yEndFrom(yFrom);
+        const loading = ensureSubject(triples, yFrom, yTo, pins);
+        if (loading) {
+          await loading;
+        }
+        output.addSubjectTriples(
+          triples,
+          yFrom,
+          yTo,
+          dictionary.predicates[cursor.input],
+          dictionary.shared[cursor.input],
+          dictionary.objects[cursor.input],
+          documents[cursor.input].dictionary.numShared,
+        );
+        if (advanceSubject(cursor, numShared)) {
+          heap.push(cursor);
+        }
+      }
+      output.endSubject();
+      pins.release();
+    }
+  } finally {
+    pins.release();
+  }
+  return output.build();
+}
+
+/**
+ * Move a subject cursor to its next subject, if any.
+ */
+function advanceSubject(cursor: ISubjectCursor, numShared: number): boolean {
+  const { map, offset, end, shared } = cursor;
+  while (cursor.subject < end) {
+    cursor.subject++;
+    const merged = map[cursor.subject - offset];
+    if (shared === undefined || (merged <= numShared) === shared) {
+      cursor.merged = merged;
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Make sure the triples of a subject are loaded.
+ */
+function ensureSubject(triples: BitmapTriples, yFrom: number, yTo: number, pins: PinSet): Promise<unknown> | undefined {
+  const loadingY = triples.arrayY.ensure(yFrom, yTo, pins);
+  const loadingZ = triples.arrayZ.ensure(triples.zStart(yFrom), triples.zEnd(yTo - 1), pins);
+  return loadingY ?? loadingZ ? Promise.all([ loadingY, loadingZ ]) : undefined;
+}
+
+/**
+ * Collects merged triples per subject, and converts them into bitmap triples.
+ */
+export class TriplesOutput {
+  private readonly predicateBits: number;
+  private readonly packed: boolean;
+  private readonly objectRange: number;
+  // Predicates and objects of the current subject
+  private predicates = new Float64Array(64);
+  private objects = new Float64Array(64);
+  private keys = new Float64Array(64);
+  private length = 0;
+  private readonly ys = new GrowableArray();
+  private readonly zs = new GrowableArray();
+  private readonly yEnds = new GrowableArray();
+  private readonly zEnds = new GrowableArray();
+
+  public constructor(numPredicates: number, numObjects: number) {
+    this.predicateBits = bitsFor(numPredicates);
+    this.objectRange = numObjects + 1;
+    // Pairs of predicates and objects are sorted as single numbers if they fit
+    this.packed = (numPredicates + 1) * this.objectRange < Number.MAX_SAFE_INTEGER;
+  }
+
+  /**
+   * Add the triples of a subject of a document, mapped to merged ids.
+   */
+  public addSubjectTriples(
+    triples: BitmapTriples,
+    yFrom: number,
+    yTo: number,
+    predicateMap: IdMap,
+    sharedMap: IdMap,
+    objectMap: IdMap,
+    numShared: number,
+  ): void {
+    const { arrayY, arrayZ } = triples;
+    let zTo = triples.zStart(yFrom);
+    for (let y = yFrom; y < yTo; y++) {
+      const predicate = predicateMap[arrayY.get(y)];
+      const zFrom = zTo;
+      zTo = triples.zEndFrom(zFrom);
+      if (this.length + zTo - zFrom > this.predicates.length) {
+        this.grow(this.length + zTo - zFrom);
+      }
+      for (let z = zFrom; z < zTo; z++) {
+        const object = arrayZ.get(z);
+        this.predicates[this.length] = predicate;
+        this.objects[this.length++] = object <= numShared ? sharedMap[object] : objectMap[object - numShared];
+      }
+    }
+  }
+
+  /**
+   * Sort, deduplicate, and append the triples of the current subject.
+   */
+  public endSubject(): void {
+    const { length, predicates, objects } = this;
+    if (!this.isSorted()) {
+      this.sort();
+    }
+    let lastPredicate = 0;
+    let lastObject = 0;
+    for (let i = 0; i < length; i++) {
+      const predicate = predicates[i];
+      const object = objects[i];
+      if (predicate === lastPredicate) {
+        if (object === lastObject) {
+          continue;
+        }
+      } else {
+        if (lastPredicate !== 0) {
+          this.zEnds.push(this.zs.length - 1);
+        }
+        this.ys.push(predicate);
+        lastPredicate = predicate;
+      }
+      this.zs.push(object);
+      lastObject = object;
+    }
+    this.zEnds.push(this.zs.length - 1);
+    this.yEnds.push(this.ys.length - 1);
+    this.length = 0;
+  }
+
+  protected isSorted(): boolean {
+    const { predicates, objects } = this;
+    for (let i = 1; i < this.length; i++) {
+      if (predicates[i] < predicates[i - 1] || (predicates[i] === predicates[i - 1] && objects[i] < objects[i - 1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  protected sort(): void {
+    const { length, predicates, objects } = this;
+    if (this.packed) {
+      const keys = this.keys.subarray(0, length);
+      for (let i = 0; i < length; i++) {
+        keys[i] = (predicates[i] * this.objectRange) + objects[i];
+      }
+      keys.sort();
+      for (let i = 0; i < length; i++) {
+        const predicate = Math.floor(keys[i] / this.objectRange);
+        predicates[i] = predicate;
+        objects[i] = keys[i] - (predicate * this.objectRange);
+      }
+      return;
+    }
+    const order = Array.from({ length }, (value, i) => i)
+      .sort((left, right) => (predicates[left] - predicates[right]) || (objects[left] - objects[right]));
+    const sortedPredicates = order.map(i => predicates[i]);
+    const sortedObjects = order.map(i => objects[i]);
+    predicates.set(sortedPredicates);
+    objects.set(sortedObjects);
+  }
+
+  protected grow(length: number): void {
+    const size = Math.max(length, this.predicates.length * 2);
+    const predicates = new Float64Array(size);
+    predicates.set(this.predicates.subarray(0, this.length));
+    this.predicates = predicates;
+    const objects = new Float64Array(size);
+    objects.set(this.objects.subarray(0, this.length));
+    this.objects = objects;
+    this.keys = new Float64Array(size);
+  }
+
+  /**
+   * Convert the appended triples into bitmap triples, in the form of hdt-cpp.
+   */
+  public build(): IBitmapTriplesParts {
+    const numY = this.ys.length;
+    const numZ = this.zs.length;
+    // Like hdt-cpp, the bitmaps end with a one-bit, even without triples
+    if (numY === 0) {
+      this.yEnds.push(0);
+      this.zEnds.push(0);
+    }
+    const cache = new PageCache(Number.POSITIVE_INFINITY);
+    return {
+      numTriples: numZ,
+      bitmapY: Bitmap.fromOnes(Math.max(1, numY), this.yEnds.values()),
+      bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), this.zEnds.values()),
+      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+      arrayY: LogArray.fromValues(this.ys.values(), this.predicateBits, cache),
+      arrayZ: LogArray.fromValues(this.zs.values(), bitsFor(numZ), cache),
+    };
+  }
+}
+
+/**
+ * An array of numbers that grows as needed.
+ */
+class GrowableArray {
+  public length = 0;
+  private array = new Float64Array(1_024);
+
+  public push(value: number): void {
+    if (this.length === this.array.length) {
+      const array = new Float64Array(this.length * 2);
+      array.set(this.array);
+      this.array = array;
+    }
+    this.array[this.length++] = value;
+  }
+
+  public values(): Float64Array {
+    return this.array.subarray(0, this.length);
+  }
+}
+
+/**
+ * A binary min-heap.
+ */
+class Heap<T> {
+  private readonly items: T[] = [];
+  private readonly compare: (left: T, right: T) => number;
+
+  public constructor(compare: (left: T, right: T) => number) {
+    this.compare = compare;
+  }
+
+  public get size(): number {
+    return this.items.length;
+  }
+
+  public peek(): T {
+    return this.items[0];
+  }
+
+  public push(item: T): void {
+    const { items, compare } = this;
+    let index = items.length;
+    items.push(item);
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (compare(items[parent], item) <= 0) {
+        break;
+      }
+      items[index] = items[parent];
+      index = parent;
+    }
+    items[index] = item;
+  }
+
+  public pop(): T {
+    const { items, compare } = this;
+    const top = items[0];
+    const last = items.pop()!;
+    if (items.length > 0) {
+      let index = 0;
+      for (;;) {
+        const left = (index * 2) + 1;
+        if (left >= items.length) {
+          break;
+        }
+        const right = left + 1;
+        const child = right < items.length && compare(items[right], items[left]) < 0 ? right : left;
+        if (compare(items[child], last) >= 0) {
+          break;
+        }
+        items[index] = items[child];
+        index = child;
+      }
+      items[index] = last;
+    }
+    return top;
+  }
+}

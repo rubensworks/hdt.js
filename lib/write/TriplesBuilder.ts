@@ -15,14 +15,27 @@ export interface IBitmapTriplesParts {
   arrayZ: LogArray;
 }
 
+// Estimated number of bytes per triple, while collecting and converting
+const BYTES_PER_TRIPLE = 72;
+
 /**
  * Collects triples of temporary ids, and converts them into bitmap triples in SPO order.
  */
 export class TriplesBuilder {
+  /**
+   * The number of collected triples, including duplicates.
+   */
+  public length = 0;
   private subjects = new Uint32Array(1_024);
   private predicates = new Uint32Array(1_024);
   private objects = new Uint32Array(1_024);
-  private length = 0;
+
+  /**
+   * An estimate of the number of bytes of memory that building the triples needs.
+   */
+  public get estimatedBytes(): number {
+    return this.length * BYTES_PER_TRIPLE;
+  }
 
   /**
    * Add a triple of temporary ids.

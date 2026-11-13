@@ -33,7 +33,8 @@
     "lib/**/*.js.map"
   ],
   "browser": {
-    "./lib/io/ByteSourceFile.js": false
+    "./lib/io/ByteSourceFile.js": false,
+    "./lib/write/ChunkStorageFile.js": false
   },
   "scripts": {
     "test": "jest ${1}",
