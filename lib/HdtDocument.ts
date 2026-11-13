@@ -91,7 +91,9 @@ export interface IHdtDocumentOptions {
   batchSize?: number;
   /**
    * If bindings are produced in the term order of their subject or predicate where possible,
-   * which lets query engines such as Comunica merge-join them. Defaults to true.
+   * which lets query engines such as Comunica merge-join them.
+   * Defaults to true for documents of which all data can be read synchronously,
+   * since merge joins over other documents wait for data each time they skip ahead.
    */
   orderedBindings?: boolean;
 }
@@ -287,6 +289,7 @@ export class HdtDocument {
 
     const indexSource = options.index === false ? undefined : options.index;
     const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
+    const synchronous = isSynchronous(source) && (!indexSource || isSynchronous(indexSource));
     const document = new HdtDocument({
       source,
       header,
@@ -299,8 +302,8 @@ export class HdtDocument {
       cache,
       pageSize: regionPageSize,
       batchSize: options.batchSize ?? 4_096,
-      synchronous: isSynchronous(source) && (!indexSource || isSynchronous(indexSource)),
-      orderedBindings: options.orderedBindings ?? true,
+      synchronous,
+      orderedBindings: options.orderedBindings ?? synchronous,
     });
     if (document.synchronous) {
       // Read an index upfront, so that all searches can be done synchronously.

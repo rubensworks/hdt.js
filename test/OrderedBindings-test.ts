@@ -138,6 +138,7 @@ describe('ordered bindings', () => {
     [ 'in memory', () => HdtDocument.fromBuffer(data) ],
     [ 'without index', () => HdtDocument.fromBuffer(data, { generateIndex: false }) ],
     [ 'lazily loaded', () => HdtDocument.fromBlob(new Blob([ data ]), {
+      orderedBindings: true,
       pageSize: 64,
       dictionaryPageSize: 64,
       cacheSize: 4_096,
@@ -290,7 +291,13 @@ describe('ordered bindings', () => {
 
   it('produces the same bindings with a lazily loaded index', async() => {
     const file = join(ASSETS, 'synthetic.hdt');
-    const document = await HdtDocument.fromFile(file, { pageSize: 64, dictionaryPageSize: 64, cacheSize: 4_096 });
+    const document = await HdtDocument.fromFile(file, {
+      orderedBindings: true,
+      syncReads: false,
+      pageSize: 64,
+      dictionaryPageSize: 64,
+      cacheSize: 4_096,
+    });
     const unordered = await HdtDocument.fromFile(file, { orderedBindings: false });
     const predicate = (await unordered.match().toArray())[0].predicate;
     for (const [ subject, object ] of [[ s, o ], [ s, DF.literal('nothing') ]]) {
@@ -304,10 +311,21 @@ describe('ordered bindings', () => {
   });
 
   it('produces bindings of a subject in the order of predicates with lazily loaded data', async() => {
-    const document = await HdtDocument.fromBlob(new Blob([ data ]), { pageSize: 64, dictionaryPageSize: 64 });
+    const document = await HdtDocument.fromBlob(new Blob([ data ]), {
+      orderedBindings: true,
+      pageSize: 64,
+      dictionaryPageSize: 64,
+    });
     const bindings = await document.matchBindings(BF, shared[0], p, o, G).toArray();
     expectOrdered(bindings, p);
     expect(sorted(bindings)).toEqual(sorted(await plain.matchBindings(BF, shared[0], p, o, G).toArray()));
+  });
+
+  it('is only enabled by default for documents that can be read synchronously', async() => {
+    const blob = await HdtDocument.fromBlob(new Blob([ data ]));
+    expect((<KeyedStepsIterator> <unknown> blob.matchBindings(BF, s, p, o, G)).resultOrder).toBeUndefined();
+    const buffer = await HdtDocument.fromBuffer(data);
+    expect((<KeyedStepsIterator> <unknown> buffer.matchBindings(BF, s, p, o, G)).resultOrder).toEqual([ 'subject' ]);
   });
 
   it('can be disabled', async() => {
@@ -315,7 +333,11 @@ describe('ordered bindings', () => {
   });
 
   it('passes errors on', async() => {
-    const document = await HdtDocument.fromBlob(new Blob([ data ]), { pageSize: 64, dictionaryPageSize: 64 });
+    const document = await HdtDocument.fromBlob(new Blob([ data ]), {
+      orderedBindings: true,
+      pageSize: 64,
+      dictionaryPageSize: 64,
+    });
     jest.spyOn(document.source, 'read').mockRejectedValue(new Error('read failed'));
     await expect(document.matchBindings(BF, s, predicates[0], o, G).toArray()).rejects.toThrow('read failed');
   });
@@ -329,7 +351,11 @@ describe('ordered bindings', () => {
   });
 
   it('releases runs when destroyed', async() => {
-    const document = await HdtDocument.fromBlob(new Blob([ data ]), { pageSize: 64, dictionaryPageSize: 64 });
+    const document = await HdtDocument.fromBlob(new Blob([ data ]), {
+      orderedBindings: true,
+      pageSize: 64,
+      dictionaryPageSize: 64,
+    });
     const iterator = document.matchBindings(BF, s, p, o, G);
     await read(iterator, 3);
     iterator.destroy();

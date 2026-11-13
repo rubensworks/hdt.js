@@ -120,7 +120,8 @@ which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
 Distinct terms and blank node detection are only available for documents of which all data can be read synchronously,
 which is the case for buffers, and for files with `syncReads`.
 
-Bindings of patterns with a variable subject are produced in the term order of their subject,
+For documents of which all data can be read synchronously,
+bindings of patterns with a variable subject are produced in the term order of their subject,
 unless the pattern has only a bound object,
 and bindings of patterns with a bound subject and variable predicate in the term order of their predicate.
 This lets Comunica merge-join them, such as the patterns of a star-shaped query,
@@ -204,7 +205,7 @@ All methods to open HDT files accept the following options:
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |
-| `orderedBindings` | `true` | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. |
+| `orderedBindings` | `true` for buffers and files with `syncReads`, `false` otherwise | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. Merge joins over documents that load data asynchronously, such as over HTTP, wait for data each time they skip ahead, which is usually slower. |
 
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 and `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading.
