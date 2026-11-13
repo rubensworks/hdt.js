@@ -140,6 +140,15 @@ export class FourSectionDictionary {
   }
 
   /**
+   * Make sure the string of the given id can be extracted.
+   * Returns undefined if nothing had to be loaded.
+   */
+  public ensureId(id: number, role: TripleComponentRole): Promise<void> | undefined {
+    const [ section, localId ] = this.section(id, role);
+    return section.ensureBlocks([ section.blockOf(localId) ]);
+  }
+
+  /**
    * If all sections for the given role are fully loaded and can not be evicted.
    */
   public isResident(role: TripleComponentRole): boolean {

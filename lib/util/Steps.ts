@@ -76,6 +76,15 @@ export function* allSteps<T>(steps: Steps<T>[]): Steps<T[]> {
 export type ItemSteps<T> = Generator<T[] | Promise<void>, void, undefined>;
 
 /**
+ * Steps that wait for the given loading, if any.
+ */
+export function* loadSteps(loading: Promise<void> | undefined): Steps<void> {
+  if (loading) {
+    yield loading;
+  }
+}
+
+/**
  * Run steps that must not load data asynchronously.
  */
 export function runStepsSynchronously<T>(steps: Steps<T>): T {

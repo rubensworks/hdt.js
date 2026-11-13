@@ -3,7 +3,7 @@ import { AsyncIterator } from 'asynciterator';
 import type { PfcSection } from './dictionary/PfcSection';
 import type { QuadTermName } from './DistinctTerms';
 import { PinSet } from './io/PageCache';
-import type { ISubjectRangeMemo } from './triples/TriplesSearcher';
+import type { IBatchSizer, ISubjectRangeMemo } from './triples/TriplesSearcher';
 import { compareTerms, TERM_TYPE_PRIORITY } from './util/compareTerms';
 import type { Steps } from './util/Steps';
 import { allSteps } from './util/Steps';
@@ -11,8 +11,14 @@ import { allSteps } from './util/Steps';
 /**
  * Bindings with the term that they are ordered on.
  */
+/**
+ * Bindings, or a function that creates them once they are read,
+ * since bindings that are skipped over do not need to be created.
+ */
+export type LazyBindings = RDF.Bindings | (() => RDF.Bindings);
+
 export interface IKeyedBatch {
-  items: RDF.Bindings[];
+  items: LazyBindings[];
   keys: RDF.Term[];
   /**
    * The ids of the keys.
@@ -50,6 +56,10 @@ export interface ISubjectRun {
   predicate: number;
   object: number;
   memo: ISubjectRangeMemo;
+  /**
+   * The size of batches of the steps of this run.
+   */
+  sizer: IBatchSizer;
 }
 
 interface IRunState {
@@ -82,24 +92,34 @@ export class SubjectOrderedSearch {
   private readonly createSteps: (run: ISubjectRun, from: number) => KeyedSteps;
   private readonly lowerBoundSteps: (group: ISubjectGroup, target: RDF.Term, pins: PinSet) => Steps<number>;
   private readonly batchSize: number;
+  private readonly initialBatchSize: number;
+  /**
+   * The size of the next produced batch, which grows while bindings are read one after the other.
+   */
+  private outputSize: number;
+  private runs: IRunState[] = [];
   private seekTarget: RDF.Term | undefined;
 
   /**
    * @param runsSteps Determines the runs to merge.
    * @param createSteps Creates the steps of a run, from a given subject id onwards.
    * @param lowerBoundSteps Finds the first subject id of a group that is not before the given term.
-   * @param batchSize Number of bindings per produced batch.
+   * @param batchSize Maximum number of bindings per produced batch.
+   * @param initialBatchSize Number of bindings of the first produced batch, and of the first after skipping.
    */
   public constructor(
     runsSteps: () => Steps<ISubjectRun[]>,
     createSteps: (run: ISubjectRun, from: number) => KeyedSteps,
     lowerBoundSteps: (group: ISubjectGroup, target: RDF.Term, pins: PinSet) => Steps<number>,
     batchSize: number,
+    initialBatchSize: number,
   ) {
     this.runsSteps = runsSteps;
     this.createSteps = createSteps;
     this.lowerBoundSteps = lowerBoundSteps;
     this.batchSize = batchSize;
+    this.initialBatchSize = initialBatchSize;
+    this.outputSize = initialBatchSize;
   }
 
   /**
@@ -109,13 +129,25 @@ export class SubjectOrderedSearch {
     if (!this.seekTarget || compareTerms(this.seekTarget, target) < 0) {
       this.seekTarget = target;
     }
+    this.skipped();
+  }
+
+  /**
+   * Indicate that produced bindings were skipped, after which batches start small again,
+   * so that later skips can use the index instead of reading many bindings.
+   */
+  public skipped(): void {
+    this.outputSize = this.initialBatchSize;
+    for (const state of this.runs) {
+      state.run.sizer.size = this.initialBatchSize;
+    }
   }
 
   /**
    * The merged bindings, as steps.
    */
   public* steps(): KeyedSteps {
-    const runs: IRunState[] = (yield* this.runsSteps()).map(run => ({
+    const runs: IRunState[] = (yield* this.runsSteps()).map((run): IRunState => ({
       run,
       steps: this.createSteps(run, 0),
       batch: createKeyedBatch(),
@@ -125,6 +157,7 @@ export class SubjectOrderedSearch {
       next: 0,
       lastKey: undefined,
     }));
+    this.runs = runs;
     try {
       let output = createKeyedBatch();
       for (;;) {
@@ -185,7 +218,7 @@ export class SubjectOrderedSearch {
 
         // A single remaining run can be passed on as is
         const { batch } = best;
-        if (!next && output.items.length === 0 && best.index === 0) {
+        if (!next && output.items.length === 0 && best.index === 0 && batch.items.length <= this.outputSize) {
           best.index = batch.items.length;
           best.lastKey = batch.keys.at(-1);
           yield batch;
@@ -195,14 +228,15 @@ export class SubjectOrderedSearch {
         for (;;) {
           appendKeyed(output, batch, i);
           i++;
-          if (i >= batch.items.length || output.items.length >= this.batchSize ||
+          if (i >= batch.items.length || output.items.length >= this.outputSize ||
             (next && compareTerms(batch.keys[i], next) > 0)) {
             break;
           }
         }
         best.index = i;
         best.lastKey = batch.keys[i - 1];
-        if (output.items.length >= this.batchSize) {
+        if (output.items.length >= this.outputSize) {
+          this.outputSize = Math.min(this.outputSize * 4, this.batchSize);
           yield output;
           output = createKeyedBatch();
         }
@@ -236,7 +270,11 @@ export class SubjectOrderedSearch {
       }
       const { keys } = state.batch;
       if (state.index < keys.length && compareTerms(keys.at(-1)!, target) >= 0) {
-        state.index = lowerBoundKeys(keys, state.index, keys.length, target);
+        const index = lowerBoundKeys(keys, state.index, keys.length, target);
+        if (index > state.index) {
+          state.run.sizer.size = this.initialBatchSize;
+        }
+        state.index = index;
         continue;
       }
       // Literals are sorted in memory, so their ids can not be skipped to
@@ -262,17 +300,26 @@ export class SubjectOrderedSearch {
       const position = Math.max(state.from, state.next);
       const from = Math.max(position, bounds[groups.indexOf(state.run.group)]);
       if (from === position) {
-        // The steps are already there
+        // The steps are already there, but continue with small batches
         state.index = state.batch.items.length;
+        state.run.sizer.size = this.initialBatchSize;
         continue;
       }
-      state.steps.return();
-      state.steps = this.createSteps(state.run, from);
-      state.from = from;
-      state.batch = createKeyedBatch();
-      state.index = 0;
-      state.lastKey = undefined;
+      this.restart(state, from);
     }
+  }
+
+  /**
+   * Restart the steps of a run from the given subject.
+   */
+  protected restart(state: IRunState, from: number): void {
+    state.steps.return();
+    state.steps = this.createSteps(state.run, from);
+    state.from = from;
+    state.batch = createKeyedBatch();
+    state.index = 0;
+    state.lastKey = undefined;
+    state.run.sizer.size = this.initialBatchSize;
   }
 }
 
@@ -378,7 +425,7 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
    */
   public readonly seekTo?: (component: QuadTermName, term: RDF.Term) => void;
   private steps: KeyedSteps | undefined;
-  private items: RDF.Bindings[] = [];
+  private items: LazyBindings[] = [];
   private keys: RDF.Term[] = [];
   private index = 0;
   private waiting = false;
@@ -386,23 +433,27 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
   /**
    * @param steps The steps.
    * @param resultOrder The component that the keys are of.
-   * @param skipTo Asks the steps to skip ahead to the given key, if they can.
+   * @param search The search of the steps, if they can skip ahead.
    */
-  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, skipTo?: (target: RDF.Term) => void) {
+  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, search?: SubjectOrderedSearch) {
     super();
     this.steps = steps;
     this.resultOrder = [ resultOrder ];
-    if (skipTo) {
+    if (search) {
       this.seekTo = (component, term) => {
         if (!this.steps || component !== this.resultOrder[0]) {
           return;
         }
         if (this.index < this.items.length && compareTerms(this.keys.at(-1)!, term) >= 0) {
-          this.index = lowerBoundKeys(this.keys, this.index, this.keys.length, term);
+          const index = lowerBoundKeys(this.keys, this.index, this.keys.length, term);
+          if (index > this.index) {
+            search.skipped();
+          }
+          this.index = index;
           return;
         }
         this.index = this.items.length;
-        skipTo(term);
+        search.seek(term);
       };
     }
     this.readable = true;
@@ -440,7 +491,8 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
       this.keys = step.value.keys;
       this.index = 0;
     }
-    return this.items[this.index++];
+    const item = this.items[this.index++];
+    return typeof item === 'function' ? item() : item;
   }
 
   // eslint-disable-next-line ts/naming-convention

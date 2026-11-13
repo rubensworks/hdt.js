@@ -15,11 +15,18 @@ export interface ISearchOptions {
   limit: number;
   batchSize: number;
   /**
-   * Size of the first batch of searches over subject ranges, which grows fourfold per batch up to the batch size,
-   * so that searches of which only the first results are read stay cheap.
-   * Defaults to the batch size.
+   * The size of batches, if they must not all be of the batch size.
    */
-  initialBatchSize?: number;
+  sizer?: IBatchSizer;
+}
+
+/**
+ * The size of the next batch of searches, which grows fourfold per batch up to the batch size,
+ * so that searches of which only the first results are read stay cheap.
+ * It can be made smaller while searches run, for example when their results are skipped.
+ */
+export interface IBatchSizer {
+  size: number;
 }
 
 /**
@@ -330,10 +337,11 @@ export class TriplesSearcher {
     let zListEnd = bitmapZ.nextOne(z);
     let yListEnd = bitmapY.nextOne(y);
     const maxChunkSize = Math.min(options.batchSize, end - z);
-    let chunkSize = Math.min(options.initialBatchSize ?? maxChunkSize, maxChunkSize);
+    const sizer = options.sizer ?? { size: maxChunkSize };
     // Batches grow along with chunks, since searches that skip ahead are often only read briefly
-    let batch = createTripleIdBatch(Math.min(chunkSize, remaining));
+    let batch = createTripleIdBatch(Math.min(sizer.size, maxChunkSize, remaining));
     while (z < end && remaining > 0) {
+      const chunkSize = Math.min(sizer.size, maxChunkSize);
       if (batch.subjects.length < Math.min(chunkSize, remaining)) {
         batch = createTripleIdBatch(Math.min(chunkSize, remaining));
       }
@@ -379,7 +387,7 @@ export class TriplesSearcher {
         }
       }
       pins.release();
-      chunkSize = Math.min(chunkSize * 4, maxChunkSize);
+      sizer.size = Math.min(chunkSize * 4, options.batchSize);
       if (count > 0) {
         batch.length = count;
         yield batch;
@@ -476,7 +484,8 @@ export class TriplesSearcher {
     const { arrayZ } = this.triples;
     const { predicateArray } = index;
     const batchSize = Math.min(options.batchSize, options.limit);
-    let size = Math.min(options.initialBatchSize ?? batchSize, batchSize);
+    const sizer = options.sizer ?? { size: batchSize };
+    let size = Math.min(sizer.size, batchSize);
     let batch = createTripleIdBatch(size);
     let skip = options.offset;
     let remaining = options.limit;
@@ -553,9 +562,10 @@ export class TriplesSearcher {
             if (count === size) {
               batch.length = count;
               count = 0;
+              sizer.size = Math.min(size * 4, batchSize);
               yield batch;
-              if (size < batchSize) {
-                size = Math.min(size * 4, batchSize);
+              size = Math.min(sizer.size, batchSize);
+              if (batch.subjects.length < size) {
                 batch = createTripleIdBatch(size);
               }
             }
@@ -611,15 +621,16 @@ export class TriplesSearcher {
       return;
     }
     const batchSize = Math.min(options.batchSize, end - i);
-    let size = Math.min(options.initialBatchSize ?? batchSize, batchSize);
-    let batch = createTripleIdBatch(size);
+    const sizer = options.sizer ?? { size: batchSize };
+    let batch = createTripleIdBatch(Math.min(sizer.size, batchSize));
     while (i < end) {
+      const size = Math.min(sizer.size, batchSize);
       const chunkEnd = Math.min(end, i + size);
       const count = chunkEnd - i;
       if (batch.subjects.length < count) {
         batch = createTripleIdBatch(count);
       }
-      size = Math.min(size * 4, batchSize);
+      sizer.size = Math.min(size * 4, batchSize);
       const pins = new PinSet();
       const loading = objectArray.ensure(i, chunkEnd, pins);
       if (loading) {

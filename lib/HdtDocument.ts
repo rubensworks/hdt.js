@@ -35,6 +35,7 @@ import { TriplesSearcher } from './triples/TriplesSearcher';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
+  loadSteps,
   noSteps,
   runItemStepsSynchronously,
   runSteps,
@@ -44,6 +45,7 @@ import {
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
+const ENCODER = new TextEncoder();
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
 
@@ -771,16 +773,12 @@ export class HdtDocument {
    * @param bindingsFactory Factory for bindings.
    * @param variables Variable per triple position, if any.
    * @param graphVariable A variable to bind to the default graph, if any.
-   * @param keys If given, the term and id at the key position of each produced bindings are added to it.
-   * @param keyPosition The triple position of the keys, which must be a variable.
    */
   public* materializeBindingsSteps(
     batch: ITripleIdBatch,
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
     graphVariable?: RDF.Variable,
-    keys?: IKeyedBatch,
-    keyPosition = TripleComponentRole.subject,
   ): Steps<RDF.Bindings[]> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -793,10 +791,115 @@ export class HdtDocument {
       const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
         this.resolveTerms(ids[position], length, position, pins) :
         valueSteps<RDF.Term[]>([])));
-      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, keys, keyPosition);
+      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Convert a batch of triple ids into bindings that are added to a keyed batch,
+   * as steps that only yield when dictionary data must be loaded.
+   * If all data can be read synchronously, only the keys are materialized upfront,
+   * and other terms and the bindings once the bindings are read.
+   * @param batch The batch of ids.
+   * @param bindingsFactory Factory for bindings.
+   * @param variables Variable per triple position, if any.
+   * @param graphVariable A variable to bind to the default graph, if any.
+   * @param keyed The keyed batch to add to.
+   * @param keyPosition The triple position of the keys, which must be a variable.
+   */
+  protected* materializeKeyedSteps(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    keyed: IKeyedBatch,
+    keyPosition: TripleComponentRole,
+  ): Steps<void> {
+    if (variables[0]?.equals(variables[2])) {
+      batch = this.filterEqualSubjectObject(batch);
+    }
+    const { length } = batch;
+    const ids = [ batch.subjects, batch.predicates, batch.objects ];
+    const pins = new PinSet();
+    try {
+      // Predicates that repeat a variable need their terms to be compared
+      if (!this.synchronous ||
+        (variables[1] && (variables[1].equals(variables[0]) || variables[1].equals(variables[2])))) {
+        const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
+          this.resolveTerms(ids[position], length, position, pins) :
+          valueSteps<RDF.Term[]>([])));
+        this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, keyed, keyPosition);
+        return;
+      }
+      const keys = yield* this.resolveTerms(ids[keyPosition], length, keyPosition, pins);
+      this.addLazyBindings(batch, bindingsFactory, variables, graphVariable, keyed, keyPosition, keys);
+    } finally {
+      pins.release();
+    }
+  }
+
+  protected addLazyBindings(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    keyed: IKeyedBatch,
+    keyPosition: TripleComponentRole,
+    keys: RDF.Term[],
+  ): void {
+    // The arrays of batches are reused
+    const ids = [ batch.subjects, batch.predicates, batch.objects ].map(array => array.slice(0, batch.length));
+    const keyIds = ids[keyPosition];
+    for (let i = 0; i < batch.length; i++) {
+      keyed.items.push(() =>
+        this.createLazyBindings(bindingsFactory, variables, graphVariable, keyPosition, keys, ids, i));
+      keyed.keys.push(keys[i]);
+      keyed.ids.push(keyIds[i]);
+    }
+  }
+
+  /**
+   * Create the bindings of a triple of which the term at the key position is known,
+   * for documents of which all data can be read synchronously.
+   */
+  protected createLazyBindings(
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    keyPosition: TripleComponentRole,
+    keys: RDF.Term[],
+    ids: Float64Array[],
+    index: number,
+  ): RDF.Bindings {
+    const entries: [RDF.Variable, RDF.Term][] = [];
+    for (const [ position, variable ] of variables.entries()) {
+      // A variable that repeats the subject is bound once
+      if (variable && !(position === 2 && variable.equals(variables[0]))) {
+        entries.push([
+          variable,
+          position === keyPosition ? keys[index] : this.synchronousTerm(ids[position][index], position),
+        ]);
+      }
+    }
+    if (graphVariable) {
+      entries.push([ graphVariable, this.defaultGraph ]);
+    }
+    return bindingsFactory.bindings(entries);
+  }
+
+  /**
+   * Get the term of an id of a document of which all data can be read synchronously.
+   */
+  protected synchronousTerm(id: number, role: TripleComponentRole): RDF.Term {
+    const cached = this.cachedTerm(id, role);
+    if (cached) {
+      return cached;
+    }
+    // Synchronous documents load synchronously
+    runStepsSynchronously(loadSteps(this.dictionary.ensureId(id, role)));
+    return this.term(id, role);
   }
 
   /**
@@ -834,7 +937,7 @@ export class HdtDocument {
     const subjectObject = Boolean(subjectVariable?.equals(objectVariable));
     const subjectPredicate = Boolean(subjectVariable?.equals(predicateVariable));
     const predicateObject = !subjectPredicate && Boolean(predicateVariable?.equals(objectVariable));
-    const bindings: RDF.Bindings[] = keys?.items ?? [];
+    const bindings: RDF.Bindings[] = [];
     const keyTerms = terms[keyPosition];
     const keyIds = [ batch.subjects, batch.predicates, batch.objects ][keyPosition];
     for (let i = 0; i < batch.length; i++) {
@@ -856,8 +959,10 @@ export class HdtDocument {
       if (graphVariable) {
         entries.push([ graphVariable, this.defaultGraph ]);
       }
-      bindings.push(bindingsFactory.bindings(entries));
+      const created = bindingsFactory.bindings(entries);
+      bindings.push(created);
       if (keys) {
+        keys.items.push(created);
         keys.keys.push(keyTerms![i]);
         keys.ids.push(keyIds[i]);
       }
@@ -892,10 +997,7 @@ export class HdtDocument {
     const missing: number[] = [];
     this.collectCachedTerms(ids, length, role, terms, missing);
     if (missing.length > 0) {
-      const loading = this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins);
-      if (loading) {
-        yield loading;
-      }
+      yield* loadSteps(this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins));
       this.fillTerms(ids, role, terms, missing);
     }
     return terms;
@@ -1030,7 +1132,7 @@ export class HdtDocument {
           continue;
         }
         const keyed = createKeyedBatch();
-        yield* this.materializeBindingsSteps(
+        yield* this.materializeKeyedSteps(
           step,
           bindingsFactory,
           variables,
@@ -1057,20 +1159,15 @@ export class HdtDocument {
   ): KeyedStepsIterator {
     const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
-    // Merge joins often skip ahead, after which only few bindings may be needed
-    const options = {
-      offset: 0,
-      limit: Number.POSITIVE_INFINITY,
-      batchSize: this.batchSize,
-      initialBatchSize: INITIAL_BATCH_SIZE,
-    };
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const search = new SubjectOrderedSearch(
       () => this.subjectRunsSteps(predicate, object),
       (run, from) => this.subjectRunSteps(run, from, bindingsFactory, variables, graphVariable, options),
       (group, target, pins) => this.subjectLowerBoundSteps(group, target, pins),
       this.batchSize,
+      INITIAL_BATCH_SIZE,
     );
-    return new KeyedStepsIterator(search.steps(), 'subject', target => search.seek(target));
+    return new KeyedStepsIterator(search.steps(), 'subject', search);
   }
 
   /**
@@ -1087,7 +1184,8 @@ export class HdtDocument {
       for (const [ , p, o ] of <[number, number, number][]> patterns) {
         const memo = { positions: new Map<number, number>() };
         for (const group of <ISubjectGroup[]> groups) {
-          runs.push({ group, predicate: p, object: o, memo });
+          // Merge joins often skip ahead, after which only few bindings may be needed
+          runs.push({ group, predicate: p, object: o, memo, sizer: { size: INITIAL_BATCH_SIZE }});
         }
       }
       return runs;
@@ -1158,6 +1256,7 @@ export class HdtDocument {
     options: ISearchOptions,
   ): KeyedSteps {
     const { group, predicate, object, memo } = run;
+    const runOptions = { ...options, sizer: run.sizer };
     const sorted = group.termType !== 'Literal';
     const all = createKeyedBatch();
     for (const [ rangeFrom, rangeTo ] of group.ranges) {
@@ -1165,14 +1264,21 @@ export class HdtDocument {
         continue;
       }
       for (const step of this.searcher
-        .searchSubjectRangeSteps(predicate, object, Math.max(rangeFrom, from), rangeTo, options, memo)) {
+        .searchSubjectRangeSteps(predicate, object, Math.max(rangeFrom, from), rangeTo, runOptions, memo)) {
         if (step instanceof Promise) {
           yield step;
           continue;
         }
         // Literals are collected to be sorted
         const keyed = sorted ? createKeyedBatch() : all;
-        yield* this.materializeBindingsSteps(step, bindingsFactory, variables, graphVariable, keyed);
+        yield* this.materializeKeyedSteps(
+          step,
+          bindingsFactory,
+          variables,
+          graphVariable,
+          keyed,
+          TripleComponentRole.subject,
+        );
         if (sorted && keyed.items.length > 0) {
           yield keyed;
         }
@@ -1194,7 +1300,7 @@ export class HdtDocument {
     const high = target.value.search(HIGH_CODE_UNIT);
     const cut = high < 0 ? target.value : target.value.slice(0, high);
     const value = target.termType === 'BlankNode' ? `_:${cut}` : cut;
-    const local = yield* group.section.lowerBoundSteps(new TextEncoder().encode(value), pins);
+    const local = yield* group.section.lowerBoundSteps(ENCODER.encode(value), pins);
     return local + group.offset;
   }
 
