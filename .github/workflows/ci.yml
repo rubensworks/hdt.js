@@ -50,6 +50,8 @@ jobs:
           github-token: ${{ secrets.github_token }}
           flag-name: run-${{ matrix.node-version }}
           parallel: true
+          # Coveralls rejects private repositories without subscription
+          fail-on-error: false
 
   coveralls:
     needs: test
@@ -60,3 +62,4 @@ jobs:
         with:
           github-token: ${{ secrets.github_token }}
           parallel-finished: true
+          fail-on-error: false
