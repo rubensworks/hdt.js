@@ -26,6 +26,7 @@ export class FourSectionDictionary {
   public readonly objects: PfcSection;
   public readonly numShared: number;
   private readonly encoder = new TextEncoder();
+  private encodeBuffer = new Uint8Array(1_024);
   private readonly idCaches: Map<string, number>[] = [
     new Map<string, number>(),
     new Map<string, number>(),
@@ -156,13 +157,26 @@ export class FourSectionDictionary {
     const cache = this.idCaches[role];
     let id = cache.get(value);
     if (id === undefined) {
-      id = await this.locate(this.encoder.encode(value), role, pins);
+      id = await this.locate(this.encode(value), role, pins);
       if (cache.size >= ID_CACHE_SIZE) {
         cache.clear();
       }
       cache.set(value, id);
     }
     return id;
+  }
+
+  /**
+   * Encode a string as UTF-8, which is faster via a reused buffer than via TextEncoder.encode.
+   */
+  protected encode(value: string): Uint8Array {
+    // At most 3 bytes per UTF-16 code unit
+    if (value.length * 3 > this.encodeBuffer.length) {
+      this.encodeBuffer = new Uint8Array(value.length * 3);
+    }
+    const { written } = this.encoder.encodeInto(value, this.encodeBuffer);
+    // Copied, since the buffer may be reused by concurrent lookups
+    return this.encodeBuffer.slice(0, written);
   }
 
   protected async locate(key: Uint8Array, role: TripleComponentRole, pins?: PinSet): Promise<number> {
