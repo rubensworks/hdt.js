@@ -1,6 +1,7 @@
 import { parseControlInformation } from '../format/ControlInformation';
 import type { PageCache, PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
+import { allocateUint8Array } from '../util/Allocate';
 import { PfcSection } from './PfcSection';
 
 export const DICTIONARY_FOUR = '<http://purl.org/HDT/hdt#dictionaryFour>';
@@ -176,7 +177,9 @@ export class FourSectionDictionary {
     }
     const { written } = this.encoder.encodeInto(value, this.encodeBuffer);
     // Copied, since the buffer may be reused by concurrent lookups
-    return this.encodeBuffer.slice(0, written);
+    const key = allocateUint8Array(written);
+    key.set(this.encodeBuffer.subarray(0, written));
+    return key;
   }
 
   protected async locate(key: Uint8Array, role: TripleComponentRole, pins?: PinSet): Promise<number> {
