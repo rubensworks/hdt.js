@@ -22,7 +22,14 @@ import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import { TriplesSearcher } from './triples/TriplesSearcher';
 import type { ItemSteps, Steps } from './util/Steps';
-import { noSteps, runItemStepsSynchronously, runSteps, runStepsSynchronously } from './util/Steps';
+import {
+  allSteps,
+  noSteps,
+  runItemStepsSynchronously,
+  runSteps,
+  runStepsSynchronously,
+  valueSteps,
+} from './util/Steps';
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
@@ -226,7 +233,8 @@ export class HdtDocument {
     position += headerLength;
 
     // Dictionary and triples
-    const { dictionary, byteLength } = await FourSectionDictionary.read(reader, position, cache, regionPageSize);
+    const { dictionary, byteLength } = await FourSectionDictionary
+      .read(reader, position, cache, residentCache, regionPageSize);
     position += byteLength;
     const triples = await BitmapTriples.read(reader, position, residentCache, cache, regionPageSize);
 
@@ -419,14 +427,12 @@ export class HdtDocument {
     if (!strings) {
       return undefined;
     }
-    const ids: number[] = [];
-    for (const value of strings) {
-      const id = yield* this.dictionary.stringToIdSteps(value, role, pins);
-      if (id > 0) {
-        ids.push(id);
-      }
+    if (strings.length === 1) {
+      const id = yield* this.dictionary.stringToIdSteps(strings[0], role, pins);
+      return id > 0 ? [ id ] : [];
     }
-    return ids;
+    const ids = yield* allSteps(strings.map(value => this.dictionary.stringToIdSteps(value, role, pins)));
+    return ids.filter(id => id > 0);
   }
 
   /**
@@ -698,9 +704,11 @@ export class HdtDocument {
     const { subjects, predicates, objects, length } = batch;
     const pins = new PinSet();
     try {
-      const subjectTerms = yield* this.resolveTerms(subjects, length, TripleComponentRole.subject, pins);
-      const predicateTerms = yield* this.resolveTerms(predicates, length, TripleComponentRole.predicate, pins);
-      const objectTerms = yield* this.resolveTerms(objects, length, TripleComponentRole.object, pins);
+      const [ subjectTerms, predicateTerms, objectTerms ] = yield* allSteps([
+        this.resolveTerms(subjects, length, TripleComponentRole.subject, pins),
+        this.resolveTerms(predicates, length, TripleComponentRole.predicate, pins),
+        this.resolveTerms(objects, length, TripleComponentRole.object, pins),
+      ]);
       return this.createQuads(subjectTerms, predicateTerms, objectTerms, length);
     } finally {
       pins.release();
@@ -727,12 +735,10 @@ export class HdtDocument {
     const ids = [ batch.subjects, batch.predicates, batch.objects ];
     const pins = new PinSet();
     try {
-      const terms: (RDF.Term[] | undefined)[] = [];
-      for (let position = 0; position < 3; position++) {
-        terms.push(variables[position] ?
-          yield* this.resolveTerms(ids[position], length, position, pins) :
-          undefined);
-      }
+      // Terms of non-variables are not needed
+      const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
+        this.resolveTerms(ids[position], length, position, pins) :
+        valueSteps<RDF.Term[]>([])));
       return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable);
     } finally {
       pins.release();
@@ -1090,9 +1096,15 @@ export class HdtDocument {
     object: RDF.Term | null | undefined,
     pins: PinSet,
   ): Steps<[number, number, number][]> {
-    const subjects = (yield* this.termToIdsSteps(subject, TripleComponentRole.subject, pins)) ?? [ 0 ];
-    const predicates = (yield* this.termToIdsSteps(predicate, TripleComponentRole.predicate, pins)) ?? [ 0 ];
-    const objects = (yield* this.termToIdsSteps(object, TripleComponentRole.object, pins)) ?? [ 0 ];
+    // Terms are looked up together, so that their data is loaded in parallel
+    const ids = yield* allSteps([
+      this.termToIdsSteps(subject, TripleComponentRole.subject, pins),
+      this.termToIdsSteps(predicate, TripleComponentRole.predicate, pins),
+      this.termToIdsSteps(object, TripleComponentRole.object, pins),
+    ]);
+    const subjects = ids[0] ?? [ 0 ];
+    const predicates = ids[1] ?? [ 0 ];
+    const objects = ids[2] ?? [ 0 ];
     const patterns: [number, number, number][] = [];
     for (const s of subjects) {
       for (const p of predicates) {

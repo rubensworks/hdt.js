@@ -355,6 +355,15 @@ export class TriplesSearcher {
     let remaining = options.limit;
     let i = predicate === 1 ? 0 : predicateBitmap.select1(predicate - 1) + 1;
     const end = predicateBitmap.select1(predicate) + 1;
+    if (skip > 0) {
+      // Entries for the offset are loaded at once instead of per batch, estimated via the triples per entry
+      const triplesPerEntry = index.predicateCount.get(predicate - 1) / (end - i);
+      const prefetchEnd = Math.min(end, i + Math.ceil((skip / triplesPerEntry) * 1.25) + options.batchSize);
+      const loading = predicateArray.ensure(i, prefetchEnd);
+      if (loading) {
+        yield loading;
+      }
+    }
     const ranges: number[] = [];
     let count = 0;
     while (i < end && remaining > 0) {

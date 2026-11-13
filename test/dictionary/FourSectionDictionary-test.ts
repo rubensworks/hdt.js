@@ -15,7 +15,7 @@ describe('FourSectionDictionary', () => {
     const data = new Uint8Array([ ...body, crc & 0xFF, crc >>> 8 ]);
     const region = new PagedRegion(new ByteSourceBuffer(data), new PageCache(1_000), 0, data.length, 64);
     const reader = new WindowReader(region);
-    await expect(FourSectionDictionary.read(reader, 0, new PageCache(1_000), 64))
+    await expect(FourSectionDictionary.read(reader, 0, new PageCache(1_000), new PageCache(1_000), 64))
       .rejects.toThrow('Unsupported HDT dictionary format <other>');
   });
 
@@ -57,6 +57,20 @@ describe('FourSectionDictionary', () => {
     await dictionary.ensureIds([ 3 ], 1, TripleComponentRole.predicate);
     expect(dictionary.idToString(3, TripleComponentRole.predicate)).toBe('http://ex.org/p3');
     await document.close();
+  });
+
+  it('looks up strings in parallel if data must be loaded', async() => {
+    const document = await HdtDocument.fromBlob(new Blob([ readAsset('synthetic.hdt') ]), { pageSize: 64 });
+    const reference = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    for (const role of [ TripleComponentRole.subject, TripleComponentRole.object ]) {
+      const { numShared, numSubjects, numObjects } = reference.dictionary;
+      const last = role === TripleComponentRole.subject ? numSubjects : numObjects;
+      for (const id of [ 1, numShared, numShared + 1, last ]) {
+        const value = reference.dictionary.idToString(id, role);
+        await expect(document.dictionary.stringToId(value, role)).resolves.toBe(id);
+      }
+      await expect(document.dictionary.stringToId('http://ex.org/missing', role)).resolves.toBe(0);
+    }
   });
 
   it('throws on invalid ids', async() => {

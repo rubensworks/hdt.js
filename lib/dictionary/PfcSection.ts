@@ -10,6 +10,9 @@ import { runSteps } from '../util/Steps';
 import type { IVByteResult } from '../util/VByte';
 import { decodeVByte } from '../util/VByte';
 
+// Number of blocks that are compared at once when a lookup must wait for data
+const PARALLEL_PROBES = 7;
+
 const PFC_TYPE = 2;
 // Number of blocks per sampled first string, which speeds up lookups in resident sections
 const BLOCKS_PER_SAMPLE = 16;
@@ -105,24 +108,29 @@ export class PfcSection {
    * Read a PFC section at the given offset.
    * @param reader Reader for the whole source.
    * @param offset Offset of the section.
-   * @param cache The page cache.
+   * @param cache The page cache, for the text.
+   * @param residentCache A non-evicting page cache, for the block offsets.
    * @param pageSize Page size.
-   * @return The section and the total number of serialized bytes.
+   * @return The section, the total number of serialized bytes,
+   * and a promise for loading the block offsets, which are kept in memory to make lookups need fewer reads.
    */
   public static async read(
     reader: WindowReader,
     offset: number,
     cache: PageCache,
+    residentCache: PageCache,
     pageSize: number,
-  ): Promise<{ section: PfcSection; byteLength: number }> {
+  ): Promise<{ section: PfcSection; byteLength: number; loading: Promise<void> | undefined }> {
     const header = await reader.parse(offset, parsePfcHeader, 64);
     const blocksOffset = offset + header.headerLength;
-    const { array: blocks, byteLength: blocksLength } = await LogArray.read(reader, blocksOffset, cache, pageSize);
+    const { array: blocks, byteLength: blocksLength } = await LogArray
+      .read(reader, blocksOffset, residentCache, Number.POSITIVE_INFINITY);
     const textOffset = blocksOffset + blocksLength;
     const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize);
     return {
       section: new PfcSection(header, blocks, text),
       byteLength: textOffset + header.textLength + 4 - offset,
+      loading: blocks.ensure(0, blocks.length),
     };
   }
 
@@ -134,17 +142,9 @@ export class PfcSection {
     if (this.isResident()) {
       return undefined;
     }
+    // Block offsets are always loaded
     const localPins = pins ?? new PinSet();
-    const loads: Promise<void>[] = [];
-    for (const block of blocks) {
-      const loading = this.blocks.ensure(block, block + 2, localPins);
-      if (loading) {
-        loads.push(loading);
-      }
-    }
-    const result = loads.length > 0 ?
-      Promise.all(loads).then(() => this.ensureBlocksText(blocks, localPins)) :
-      this.ensureBlocksText(blocks, localPins);
+    const result = this.ensureBlocksText(blocks, localPins);
     if (pins) {
       return result;
     }
@@ -284,9 +284,25 @@ export class PfcSection {
     let candidate = -1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      const loading = this.ensureBlocks([ mid ], pins);
-      if (loading) {
-        yield loading;
+      if (this.ensureBlocks([ mid ], pins)) {
+        // Since this must wait for data anyway, more blocks are compared at once to need fewer reads
+        const probes = [ ...new Set([ mid, ...Array.from({ length: PARALLEL_PROBES }, (value, i) =>
+          low + Math.floor(((high - low) * (i + 1)) / (PARALLEL_PROBES + 1))) ]) ]
+          .sort((a, b) => a - b);
+        yield this.ensureBlocks(probes, pins)!;
+        for (const probe of probes) {
+          const cmp = this.compareBlock(probe, key);
+          if (cmp === 0) {
+            return (probe * this.blockSize) + 1;
+          }
+          if (cmp > 0) {
+            high = probe - 1;
+            break;
+          }
+          candidate = probe;
+          low = probe + 1;
+        }
+        continue;
       }
       const cmp = this.compareBlock(mid, key);
       if (cmp === 0) {

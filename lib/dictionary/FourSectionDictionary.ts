@@ -4,7 +4,7 @@ import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
 import { allocateUint8Array } from '../util/Allocate';
 import type { Steps } from '../util/Steps';
-import { runSteps } from '../util/Steps';
+import { allSteps, runSteps } from '../util/Steps';
 import { PfcSection } from './PfcSection';
 
 export const DICTIONARY_FOUR = '<http://purl.org/HDT/hdt#dictionaryFour>';
@@ -50,6 +50,7 @@ export class FourSectionDictionary {
    * @param reader Reader for the whole source.
    * @param offset Offset of the dictionary's control information.
    * @param cache The page cache.
+   * @param residentCache A non-evicting page cache.
    * @param pageSize Page size.
    * @return The dictionary and the total number of serialized bytes.
    */
@@ -57,6 +58,7 @@ export class FourSectionDictionary {
     reader: WindowReader,
     offset: number,
     cache: PageCache,
+    residentCache: PageCache,
     pageSize: number,
   ): Promise<{ dictionary: FourSectionDictionary; byteLength: number }> {
     const ci = await reader.parse(offset, parseControlInformation);
@@ -65,11 +67,14 @@ export class FourSectionDictionary {
     }
     let position = offset + ci.byteLength;
     const sections: PfcSection[] = [];
+    const loads: (Promise<void> | undefined)[] = [];
     for (let i = 0; i < 4; i++) {
-      const { section, byteLength } = await PfcSection.read(reader, position, cache, pageSize);
+      const { section, byteLength, loading } = await PfcSection.read(reader, position, cache, residentCache, pageSize);
       sections.push(section);
+      loads.push(loading);
       position += byteLength;
     }
+    await Promise.all(loads);
     return {
       dictionary: new FourSectionDictionary(sections[0], sections[1], sections[2], sections[3]),
       byteLength: position - offset,
@@ -204,11 +209,17 @@ export class FourSectionDictionary {
     if (role === TripleComponentRole.predicate) {
       return yield* this.predicates.locateSteps(key, pins);
     }
+    const section = role === TripleComponentRole.subject ? this.subjects : this.objects;
+    if (!this.isResident(role)) {
+      // Both sections are searched at once, so that their data is loaded in parallel
+      const [ shared, local ] = yield* allSteps([ this.shared.locateSteps(key, pins), section.locateSteps(key, pins) ]);
+      return shared > 0 ? shared : (local > 0 ? local + this.numShared : 0);
+    }
     const shared = yield* this.shared.locateSteps(key, pins);
     if (shared > 0) {
       return shared;
     }
-    const local = yield* (role === TripleComponentRole.subject ? this.subjects : this.objects).locateSteps(key, pins);
+    const local = yield* section.locateSteps(key, pins);
     return local > 0 ? local + this.numShared : 0;
   }
 }

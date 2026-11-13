@@ -10,10 +10,64 @@ export type Steps<T> = Generator<Promise<void>, T, undefined>;
 export async function runSteps<T>(steps: Steps<T>): Promise<T> {
   let step = steps.next();
   while (!step.done) {
-    await step.value;
+    try {
+      await step.value;
+    } catch (error: unknown) {
+      // Lets the steps clean up, such as releasing pins
+      step = steps.throw(error);
+      continue;
+    }
     step = steps.next();
   }
   return step.value;
+}
+
+/**
+ * Run multiple steps together, so that the data they need is loaded in parallel.
+ */
+export function* allSteps<T>(steps: Steps<T>[]): Steps<T[]> {
+  const results: T[] = [];
+  let pending: number[] | undefined;
+  let loads: Promise<void>[] = [];
+  // Array iteration is faster than entries()
+  let index = 0;
+  for (const generator of steps) {
+    const step = generator.next();
+    if (step.done) {
+      results.push(step.value);
+    } else {
+      results.push(<T> <unknown> undefined);
+      (pending ??= []).push(index);
+      loads.push(step.value);
+    }
+    index++;
+  }
+  // Without loading, this is as fast as running the steps one by one
+  if (!pending) {
+    return results;
+  }
+  try {
+    while (pending.length > 0) {
+      yield Promise.all(loads).then(() => {});
+      const waiting: number[] = [];
+      loads = [];
+      for (const i of pending) {
+        const step = steps[i].next();
+        if (step.done) {
+          results[i] = step.value;
+        } else {
+          waiting.push(i);
+          loads.push(step.value);
+        }
+      }
+      pending = waiting;
+    }
+  } finally {
+    for (const i of pending) {
+      steps[i].return(<T> <unknown> undefined);
+    }
+  }
+  return results;
 }
 
 /**
@@ -44,6 +98,14 @@ export function runItemStepsSynchronously<T>(steps: ItemSteps<T>): T[] {
     items.push(...step);
   }
   return items;
+}
+
+/**
+ * Steps that return the given value without loading data.
+ */
+// eslint-disable-next-line require-yield
+export function* valueSteps<T>(value: T): Steps<T> {
+  return value;
 }
 
 /**
