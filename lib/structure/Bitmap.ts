@@ -6,9 +6,8 @@ import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import { decodeVByte } from '../util/VByte';
 
-// Rank directory: absolute counts per superblock, relative counts per block
-const WORDS_PER_BLOCK = 8;
-const BLOCKS_PER_SUPER = 256;
+// Rank directory: absolute counts per superblock, and counts per word relative to their superblock
+const WORDS_PER_SUPER = 2_048;
 
 /**
  * Header of a serialized bitmap.
@@ -46,30 +45,27 @@ export class Bitmap {
   public readonly bits: number;
   public readonly words: Uint32Array;
   public readonly ones: number;
+  private readonly numWords: number;
   private readonly superRanks: Float64Array;
-  private readonly blockRanks: Uint16Array;
+  private readonly wordRanks: Uint16Array;
 
   public constructor(bits: number, words: Uint32Array) {
     this.bits = bits;
     this.words = words;
-    const numWords = Math.ceil(bits / 32);
-    const numBlocks = Math.ceil(numWords / WORDS_PER_BLOCK);
-    this.superRanks = new Float64Array(Math.ceil(numBlocks / BLOCKS_PER_SUPER) + 1);
-    this.blockRanks = new Uint16Array(numBlocks + 1);
+    this.numWords = Math.ceil(bits / 32);
+    this.superRanks = new Float64Array(Math.ceil(this.numWords / WORDS_PER_SUPER) + 1);
+    this.wordRanks = new Uint16Array(this.numWords + 1);
     let total = 0;
     let relative = 0;
-    for (let block = 0; block < numBlocks; block++) {
-      if (block % BLOCKS_PER_SUPER === 0) {
-        this.superRanks[block / BLOCKS_PER_SUPER] = total;
+    for (let word = 0; word < this.numWords; word++) {
+      if (word % WORDS_PER_SUPER === 0) {
+        this.superRanks[word / WORDS_PER_SUPER] = total;
         relative = 0;
       }
-      this.blockRanks[block] = relative;
-      const end = Math.min(numWords, (block + 1) * WORDS_PER_BLOCK);
-      for (let w = block * WORDS_PER_BLOCK; w < end; w++) {
-        const count = popcount32(words[w]);
-        relative += count;
-        total += count;
-      }
+      this.wordRanks[word] = relative;
+      const count = popcount32(words[word]);
+      relative += count;
+      total += count;
     }
     this.superRanks[this.superRanks.length - 1] = total;
     this.ones = total;
@@ -132,12 +128,9 @@ export class Bitmap {
     // Exact for all safe integers, and int32 arithmetic for small ones
     const bit = position & 31;
     const word = (position - bit) / 32;
-    const block = (word - (word & 7)) / WORDS_PER_BLOCK;
-    let rank = this.superRanks[(block - (block & 255)) / BLOCKS_PER_SUPER] + this.blockRanks[block];
-    for (let w = block * WORDS_PER_BLOCK; w < word; w++) {
-      rank += popcount32(this.words[w]);
-    }
-    return rank + popcount32(this.words[word] << (31 - bit));
+    return this.superRanks[(word - (word & (WORDS_PER_SUPER - 1))) / WORDS_PER_SUPER] +
+      this.wordRanks[word] +
+      popcount32(this.words[word] << (31 - bit));
   }
 
   /**
@@ -159,32 +152,20 @@ export class Bitmap {
         high = mid - 1;
       }
     }
-    let remaining = k - this.superRanks[low];
+    const remaining = k - this.superRanks[low];
 
-    // Last block within the superblock with fewer than k ones before it
-    let blockLow = low * BLOCKS_PER_SUPER;
-    let blockHigh = Math.min(this.blockRanks.length - 2, blockLow + BLOCKS_PER_SUPER - 1);
-    while (blockLow < blockHigh) {
-      const mid = Math.ceil((blockLow + blockHigh) / 2);
-      if (this.blockRanks[mid] < remaining) {
-        blockLow = mid;
+    // Last word within the superblock with fewer than k ones before it
+    let wordLow = low * WORDS_PER_SUPER;
+    let wordHigh = Math.min(this.numWords - 1, wordLow + WORDS_PER_SUPER - 1);
+    while (wordLow < wordHigh) {
+      const mid = Math.ceil((wordLow + wordHigh) / 2);
+      if (this.wordRanks[mid] < remaining) {
+        wordLow = mid;
       } else {
-        blockHigh = mid - 1;
+        wordHigh = mid - 1;
       }
     }
-    remaining -= this.blockRanks[blockLow];
-
-    // Word within the block
-    let word = blockLow * WORDS_PER_BLOCK;
-    for (;;) {
-      const count = popcount32(this.words[word]);
-      if (count >= remaining) {
-        break;
-      }
-      remaining -= count;
-      word++;
-    }
-    return (word * 32) + selectInWord32(this.words[word], remaining);
+    return (wordLow * 32) + selectInWord32(this.words[wordLow], remaining - this.wordRanks[wordLow]);
   }
 
   /**
@@ -197,9 +178,8 @@ export class Bitmap {
     const bit = position & 31;
     let word = (position - bit) / 32;
     let value = (this.words[word] >>> bit) << bit;
-    const numWords = Math.ceil(this.bits / 32);
     while (value === 0) {
-      if (++word >= numWords) {
+      if (++word >= this.numWords) {
         return this.bits;
       }
       value = this.words[word];
