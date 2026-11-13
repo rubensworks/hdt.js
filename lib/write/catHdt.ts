@@ -1,5 +1,6 @@
 import type { HdtDocument } from '../HdtDocument';
 import { PageCache, PinSet } from '../io/PageCache';
+import { PagedRegion } from '../io/PagedRegion';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
@@ -30,6 +31,7 @@ interface IMergedDictionary {
   predicates: IdMap[];
 }
 
+const TWO_POW_32 = 4_294_967_296;
 const SHARED = 0;
 const SUBJECTS = 1;
 const OBJECTS = 2;
@@ -234,7 +236,8 @@ export async function mergeTriples(
     }
   }
 
-  const output = new TriplesOutput(dictionary.numPredicates, numShared + dictionary.numObjects);
+  const maxTriples = documents.reduce((sum, document) => sum + document.triples.numTriples, 0);
+  const output = new TriplesOutput(dictionary.numPredicates, numShared + dictionary.numObjects, maxTriples);
   const group: ISubjectCursor[] = [];
   const pins = new PinSet();
   try {
@@ -312,13 +315,22 @@ export class TriplesOutput {
   private objects = new Float64Array(64);
   private keys = new Float64Array(64);
   private length = 0;
-  private readonly ys = new GrowableArray();
-  private readonly zs = new GrowableArray();
-  private readonly yEnds = new GrowableArray();
-  private readonly zEnds = new GrowableArray();
+  // Bitmap triples, which are compact while they grow
+  private readonly ys: LogArrayWriter;
+  private readonly zs: LogArrayWriter;
+  private readonly yEnds = new BitmapWriter();
+  private readonly zEnds = new BitmapWriter();
 
-  public constructor(numPredicates: number, numObjects: number) {
+  /**
+   * @param numPredicates The number of predicates.
+   * @param numObjects The number of objects.
+   * @param maxTriples The maximum number of triples.
+   */
+  public constructor(numPredicates: number, numObjects: number, maxTriples: number) {
     this.predicateBits = bitsFor(numPredicates);
+    // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+    this.ys = new LogArrayWriter(this.predicateBits);
+    this.zs = new LogArrayWriter(bitsFor(maxTriples));
     this.objectRange = numObjects + 1;
     // Pairs of predicates and objects are sorted as single numbers if they fit
     this.packed = (numPredicates + 1) * this.objectRange < Number.MAX_SAFE_INTEGER;
@@ -372,7 +384,7 @@ export class TriplesOutput {
         }
       } else {
         if (lastPredicate !== 0) {
-          this.zEnds.push(this.zs.length - 1);
+          this.zEnds.set(this.zs.length - 1);
         }
         this.ys.push(predicate);
         lastPredicate = predicate;
@@ -380,8 +392,8 @@ export class TriplesOutput {
       this.zs.push(object);
       lastObject = object;
     }
-    this.zEnds.push(this.zs.length - 1);
-    this.yEnds.push(this.ys.length - 1);
+    this.zEnds.set(this.zs.length - 1);
+    this.yEnds.set(this.ys.length - 1);
     this.length = 0;
   }
 
@@ -437,39 +449,90 @@ export class TriplesOutput {
     const numZ = this.zs.length;
     // Like hdt-cpp, the bitmaps end with a one-bit, even without triples
     if (numY === 0) {
-      this.yEnds.push(0);
-      this.zEnds.push(0);
+      this.yEnds.set(0);
+      this.zEnds.set(0);
     }
     const cache = new PageCache(Number.POSITIVE_INFINITY);
+    let arrayZ = this.zs.build(cache);
+    if (arrayZ.bits !== bitsFor(numZ)) {
+      // Fewer triples remained than at most, after removing duplicates
+      const zs = new LogArrayWriter(bitsFor(numZ));
+      for (let z = 0; z < numZ; z++) {
+        zs.push(arrayZ.get(z));
+      }
+      arrayZ = zs.build(cache);
+    }
     return {
       numTriples: numZ,
-      bitmapY: Bitmap.fromOnes(Math.max(1, numY), this.yEnds.values()),
-      bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), this.zEnds.values()),
-      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
-      arrayY: LogArray.fromValues(this.ys.values(), this.predicateBits, cache),
-      arrayZ: LogArray.fromValues(this.zs.values(), bitsFor(numZ), cache),
+      bitmapY: this.yEnds.build(Math.max(1, numY)),
+      bitmapZ: this.zEnds.build(Math.max(1, numZ)),
+      arrayY: this.ys.build(cache),
+      arrayZ,
     };
   }
 }
 
 /**
- * An array of numbers that grows as needed.
+ * A log array to which values are appended.
  */
-class GrowableArray {
+export class LogArrayWriter {
+  public readonly bits: number;
   public length = 0;
-  private array = new Float64Array(1_024);
+  private words = new Uint32Array(1_024);
 
-  public push(value: number): void {
-    if (this.length === this.array.length) {
-      const array = new Float64Array(this.length * 2);
-      array.set(this.array);
-      this.array = array;
-    }
-    this.array[this.length++] = value;
+  public constructor(bits: number) {
+    this.bits = bits;
   }
 
-  public values(): Float64Array {
-    return this.array.subarray(0, this.length);
+  public push(value: number): void {
+    const bit = this.length * this.bits;
+    const word = Math.floor(bit / 32);
+    if (word + 3 > this.words.length) {
+      const words = new Uint32Array(this.words.length * 2);
+      words.set(this.words);
+      this.words = words;
+    }
+    const words = this.words;
+    const shift = bit - (word * 32);
+    const low = value % TWO_POW_32;
+    words[word] |= low << shift;
+    if (shift > 0 && shift + this.bits > 32) {
+      words[word + 1] |= low >>> (32 - shift);
+    }
+    if (this.bits > 32) {
+      const high = Math.floor(value / TWO_POW_32);
+      words[word + 1] |= high << shift;
+      if (shift > 0 && shift + this.bits > 64) {
+        words[word + 2] |= high >>> (32 - shift);
+      }
+    }
+    this.length++;
+  }
+
+  public build(cache: PageCache): LogArray {
+    const bytes = new Uint8Array(this.words.buffer, 0, Math.ceil((this.length * this.bits) / 8));
+    return new LogArray(this.bits, this.length, PagedRegion.fromBytes(bytes, cache));
+  }
+}
+
+/**
+ * A bitmap of which bits are set in increasing order.
+ */
+export class BitmapWriter {
+  private words = new Uint32Array(1_024);
+
+  public set(position: number): void {
+    const word = Math.floor(position / 32);
+    if (word + 3 > this.words.length) {
+      const words = new Uint32Array(Math.max(word + 3, this.words.length * 2));
+      words.set(this.words);
+      this.words = words;
+    }
+    this.words[word] |= 1 << (position - (word * 32));
+  }
+
+  public build(bits: number): Bitmap {
+    return new Bitmap(bits, this.words.slice(0, Math.ceil(bits / 32) + 2));
   }
 }
 

@@ -1,7 +1,10 @@
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import { HdtDocument } from '../../lib/HdtDocument';
-import { catHdt, createIdMap, TriplesOutput } from '../../lib/write/catHdt';
+import { PageCache } from '../../lib/io/PageCache';
+import { Bitmap } from '../../lib/structure/Bitmap';
+import { LogArray } from '../../lib/structure/LogArray';
+import { BitmapWriter, catHdt, createIdMap, LogArrayWriter, TriplesOutput } from '../../lib/write/catHdt';
 import { serializeHdt } from '../../lib/write/serializeHdt';
 import { readAsset } from '../util';
 
@@ -104,7 +107,7 @@ describe('createIdMap', () => {
 
 describe('TriplesOutput', () => {
   it.each([ 10, 2 ** 52 ])('sorts and deduplicates triples of a subject with %d objects', (numObjects) => {
-    const output = new TriplesOutput(3, numObjects);
+    const output = new TriplesOutput(3, numObjects, 4);
     const triples = <any> {
       arrayY: { get: (y: number) => [ 2, 1 ][y] },
       arrayZ: { get: (z: number) => [ 3, 2, 1, 1 ][z] },
@@ -118,5 +121,35 @@ describe('TriplesOutput', () => {
     expect(parts.numTriples).toBe(3);
     expect([ 0, 1, 2 ].map(z => parts.arrayZ.get(z))).toEqual([ 1, 2, 3 ]);
     expect([ 0, 1 ].map(y => parts.arrayY.get(y))).toEqual([ 1, 2 ]);
+  });
+});
+
+describe('LogArrayWriter', () => {
+  it.each([ 1, 7, 31, 32, 33, 47, 53 ])('writes %d-bit values like a log array', (bits) => {
+    const values = Array.from({ length: 5_000 }, (value, i) => ((i * 2_654_435_761) % (2 ** Math.min(bits, 31))) +
+      (bits > 32 ? (2 ** (bits - 1)) : 0));
+    const writer = new LogArrayWriter(bits);
+    for (const value of values) {
+      writer.push(value);
+    }
+    const cache = new PageCache(Number.POSITIVE_INFINITY);
+    const array = writer.build(cache);
+    const expected = LogArray.fromValues(values, bits, cache);
+    expect(values.map((value, i) => array.get(i))).toEqual(values.map((value, i) => expected.get(i)));
+  });
+});
+
+describe('BitmapWriter', () => {
+  it('writes bitmaps that grow', () => {
+    const ones = [ 0, 5, 31, 32, 100_000, 100_031, 200_000 ];
+    const writer = new BitmapWriter();
+    for (const one of ones) {
+      writer.set(one);
+    }
+    const bitmap = writer.build(200_001);
+    const expected = Bitmap.fromOnes(200_001, ones);
+    expect(bitmap.ones).toBe(expected.ones);
+    expect(ones.map(one => bitmap.access(one))).toEqual(ones.map(() => true));
+    expect(bitmap.serialize()).toEqual(expected.serialize());
   });
 });
