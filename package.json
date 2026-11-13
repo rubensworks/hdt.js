@@ -47,6 +47,7 @@
   },
   "dependencies": {
     "@rdfjs/types": "^2.0.0",
+    "asynciterator": "^3.10.0",
     "rdf-data-factory": "^2.0.0"
   },
   "pre-commit": [

@@ -1,6 +1,7 @@
 import { HdtDocument } from '../../lib/HdtDocument';
 import { PageCache } from '../../lib/io/PageCache';
 import { TriplesIndex } from '../../lib/triples/TriplesIndex';
+import { runSteps } from '../../lib/util/Steps';
 import { createControlInformation, createReader, readAsset } from '../util';
 
 describe('TriplesIndex', () => {
@@ -16,7 +17,7 @@ describe('TriplesIndex', () => {
         cache,
         64,
       );
-      const generated = await TriplesIndex.generate(document.triples, cache);
+      const generated = await runSteps(TriplesIndex.generateSteps(document.triples, cache));
       for (const key of <const> [ 'objectBitmap', 'predicateBitmap' ]) {
         expect(generated[key].bits).toBe(loaded[key].bits);
         expect([ ...generated[key].words.subarray(0, Math.ceil(loaded[key].bits / 32)) ])

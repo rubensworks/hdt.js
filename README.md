@@ -11,7 +11,8 @@ HDT files can be read from memory, local files, Blobs, or remotely over HTTP(S).
 Except for in-memory buffers, only the parts of a file that are needed for a query are read,
 which means that large HDT files can be queried over HTTP using Range requests without downloading them completely.
 
-Triple patterns produce [RDF/JS](http://rdf.js.org/data-model-spec/) quads.
+Triple patterns produce [RDF/JS](http://rdf.js.org/data-model-spec/) quads,
+and documents can be used as RDF/JS sources, such as in [Comunica](https://comunica.dev/) for SPARQL querying.
 
 ## Installation
 
@@ -103,6 +104,24 @@ Undefined and `null` terms are wildcards that are not bound.
 Repeated variables are bound once, and only match equal terms.
 Bindings can also be consumed in batches via `searchBindingBatches`.
 
+### Querying with SPARQL
+
+Documents are [RDF/JS sources](https://rdf.js.org/stream-spec/#source-interface), so they can be queried with [Comunica](https://comunica.dev/):
+
+```typescript
+import { QueryEngine } from '@comunica/query-sparql';
+
+const engine = new QueryEngine();
+const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 10', { sources: [ document ] });
+```
+
+Documents also implement Comunica's extended RDF/JS source interface,
+which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
+Distinct terms and blank node detection are only available for documents of which all data can be read synchronously,
+which is the case for buffers, and for files with `syncReads`.
+
+All triples are in the default graph.
+
 ### Counting triples
 
 ```typescript
@@ -173,6 +192,10 @@ for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
 Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt crate are supported:
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
 Compressed (`.hdt.gz`) files must be decompressed first.
+
+HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
+Like other HDT libraries, triple patterns produce these as separate results,
+but nodes and distinct terms only produce them once.
 
 ## License
 This software is written by [Ruben Taelman](http://rubensworks.net/).

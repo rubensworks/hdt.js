@@ -1,7 +1,10 @@
 import type * as RDF from '@rdfjs/types';
+import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
-import { TermConverter } from './dictionary/TermConverter';
+import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
+import { DistinctTerms } from './DistinctTerms';
+import type { QuadTermName } from './DistinctTerms';
 import { ControlInformationType, parseControlInformation } from './format/ControlInformation';
 import { ByteSourceBlob } from './io/ByteSourceBlob';
 import { ByteSourceBuffer } from './io/ByteSourceBuffer';
@@ -12,12 +15,14 @@ import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { WindowReader } from './io/WindowReader';
+import { StepsIterator } from './StepsIterator';
 import { BitmapTriples } from './triples/BitmapTriples';
 import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
+import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import { TriplesSearcher } from './triples/TriplesSearcher';
-import type { Steps } from './util/Steps';
-import { runSteps } from './util/Steps';
+import type { ItemSteps, Steps } from './util/Steps';
+import { noSteps, runItemStepsSynchronously, runSteps, runStepsSynchronously } from './util/Steps';
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
@@ -79,6 +84,51 @@ export class HdtDocument {
   public readonly searcher: TriplesSearcher;
   public readonly dataFactory: RDF.DataFactory;
   public readonly converter: TermConverter;
+  /**
+   * If all data can be loaded synchronously, which is the case for buffers and local files.
+   */
+  public readonly synchronous: boolean;
+  /**
+   * Features for query engines such as Comunica.
+   */
+  public readonly features: {
+    quotedTripleFiltering: boolean;
+    indexNodes: boolean;
+    indexDistinctTerms: boolean;
+  };
+
+  /**
+   * If false, this document certainly contains no blank nodes.
+   * Only determined for synchronous documents.
+   */
+  public hasBlankNodes: boolean | undefined;
+
+  /**
+   * Synchronously get all bindings matching the given pattern.
+   * Only available for synchronous documents.
+   */
+  public readonly getBindings?: (
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ) => RDF.Bindings[];
+
+  /**
+   * Count the distinct combinations of the given terms.
+   * Only available for synchronous documents.
+   */
+  public readonly countDistinctTerms?: (termNames: QuadTermName[], filters?: (RDF.Term | undefined)[]) => number;
+
+  /**
+   * Produce the distinct combinations of the given terms.
+   * Only available for synchronous documents.
+   */
+  public readonly matchDistinctTerms?: (
+    termNames: QuadTermName[],
+    filters?: (RDF.Term | undefined)[],
+  ) => AsyncIterator<RDF.Term[]>;
 
   private readonly indexSource: IByteSource | undefined;
   private readonly generateIndex: boolean;
@@ -86,7 +136,11 @@ export class HdtDocument {
   private readonly cache: PageCache;
   private readonly pageSize: number;
   private readonly batchSize: number;
-  private index: Promise<TriplesIndex | undefined> | undefined;
+  private indexPromise: Promise<TriplesIndex | undefined> | undefined;
+  // The index, once it is loaded or generated
+  private indexResult: { index: TriplesIndex | undefined } | undefined;
+  // The index of the index source, which synchronous documents read upfront
+  private sourceIndex: { index: TriplesIndex | undefined } | undefined;
 
   private readonly predicateTerms: RDF.Term[] = [];
   private readonly subjectTermKeys = new Float64Array(TERM_CACHE_SIZE).fill(-1);
@@ -107,6 +161,7 @@ export class HdtDocument {
     cache: PageCache;
     pageSize: number;
     batchSize: number;
+    synchronous: boolean;
   }) {
     this.source = args.source;
     this.header = args.header;
@@ -120,8 +175,17 @@ export class HdtDocument {
     this.cache = args.cache;
     this.pageSize = args.pageSize;
     this.batchSize = args.batchSize;
-    this.searcher = new TriplesSearcher(this.triples, () => this.getIndex());
+    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps());
     this.defaultGraph = this.dataFactory.defaultGraph();
+    this.synchronous = args.synchronous;
+    this.features = { quotedTripleFiltering: true, indexNodes: true, indexDistinctTerms: this.synchronous };
+    if (this.synchronous) {
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph) =>
+        runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+      const distinctTerms = new DistinctTerms(this);
+      this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
+      this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
+    }
   }
 
   /**
@@ -171,19 +235,29 @@ export class HdtDocument {
       ].map(region => region.ensure(0, region.length)));
     }
 
-    return new HdtDocument({
+    const indexSource = options.index === false ? undefined : options.index;
+    const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
+    const document = new HdtDocument({
       source,
       header,
       dictionary,
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
-      indexSource: options.index === false ? undefined : options.index,
+      indexSource,
       generateIndex: options.generateIndex ?? true,
       residentCache,
       cache,
       pageSize: regionPageSize,
       batchSize: options.batchSize ?? 4_096,
+      synchronous: isSynchronous(source) && (!indexSource || isSynchronous(indexSource)),
     });
+    if (document.synchronous) {
+      // Read an index upfront, so that all searches can be done synchronously.
+      // If none exists, it is generated synchronously when needed.
+      document.sourceIndex = { index: await document.readIndex() };
+      document.hasBlankNodes = document.containsBlankNodes();
+    }
+    return document;
   }
 
   /**
@@ -250,13 +324,46 @@ export class HdtDocument {
    * Resolves to undefined if no index is available and generation is disabled.
    */
   public getIndex(): Promise<TriplesIndex | undefined> {
-    if (!this.index) {
-      this.index = this.loadIndex();
+    if (!this.indexPromise) {
+      this.indexPromise = this.loadIndex().then((index) => {
+        this.indexResult = { index };
+        return index;
+      });
     }
-    return this.index;
+    return this.indexPromise;
+  }
+
+  /**
+   * Get the index as steps, which only yield if data must be loaded.
+   */
+  public* indexSteps(): Steps<TriplesIndex | undefined> {
+    if (!this.indexResult) {
+      if (this.sourceIndex && this.synchronous && !this.indexPromise) {
+        // Synchronous documents can generate an index without waiting
+        const index = this.sourceIndex.index ?? (this.generateIndex ?
+          runStepsSynchronously(TriplesIndex.generateSteps(this.triples, this.residentCache)) :
+          undefined);
+        this.indexResult = { index };
+        this.indexPromise = Promise.resolve(index);
+      } else {
+        yield this.getIndex().then(() => {});
+      }
+    }
+    return this.indexResult!.index;
   }
 
   protected async loadIndex(): Promise<TriplesIndex | undefined> {
+    const index = this.sourceIndex ? this.sourceIndex.index : await this.readIndex();
+    if (!index && this.generateIndex) {
+      return runSteps(TriplesIndex.generateSteps(this.triples, this.residentCache));
+    }
+    return index;
+  }
+
+  /**
+   * Read the index from the index source, if it exists.
+   */
+  protected async readIndex(): Promise<TriplesIndex | undefined> {
     if (this.indexSource) {
       try {
         const reader = new WindowReader(new PagedRegion(
@@ -273,7 +380,6 @@ export class HdtDocument {
         }
       }
     }
-    return this.generateIndex ? TriplesIndex.generate(this.triples, this.residentCache) : undefined;
   }
 
   /**
@@ -296,7 +402,7 @@ export class HdtDocument {
     }
   }
 
-  protected* termToIdsSteps(
+  public* termToIdsSteps(
     term: RDF.Term | undefined | null,
     role: TripleComponentRole,
     pins: PinSet,
@@ -363,14 +469,25 @@ export class HdtDocument {
     options: ISearchTriplesOptions = {},
   ): AsyncGenerator<RDF.Quad[]> {
     const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    return this.searchMaterialized(subject, predicate, object, options, repeated, (batch) => {
-      const quads = this.materializeSteps(batch);
+    return this.searchMaterialized(subject, predicate, object, options, repeated, this
+      .quadsMaterializer(subject, predicate, object, repeated));
+  }
+
+  protected quadsMaterializer(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    repeated: boolean,
+  ): (batch: ITripleIdBatch) => Steps<RDF.Quad[]> {
+    const subjectObject = subject?.termType === 'Variable' && subject.equals(object);
+    return (batch) => {
+      const quads = this.materializeSteps(subjectObject ? this.filterEqualSubjectObject(batch) : batch);
       if (!repeated) {
         return quads;
       }
       return HdtDocument.mapSteps(quads, all => all
         .filter(quad => HdtDocument.matchesRepeatedVariables(quad, subject, predicate, object)));
-    });
+    };
   }
 
   /**
@@ -399,6 +516,34 @@ export class HdtDocument {
       options,
       repeated,
       batch => this.materializeBindingsSteps(batch, bindingsFactory, variables),
+    );
+  }
+
+  /**
+   * Search bindings as steps, which also binds a graph variable to the default graph.
+   */
+  protected bindingsSteps(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term | undefined,
+  ): ItemSteps<RDF.Bindings> {
+    if (!matchesDefaultGraph(graph) ||
+      (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
+      // The default graph is not a subject, predicate, or object
+      return noSteps();
+    }
+    const variables = [ subject, predicate, object ]
+      .map(term => term.termType === 'Variable' ? term : undefined);
+    const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
+    return this.searchItemsSteps(
+      subject,
+      predicate,
+      object,
+      {},
+      HdtDocument.hasRepeatedVariables(subject, predicate, object),
+      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable),
     );
   }
 
@@ -441,7 +586,40 @@ export class HdtDocument {
     filtering: boolean,
     materialize: (batch: ITripleIdBatch) => Steps<T[]>,
   ): AsyncGenerator<T[]> {
-    const patterns = await this.toIdPatterns(subject, predicate, object);
+    for (const step of this.searchItemsSteps(subject, predicate, object, options, filtering, materialize)) {
+      if (step instanceof Promise) {
+        await step;
+      } else {
+        yield step;
+      }
+    }
+  }
+
+  /**
+   * Search a pattern of terms, and materialize the resulting batches of ids, as steps.
+   * @param subject Subject term.
+   * @param predicate Predicate term.
+   * @param object Object term.
+   * @param options Search options.
+   * @param filtering If materialization may filter out results,
+   * in which case offsets and limits are applied afterwards.
+   * @param materialize Materializes a batch of ids.
+   */
+  protected* searchItemsSteps<T>(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    options: ISearchTriplesOptions,
+    filtering: boolean,
+    materialize: (batch: ITripleIdBatch) => Steps<T[]>,
+  ): ItemSteps<T> {
+    const pins = new PinSet();
+    let patterns: [number, number, number][];
+    try {
+      patterns = yield* this.toIdPatternsSteps(subject, predicate, object, pins);
+    } finally {
+      pins.release();
+    }
     const direct = patterns.length === 1 && !filtering;
     let skip = direct ? 0 : options.offset ?? 0;
     let remaining = direct ? Number.POSITIVE_INFINITY : options.limit ?? Number.POSITIVE_INFINITY;
@@ -453,17 +631,10 @@ export class HdtDocument {
     for (const [ s, p, o ] of patterns) {
       for (const step of this.searcher.searchSteps(s, p, o, searchOptions)) {
         if (step instanceof Promise) {
-          await step;
+          yield step;
           continue;
         }
-        // Avoid the overhead of awaiting if nothing must be loaded
-        const materializing = materialize(step);
-        let materialized = materializing.next();
-        while (!materialized.done) {
-          await materialized.value;
-          materialized = materializing.next();
-        }
-        let items = materialized.value;
+        let items = yield* materialize(step);
         if (skip > 0) {
           const skipped = Math.min(skip, items.length);
           items = items.slice(skipped);
@@ -539,7 +710,11 @@ export class HdtDocument {
     batch: ITripleIdBatch,
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
+    graphVariable?: RDF.Variable,
   ): Steps<RDF.Bindings[]> {
+    if (variables[0]?.equals(variables[2])) {
+      batch = this.filterEqualSubjectObject(batch);
+    }
     const { length } = batch;
     const ids = [ batch.subjects, batch.predicates, batch.objects ];
     const pins = new PinSet();
@@ -550,10 +725,30 @@ export class HdtDocument {
           yield* this.resolveTerms(ids[position], length, position, pins) :
           undefined);
       }
-      return this.createBindings(batch, bindingsFactory, variables, terms);
+      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable);
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Keep the triples of which the subject and object are equal, which is the case if they have the same shared id.
+   */
+  protected filterEqualSubjectObject(batch: ITripleIdBatch): ITripleIdBatch {
+    const { subjects, predicates, objects } = batch;
+    const numShared = this.dictionary.numShared;
+    const filtered = createTripleIdBatch(batch.length);
+    let length = 0;
+    for (let i = 0; i < batch.length; i++) {
+      if (subjects[i] === objects[i] && subjects[i] <= numShared) {
+        filtered.subjects[length] = subjects[i];
+        filtered.predicates[length] = predicates[i];
+        filtered.objects[length] = objects[i];
+        length++;
+      }
+    }
+    filtered.length = length;
+    return filtered;
   }
 
   protected createBindings(
@@ -561,6 +756,7 @@ export class HdtDocument {
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
     terms: (RDF.Term[] | undefined)[],
+    graphVariable: RDF.Variable | undefined,
   ): RDF.Bindings[] {
     const [ subjectVariable, predicateVariable, objectVariable ] = variables;
     const [ subjectTerms, predicateTerms, objectTerms ] = terms;
@@ -570,11 +766,7 @@ export class HdtDocument {
     const predicateObject = !subjectPredicate && Boolean(predicateVariable?.equals(objectVariable));
     const bindings: RDF.Bindings[] = [];
     for (let i = 0; i < batch.length; i++) {
-      // Subjects and objects are equal if they have the same id in the shared section
-      if (subjectObject &&
-        (batch.subjects[i] !== batch.objects[i] || batch.subjects[i] > this.dictionary.numShared)) {
-        continue;
-      }
+      // Equal subjects and objects are already filtered by id
       if ((subjectPredicate && !subjectTerms![i].equals(predicateTerms![i])) ||
         (predicateObject && !predicateTerms![i].equals(objectTerms![i]))) {
         continue;
@@ -588,6 +780,9 @@ export class HdtDocument {
       }
       if (objectVariable && !subjectObject && !predicateObject) {
         entries.push([ objectVariable, objectTerms![i] ]);
+      }
+      if (graphVariable) {
+        entries.push([ graphVariable, this.defaultGraph ]);
       }
       bindings.push(bindingsFactory.bindings(entries));
     }
@@ -611,7 +806,7 @@ export class HdtDocument {
   /**
    * Get the terms for the given ids, loading dictionary data for ids that are not cached.
    */
-  protected* resolveTerms(
+  public* resolveTerms(
     ids: ArrayLike<number>,
     length: number,
     role: TripleComponentRole,
@@ -687,6 +882,176 @@ export class HdtDocument {
   }
 
   /**
+   * Match quads, as an RDF/JS source.
+   * Variables and undefined terms are wildcards.
+   */
+  public match(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    graph?: RDF.Term | null,
+  ): AsyncIterator<RDF.Quad> {
+    if (!matchesDefaultGraph(graph)) {
+      return new StepsIterator<RDF.Quad>(noSteps());
+    }
+    const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
+    return new StepsIterator(this.searchItemsSteps(subject, predicate, object, {}, repeated, this
+      .quadsMaterializer(subject, predicate, object, repeated)));
+  }
+
+  /**
+   * Match bindings for the variables in the given pattern, as an extended RDF/JS source for Comunica.
+   * A graph variable is bound to the default graph.
+   */
+  public matchBindings(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ): AsyncIterator<RDF.Bindings> {
+    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+  }
+
+  /**
+   * Count the quads matching the given pattern, which is an estimate for some patterns.
+   * Variables and undefined terms are wildcards.
+   */
+  public async countQuads(
+    subject?: RDF.Term,
+    predicate?: RDF.Term,
+    object?: RDF.Term,
+    graph?: RDF.Term,
+  ): Promise<number> {
+    if (!matchesDefaultGraph(graph)) {
+      return 0;
+    }
+    return (await this.countTriples(subject, predicate, object)).count;
+  }
+
+  /**
+   * Count the nodes in the given graph, which are all terms that are subjects or objects.
+   */
+  public countNodes(graph: RDF.Term): number {
+    if (!matchesDefaultGraph(graph)) {
+      return 0;
+    }
+    return this.dictionary.numShared + this.dictionary.subjects.numStrings + this.dictionary.objects.numStrings;
+  }
+
+  /**
+   * Produce the nodes in the given graph, which are all terms that are subjects or objects,
+   * together with their graph.
+   */
+  public matchNodes(graph: RDF.Term): AsyncIterator<[RDF.Term, RDF.Term]> {
+    if (!matchesDefaultGraph(graph)) {
+      return new StepsIterator<[RDF.Term, RDF.Term]>(noSteps());
+    }
+    const { numShared, numSubjects, numObjects } = this.dictionary;
+    return new StepsIterator(this.termsSteps([
+      [ 1, numSubjects, TripleComponentRole.subject ],
+      [ numShared + 1, numObjects, TripleComponentRole.object ],
+    ], term => <[RDF.Term, RDF.Term]> [ this.defaultGraph, term ]));
+  }
+
+  /**
+   * Produce the distinct terms of ranges of ids, as steps.
+   * @param ranges First id (inclusive), last id (inclusive), and role.
+   * @param map Mapper of terms to items.
+   */
+  public* termsSteps<T>(ranges: [number, number, TripleComponentRole][], map: (term: RDF.Term) => T): ItemSteps<T> {
+    const ids = new Float64Array(this.batchSize);
+    for (const [ first, last, role ] of ranges) {
+      // Equal literals can have different ids, such as "a" and "a"^^xsd:string, or "a"@en and "a"@EN.
+      // Since those are adjacent, they are deduplicated within groups of literals with a common prefix.
+      let groupValue: string | undefined;
+      let group: RDF.Term[] = [];
+      for (let start = first; start <= last; start += this.batchSize) {
+        const count = Math.min(this.batchSize, last - start + 1);
+        for (let i = 0; i < count; i++) {
+          ids[i] = start + i;
+        }
+        const pins = new PinSet();
+        try {
+          const terms = yield* this.resolveTerms(ids, count, role, pins);
+          const items: T[] = [];
+          for (const term of terms) {
+            if (term.termType === 'Literal') {
+              if (groupValue !== undefined && (term.value === groupValue || term.value.startsWith(`${groupValue}"`))) {
+                if (group.some(other => other.equals(term))) {
+                  continue;
+                }
+                group.push(term);
+              } else {
+                groupValue = term.value;
+                group = [ term ];
+              }
+            }
+            items.push(map(term));
+          }
+          yield items;
+        } finally {
+          pins.release();
+        }
+      }
+    }
+  }
+
+  /**
+   * Equal literals can have different ids, such as "a" and "a"^^xsd:string, or "a"@en and "a"@EN.
+   * Since their strings have a common prefix, their ids are adjacent.
+   * @param id An object id.
+   * @param term The term of the id.
+   * @param pins Pins for loaded data.
+   * @return The smallest object id of an equal literal, or 0 if there are no equal literals with other ids.
+   */
+  public* equalLiteralSteps(id: number, term: RDF.Term, pins: PinSet): Steps<number> {
+    if (term.termType !== 'Literal') {
+      return 0;
+    }
+    const prefix = `"${term.value}"`;
+    let smallest = 0;
+    for (let other = id - 1; other > 0; other--) {
+      const value = yield* this.objectStringSteps(other, pins);
+      if (!value.startsWith(prefix)) {
+        break;
+      }
+      if (this.converter.stringToTerm(value).equals(term)) {
+        smallest = other;
+      }
+    }
+    if (smallest > 0) {
+      return smallest;
+    }
+    for (let other = id + 1; other <= this.dictionary.numObjects; other++) {
+      const value = yield* this.objectStringSteps(other, pins);
+      if (!value.startsWith(prefix)) {
+        break;
+      }
+      if (this.converter.stringToTerm(value).equals(term)) {
+        return id;
+      }
+    }
+    return 0;
+  }
+
+  protected* objectStringSteps(id: number, pins: PinSet): Steps<string> {
+    const loading = this.dictionary.ensureIds([ id ], 1, TripleComponentRole.object, pins);
+    if (loading) {
+      yield loading;
+    }
+    return this.dictionary.idToString(id, TripleComponentRole.object);
+  }
+
+  /**
+   * Check if any subject or object is a blank node, which can only be determined synchronously.
+   */
+  protected containsBlankNodes(): boolean {
+    return [ this.dictionary.shared, this.dictionary.subjects, this.dictionary.objects ]
+      .some(section => runStepsSynchronously(section.hasPrefixSteps('_:', new PinSet())));
+  }
+
+  /**
    * Close the underlying sources.
    */
   public async close(): Promise<void> {
@@ -705,20 +1070,13 @@ export class HdtDocument {
   ): Promise<[number, number, number][]> {
     const pins = new PinSet();
     try {
-      const steps = this.toIdPatternsSteps(subject, predicate, object, pins);
-      // Avoid the overhead of awaiting if nothing must be loaded
-      let step = steps.next();
-      while (!step.done) {
-        await step.value;
-        step = steps.next();
-      }
-      return step.value;
+      return await runSteps(this.toIdPatternsSteps(subject, predicate, object, pins));
     } finally {
       pins.release();
     }
   }
 
-  protected* toIdPatternsSteps(
+  public* toIdPatternsSteps(
     subject: RDF.Term | null | undefined,
     predicate: RDF.Term | null | undefined,
     object: RDF.Term | null | undefined,

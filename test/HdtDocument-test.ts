@@ -123,7 +123,11 @@ describe('HdtDocument', () => {
     });
 
     it('throws on invalid explicit indexes', async() => {
-      const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+      // Synchronous documents load their index when opened
+      await expect(HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
+      })).rejects.toThrow('Invalid HDT index: has 1 triples instead of 12');
+      const document = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), {
         index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
       });
       await expect(document.getIndex()).rejects.toThrow('Invalid HDT index: has 1 triples instead of 12');

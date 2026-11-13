@@ -29,20 +29,18 @@ export type SearchSteps = Generator<ITripleIdBatch | Promise<void>, void, undefi
  */
 export class TriplesSearcher {
   public readonly triples: BitmapTriples;
-  private readonly getIndex: () => Promise<TriplesIndex | undefined>;
-  private index: TriplesIndex | undefined;
-  private indexLoaded = false;
+  private readonly getIndexSteps: () => Steps<TriplesIndex | undefined>;
   // Buffers for decoded values, which are only used in between yields, so they can be shared by searches
   private bufferA = new Float64Array(64);
   private bufferB = new Float64Array(64);
 
   /**
    * @param triples The triples.
-   * @param getIndex Callback for the optional index, which is only invoked when needed.
+   * @param getIndexSteps Callback for the optional index, which is only invoked when needed.
    */
-  public constructor(triples: BitmapTriples, getIndex: () => Promise<TriplesIndex | undefined>) {
+  public constructor(triples: BitmapTriples, getIndexSteps: () => Steps<TriplesIndex | undefined>) {
     this.triples = triples;
-    this.getIndex = getIndex;
+    this.getIndexSteps = getIndexSteps;
   }
 
   /**
@@ -170,13 +168,7 @@ export class TriplesSearcher {
    * Get the index, only yielding if it was not loaded before.
    */
   protected* indexSteps(): Steps<TriplesIndex | undefined> {
-    if (!this.indexLoaded) {
-      yield this.getIndex().then((index) => {
-        this.index = index;
-        this.indexLoaded = true;
-      });
-    }
-    return this.index;
+    return yield* this.getIndexSteps();
   }
 
   /**

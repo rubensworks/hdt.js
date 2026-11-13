@@ -5,6 +5,7 @@ import type { WindowReader } from '../io/WindowReader';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import { bitsFor } from '../util/Bits';
+import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 
 /**
@@ -81,18 +82,23 @@ export class TriplesIndex {
   }
 
   /**
-   * Generate an index in memory, which requires loading all triples.
+   * Generate an index in memory, which requires loading all triples,
+   * as steps that only yield if data must be loaded.
    * @param triples The triples.
    * @param residentCache A non-evicting page cache.
    */
-  public static async generate(triples: BitmapTriples, residentCache: PageCache): Promise<TriplesIndex> {
+  public static* generateSteps(triples: BitmapTriples, residentCache: PageCache): Steps<TriplesIndex> {
     const { arrayY, arrayZ, bitmapZ } = triples;
     const numY = arrayY.length;
     const numZ = arrayZ.length;
     const pins = new PinSet();
     try {
-      await arrayY.ensure(0, numY, pins);
-      await arrayZ.ensure(0, numZ, pins);
+      for (const array of [ arrayY, arrayZ ]) {
+        const loading = array.ensure(0, array.length, pins);
+        if (loading) {
+          yield loading;
+        }
+      }
 
       // Group Y positions by predicate
       let numPredicates = 0;

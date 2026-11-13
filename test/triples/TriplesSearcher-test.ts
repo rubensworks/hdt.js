@@ -92,7 +92,10 @@ describe('TriplesSearcher', () => {
   });
 
   it('scans without index', async() => {
-    const searcher = new TriplesSearcher(document.triples, async() => undefined);
+    const searcher = new TriplesSearcher(document.triples, function* () {
+      yield Promise.resolve();
+      return undefined;
+    });
     const expected = readExpected('synthetic').patterns
       .filter(([ s, p, o, offset, limit ]) => s === 0 && (p > 0 || o > 0) && offset === 0 && limit > 100_000);
     expect(expected.length).toBeGreaterThan(0);

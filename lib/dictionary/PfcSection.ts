@@ -305,6 +305,49 @@ export class PfcSection {
   }
 
   /**
+   * Check if any string starts with the given prefix, as steps that only yield if data must be loaded.
+   * @param prefix An ASCII prefix.
+   * @param pins Pin set for loaded data.
+   */
+  public* hasPrefixSteps(prefix: string, pins: PinSet): Steps<boolean> {
+    if (this.numBlocks === 0) {
+      return false;
+    }
+    const key = new TextEncoder().encode(prefix);
+
+    // Last block of which the first string is smaller than the prefix
+    let low = 0;
+    let high = this.numBlocks - 1;
+    let candidate = -1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const loading = this.ensureBlocks([ mid ], pins);
+      if (loading) {
+        yield loading;
+      }
+      if (this.compareBlock(mid, key) < 0) {
+        candidate = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    // Strings with the prefix are consecutive, so the first one is in the candidate block or starts the next one.
+    // Both blocks were compared, so they are still pinned from the search.
+    if (candidate < 0) {
+      return this.extract(1).startsWith(prefix);
+    }
+    const last = Math.min(this.numStrings, ((candidate + 1) * this.blockSize) + 1);
+    for (let id = (candidate * this.blockSize) + 1; id <= last; id++) {
+      if (this.extract(id).startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Synchronous variant of `locate` for resident sections.
    */
   protected locateLoaded(key: Uint8Array): number {

@@ -73,6 +73,9 @@ export class TermConverter {
         }
         return [ `${lexical}^^<${term.datatype.value}>` ];
       }
+      case 'Quad':
+        // HDT does not contain quoted triples
+        return [];
       default:
         return undefined;
     }
@@ -96,4 +99,11 @@ export class TermConverter {
     }).join('-');
     return [ ...new Set([ language, lower, canonical, language.toUpperCase() ]) ];
   }
+}
+
+/**
+ * If the given graph term matches the default graph, in which all HDT triples are.
+ */
+export function matchesDefaultGraph(graph: RDF.Term | null | undefined): boolean {
+  return !graph || graph.termType === 'DefaultGraph' || graph.termType === 'Variable';
 }
