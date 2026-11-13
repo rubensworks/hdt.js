@@ -45,6 +45,11 @@ export interface IHdtDocumentOptions {
    */
   generateIndex?: boolean;
   /**
+   * If the index is loaded or generated when opening, instead of when it is first needed.
+   * Defaults to false.
+   */
+  eagerIndex?: boolean;
+  /**
    * Page size in bytes for lazily loaded data.
    * Defaults to 256 KiB for files and blobs, and 64 KiB otherwise.
    */
@@ -256,6 +261,9 @@ export class HdtDocument {
       // If none exists, it is generated synchronously when needed.
       document.sourceIndex = { index: await document.readIndex() };
       document.hasBlankNodes = document.containsBlankNodes();
+    }
+    if (options.eagerIndex) {
+      await document.getIndex();
     }
     return document;
   }

@@ -137,6 +137,7 @@ This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates
 
 `fromFile` and `fromUrl` automatically use such an index if it exists next to the HDT file.
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
+With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 
 ### Options
 
@@ -147,6 +148,7 @@ All methods to open HDT files accept the following options:
 | `dataFactory` | `new DataFactory()` | An RDF/JS data factory for producing terms and quads. |
 | `index` | auto-discovered | A source of an hdt-cpp index, or `false` to never read an index. |
 | `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
+| `eagerIndex` | `false` | If the index is loaded or generated when opening, instead of when it is first needed. |
 | `pageSize` | 256 KiB for files and blobs, 64 KiB otherwise | Number of bytes that are read at once. |
 | `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |

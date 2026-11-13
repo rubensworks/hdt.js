@@ -6,6 +6,7 @@ import { DistinctTerms } from '../lib/DistinctTerms';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
 import { PinSet } from '../lib/io/PageCache';
+import { TriplesIndex } from '../lib/triples/TriplesIndex';
 import { runSteps } from '../lib/util/Steps';
 import { BF, readAsset } from './util';
 
@@ -90,6 +91,25 @@ describe('HdtDocument as RDF/JS source', () => {
       expect(doc.getBindings!(BF, s, DF.namedNode(`${EX}p1`), o, DF.defaultGraph())).toHaveLength(4);
       expect(spy).not.toHaveBeenCalled();
       await expect(doc.getIndex()).resolves.toBeDefined();
+    });
+
+    it('are generated when opening if eager', async() => {
+      const spy = jest.spyOn(TriplesIndex, 'generateSteps');
+      const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { eagerIndex: true });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(doc.getBindings!(BF, s, DF.namedNode(`${EX}p1`), o, DF.defaultGraph())).toHaveLength(4);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+
+    it('are loaded when opening if eager', async() => {
+      const doc = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), {
+        index: new ByteSourceBuffer(readAsset('edge.hdt.index.v1-1')),
+        eagerIndex: true,
+      });
+      const spy = jest.spyOn(doc, 'getIndex');
+      await expect(doc.match(null, DF.namedNode(`${EX}p1`)).toArray()).resolves.toHaveLength(4);
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it('are not generated if disabled', async() => {
