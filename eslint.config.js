@@ -19,7 +19,7 @@ module.exports = config([
     },
   },
   {
-    files: [ 'test/**/*.ts' ],
+    files: [ 'test/**/*.ts', 'perf/**/*.ts' ],
     rules: {
       'import/no-nodejs-modules': 'off',
     },

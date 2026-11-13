@@ -9,6 +9,9 @@ yarn-error.log
 **/test/**/*.js.map
 **/test/**/*.d.ts
 **/bin/**/*.js
+**/perf/**/*.js
+**/perf/**/*.js.map
+**/perf/**/*.d.ts
 **/bin/**/*.js.map
 **/bin/**/*.d.ts
 **/index.js

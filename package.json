@@ -55,6 +55,7 @@
     "test"
   ],
   "devDependencies": {
+    "@codspeed/tinybench-plugin": "^6.0.0",
     "@rubensworks/eslint-config": "^3.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
@@ -64,6 +65,7 @@
     "jest-rdf": "^2.0.0",
     "manual-git-changelog": "^1.0.0",
     "pre-commit": "^2.0.0",
+    "tinybench": "^6.0.0",
     "ts-jest": "^29.0.0",
     "typescript": "^6.0.0"
   },
