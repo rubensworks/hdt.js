@@ -13,11 +13,18 @@ const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
     cacheSize: 512,
     batchSize: 7,
   }),
+  'asynchronous file with tiny pages and cache': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
+    pageSize: 64,
+    cacheSize: 512,
+    batchSize: 7,
+    syncReads: false,
+  }),
   'memory with generated index': name => HdtDocument.fromBuffer(readAsset(`${name}.hdt`), { index: false }),
   'file with generated index': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
     index: false,
     pageSize: 128,
     cacheSize: 4_096,
+    syncReads: false,
   }),
   blob: name => HdtDocument.fromBlob(new Blob([ readAsset(`${name}.hdt`) ]), {
     index: new ByteSourceBuffer(readAsset(`${name}.hdt.index.v1-1`)),

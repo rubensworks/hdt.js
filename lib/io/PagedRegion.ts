@@ -92,7 +92,25 @@ export class PagedRegion {
     if (!missing) {
       return undefined;
     }
+    if (this.source.readInto) {
+      this.loadImmediately(first, last, pins);
+      return undefined;
+    }
     return this.load(first, last, pins);
+  }
+
+  private loadImmediately(first: number, last: number, pins?: PinSet): void {
+    for (let i = first; i <= last; i++) {
+      if (!this.pages[i]) {
+        // Read directly into the page buffer
+        const offset = i * this.pageSize;
+        const length = Math.min(this.length, offset + this.pageSize + PAGE_OVERLAP) - offset;
+        const bytes = PagedRegion.allocatePage(length);
+        this.source.readInto!(this.start + offset, bytes.subarray(0, length));
+        this.addPage(i, bytes);
+      }
+    }
+    this.finishLoad(first, last, pins);
   }
 
   private async load(first: number, last: number, pins?: PinSet): Promise<void> {
@@ -118,6 +136,10 @@ export class PagedRegion {
         return this.load(first, last, pins);
       }
     }
+    this.finishLoad(first, last, pins);
+  }
+
+  private finishLoad(first: number, last: number, pins?: PinSet): void {
     // Pages of this range must survive the eviction below, even if the caller does not pin them
     const localPins = pins ?? new PinSet();
     for (let i = first; i <= last; i++) {
@@ -131,14 +153,20 @@ export class PagedRegion {
     }
   }
 
+  private setPages(first: number, last: number, data: Uint8Array): void {
+    for (let i = first; i <= last; i++) {
+      const pageOffset = (i - first) * this.pageSize;
+      const pageEnd = Math.min(data.length, pageOffset + this.pageSize + PAGE_OVERLAP);
+      this.setPage(i, data.subarray(pageOffset, pageEnd));
+    }
+  }
+
   private loadRun(first: number, last: number): Promise<void> {
     const offset = first * this.pageSize;
     const end = Math.min(this.length, (last + 1) * this.pageSize + PAGE_OVERLAP);
     const promise = this.source.read(this.start + offset, end - offset).then((data) => {
+      this.setPages(first, last, data);
       for (let i = first; i <= last; i++) {
-        const pageOffset = (i - first) * this.pageSize;
-        const pageEnd = Math.min(data.length, pageOffset + this.pageSize + PAGE_OVERLAP);
-        this.setPage(i, data.subarray(pageOffset, pageEnd));
         this.loading[i] = undefined;
       }
     }, (error: Error) => {
@@ -153,14 +181,24 @@ export class PagedRegion {
     return promise;
   }
 
+  /**
+   * Allocate page bytes, padded with zeros to a multiple of 8 bytes, and with additional overlap.
+   */
+  private static allocatePage(length: number): Uint8Array {
+    return new Uint8Array(new ArrayBuffer((Math.ceil(length / 8) * 8) + PAGE_OVERLAP));
+  }
+
   private setPage(index: number, data: Uint8Array): void {
-    const buffer = new ArrayBuffer(Math.ceil(data.length / 8) * 8 + PAGE_OVERLAP);
-    const bytes = new Uint8Array(buffer);
+    const bytes = PagedRegion.allocatePage(data.length);
     bytes.set(data);
+    this.addPage(index, bytes);
+  }
+
+  private addPage(index: number, bytes: Uint8Array): void {
     const page: IPage = {
       bytes,
-      words: new Uint32Array(buffer),
-      size: buffer.byteLength,
+      words: new Uint32Array(bytes.buffer),
+      size: bytes.buffer.byteLength,
       pins: 0,
       evict: () => {
         this.pages[index] = undefined;

@@ -108,6 +108,9 @@ All methods to open HDT files accept the following options:
 | `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |
 
+`fromFile` additionally accepts `loadIntoMemory` (default `false`),
+and `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading.
+
 `fromUrl` additionally accepts a custom `fetch` function and `headers`.
 
 ### Custom sources

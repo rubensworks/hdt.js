@@ -207,12 +207,13 @@ export class HdtDocument {
   /**
    * Open an HDT document from a local file in Node.js.
    * Unless an index is passed in the options, an index at `<path>.index.v1-1` or `<path>.index` is used if it exists.
+   * Files are read synchronously by default, which is faster, but blocks the event loop while reading.
    * @param path The HDT file path.
    * @param options Options.
    */
   public static async fromFile(
     path: string,
-    options: IHdtDocumentOptions & { loadIntoMemory?: boolean } = {},
+    options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean } = {},
   ): Promise<HdtDocument> {
     let index = options.index;
     if (index === undefined) {
@@ -220,14 +221,14 @@ export class HdtDocument {
         if (await fileExists(indexPath)) {
           index = options.loadIntoMemory ?
             new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
-            new ByteSourceFile(indexPath);
+            new ByteSourceFile(indexPath, { sync: options.syncReads ?? true });
           break;
         }
       }
     }
     const source = options.loadIntoMemory ?
       new ByteSourceBuffer(await readFileToBuffer(path)) :
-      new ByteSourceFile(path);
+      new ByteSourceFile(path, { sync: options.syncReads ?? true });
     return HdtDocument.fromSource(source, { ...options, index });
   }
 

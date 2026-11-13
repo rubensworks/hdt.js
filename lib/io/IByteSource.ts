@@ -26,4 +26,9 @@ export interface IByteSource {
    * The page size that works best for this source, if any.
    */
   readonly preferredPageSize?: number;
+  /**
+   * Optional synchronous variant of `read` into the given array, which avoids asynchronous overhead and copying.
+   * Returns the number of bytes that were read, which is only smaller than requested at the end of the source.
+   */
+  readonly readInto?: (offset: number, target: Uint8Array) => number;
 }

@@ -48,6 +48,19 @@ describe('ByteSourceFile', () => {
     await source.close();
   });
 
+  it('reads synchronously', async() => {
+    const source = new ByteSourceFile(path, { sync: true });
+    await expect(source.getSize()).resolves.toBe(100);
+    await expect(source.read(98, 10)).resolves.toEqual(new Uint8Array([ 98, 99 ]));
+    const target = new Uint8Array(3);
+    expect(source.readInto!(10, target)).toBe(3);
+    expect(target).toEqual(new Uint8Array([ 10, 11, 12 ]));
+    await source.close();
+    expect(source.readInto!(99, target)).toBe(1);
+    await source.close();
+    expect(new ByteSourceFile(path).readInto).toBeUndefined();
+  });
+
   it('reads in multiple steps if needed', async() => {
     const source = new ByteSourceFile(path);
     const handle = await (<any> source).getHandle();
