@@ -8,6 +8,9 @@ import type { Steps } from '../util/Steps';
 import { runSteps } from '../util/Steps';
 import { decodeVByte, encodeVByte } from '../util/VByte';
 
+// Number of values that are compared at once when a search must wait for data
+const PARALLEL_PROBES = 7;
+
 const TWO_POW_32 = 4_294_967_296;
 
 /**
@@ -319,5 +322,48 @@ export class LogArray {
       }
     }
     return -1;
+  }
+
+  /**
+   * Find the first index of which the value is not smaller than the given value, in a sorted range,
+   * as steps which only yield if values must be loaded.
+   * @param value The value.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @param pins Pin set for loaded values.
+   * @return The index, or `to` if all values are smaller.
+   */
+  public* lowerBoundSteps(value: number, from: number, to: number, pins: PinSet): Steps<number> {
+    let low = from;
+    let high = to;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      const loading = this.ensure(mid, mid + 1, pins);
+      if (loading) {
+        // Errors are passed on when loading the probes, which include this value
+        loading.catch(() => {});
+        // Since this must wait for data anyway, more values are compared at once to need fewer reads
+        const probes: number[] = [];
+        for (let i = 1; i <= PARALLEL_PROBES; i++) {
+          probes.push(low + Math.floor(((high - low) * i) / (PARALLEL_PROBES + 1)));
+        }
+        yield this.ensureIndexes(probes, 0, probes.length, pins)!;
+        for (const probe of probes) {
+          if (this.get(probe) < value) {
+            low = probe + 1;
+          } else {
+            high = probe;
+            break;
+          }
+        }
+        continue;
+      }
+      if (this.get(mid) < value) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
   }
 }

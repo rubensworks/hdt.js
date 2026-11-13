@@ -2,6 +2,7 @@ import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
+import type { PfcSection } from './dictionary/PfcSection';
 import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
 import { DistinctTerms } from './DistinctTerms';
 import type { QuadTermName } from './DistinctTerms';
@@ -16,10 +17,20 @@ import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { WindowReader } from './io/WindowReader';
 import { StepsIterator } from './StepsIterator';
+import type { IKeyedBatch, ISubjectGroup, ISubjectRun, KeyedSteps } from './SubjectOrderedSearch';
+import {
+  appendSorted,
+  createKeyedBatch,
+  HIGH_CODE_UNIT,
+  KeyedStepsIterator,
+  SubjectOrderedSearch,
+  termOrderSteps,
+} from './SubjectOrderedSearch';
 import { BitmapTriples } from './triples/BitmapTriples';
 import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
 import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
+import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
@@ -33,6 +44,8 @@ import {
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
+// Size of the first batch of ordered bindings, which grows up to the batch size
+const INITIAL_BATCH_SIZE = 16;
 
 /**
  * Options for opening an HDT document.
@@ -74,6 +87,11 @@ export interface IHdtDocumentOptions {
    * Number of triples produced per batch. Defaults to 4096.
    */
   batchSize?: number;
+  /**
+   * If bindings are produced in the term order of their subject or predicate where possible,
+   * which lets query engines such as Comunica merge-join them. Defaults to true.
+   */
+  orderedBindings?: boolean;
 }
 
 /**
@@ -153,6 +171,8 @@ export class HdtDocument {
   private readonly cache: PageCache;
   private readonly pageSize: number;
   private readonly batchSize: number;
+  private readonly orderedBindings: boolean;
+  private subjectGroups: ISubjectGroup[] | undefined;
   private indexPromise: Promise<TriplesIndex | undefined> | undefined;
   // The index, once it is loaded or generated
   private indexResult: { index: TriplesIndex | undefined } | undefined;
@@ -179,6 +199,7 @@ export class HdtDocument {
     pageSize: number;
     batchSize: number;
     synchronous: boolean;
+    orderedBindings: boolean;
   }) {
     this.source = args.source;
     this.header = args.header;
@@ -192,6 +213,7 @@ export class HdtDocument {
     this.cache = args.cache;
     this.pageSize = args.pageSize;
     this.batchSize = args.batchSize;
+    this.orderedBindings = args.orderedBindings;
     this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps());
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
@@ -276,6 +298,7 @@ export class HdtDocument {
       pageSize: regionPageSize,
       batchSize: options.batchSize ?? 4_096,
       synchronous: isSynchronous(source) && (!indexSource || isSynchronous(indexSource)),
+      orderedBindings: options.orderedBindings ?? true,
     });
     if (document.synchronous) {
       // Read an index upfront, so that all searches can be done synchronously.
@@ -747,12 +770,17 @@ export class HdtDocument {
    * @param batch The batch of ids.
    * @param bindingsFactory Factory for bindings.
    * @param variables Variable per triple position, if any.
+   * @param graphVariable A variable to bind to the default graph, if any.
+   * @param keys If given, the term and id at the key position of each produced bindings are added to it.
+   * @param keyPosition The triple position of the keys, which must be a variable.
    */
   public* materializeBindingsSteps(
     batch: ITripleIdBatch,
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
     graphVariable?: RDF.Variable,
+    keys?: IKeyedBatch,
+    keyPosition = TripleComponentRole.subject,
   ): Steps<RDF.Bindings[]> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -765,7 +793,7 @@ export class HdtDocument {
       const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
         this.resolveTerms(ids[position], length, position, pins) :
         valueSteps<RDF.Term[]>([])));
-      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable);
+      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, keys, keyPosition);
     } finally {
       pins.release();
     }
@@ -797,6 +825,8 @@ export class HdtDocument {
     variables: (RDF.Variable | undefined)[],
     terms: (RDF.Term[] | undefined)[],
     graphVariable: RDF.Variable | undefined,
+    keys: IKeyedBatch | undefined,
+    keyPosition: TripleComponentRole,
   ): RDF.Bindings[] {
     const [ subjectVariable, predicateVariable, objectVariable ] = variables;
     const [ subjectTerms, predicateTerms, objectTerms ] = terms;
@@ -804,7 +834,9 @@ export class HdtDocument {
     const subjectObject = Boolean(subjectVariable?.equals(objectVariable));
     const subjectPredicate = Boolean(subjectVariable?.equals(predicateVariable));
     const predicateObject = !subjectPredicate && Boolean(predicateVariable?.equals(objectVariable));
-    const bindings: RDF.Bindings[] = [];
+    const bindings: RDF.Bindings[] = keys?.items ?? [];
+    const keyTerms = terms[keyPosition];
+    const keyIds = [ batch.subjects, batch.predicates, batch.objects ][keyPosition];
     for (let i = 0; i < batch.length; i++) {
       // Equal subjects and objects are already filtered by id
       if ((subjectPredicate && !subjectTerms![i].equals(predicateTerms![i])) ||
@@ -825,6 +857,10 @@ export class HdtDocument {
         entries.push([ graphVariable, this.defaultGraph ]);
       }
       bindings.push(bindingsFactory.bindings(entries));
+      if (keys) {
+        keys.keys.push(keyTerms![i]);
+        keys.ids.push(keyIds[i]);
+      }
     }
     return bindings;
   }
@@ -950,7 +986,216 @@ export class HdtDocument {
     object: RDF.Term,
     graph: RDF.Term,
   ): AsyncIterator<RDF.Bindings> {
+    if (this.orderedBindings && matchesDefaultGraph(graph) &&
+      !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
+      // The object index orders the triples of an object on predicate first
+      if (subject.termType === 'Variable' &&
+        !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
+        return this.matchSubjectOrdered(bindingsFactory, subject, predicate, object, graph);
+      }
+      // Literals may have multiple ids, of which the triples are produced one after the other
+      if (predicate.termType === 'Variable' && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
+        object.termType !== 'Literal') {
+        const steps = this.predicateOrderedSteps(bindingsFactory, subject, predicate, object, graph);
+        return new KeyedStepsIterator(termOrderSteps(steps), 'predicate');
+      }
+    }
     return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+  }
+
+  /**
+   * Bindings of a pattern with a bound subject and variable predicate, of which the predicates are the keys.
+   */
+  protected* predicateOrderedSteps(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Variable,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ): KeyedSteps {
+    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const graphVariable = graph.termType === 'Variable' ? graph : undefined;
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const pins = new PinSet();
+    let patterns: [number, number, number][];
+    try {
+      patterns = yield* this.toIdPatternsSteps(subject, predicate, object, pins);
+    } finally {
+      pins.release();
+    }
+    for (const [ s, p, o ] of patterns) {
+      for (const step of this.searcher.searchSteps(s, p, o, options)) {
+        if (step instanceof Promise) {
+          yield step;
+          continue;
+        }
+        const keyed = createKeyedBatch();
+        yield* this.materializeBindingsSteps(
+          step,
+          bindingsFactory,
+          variables,
+          graphVariable,
+          keyed,
+          TripleComponentRole.predicate,
+        );
+        if (keyed.items.length > 0) {
+          yield keyed;
+        }
+      }
+    }
+  }
+
+  /**
+   * Match bindings of a pattern with a variable subject, in the term order of their subjects.
+   */
+  protected matchSubjectOrdered(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Variable,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ): KeyedStepsIterator {
+    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const graphVariable = graph.termType === 'Variable' ? graph : undefined;
+    // Merge joins often skip ahead, after which only few bindings may be needed
+    const options = {
+      offset: 0,
+      limit: Number.POSITIVE_INFINITY,
+      batchSize: this.batchSize,
+      initialBatchSize: INITIAL_BATCH_SIZE,
+    };
+    const search = new SubjectOrderedSearch(
+      () => this.subjectRunsSteps(predicate, object),
+      (run, from) => this.subjectRunSteps(run, from, bindingsFactory, variables, graphVariable, options),
+      (group, target, pins) => this.subjectLowerBoundSteps(group, target, pins),
+      this.batchSize,
+    );
+    return new KeyedStepsIterator(search.steps(), 'subject', target => search.seek(target));
+  }
+
+  /**
+   * Determine the runs of subjects to merge for a pattern with a variable subject.
+   */
+  protected* subjectRunsSteps(predicate: RDF.Term, object: RDF.Term): Steps<ISubjectRun[]> {
+    const pins = new PinSet();
+    try {
+      const [ patterns, groups ] = yield* allSteps<[number, number, number][] | ISubjectGroup[]>([
+        this.toIdPatternsSteps(undefined, predicate, object, pins),
+        this.subjectGroupsSteps(pins),
+      ]);
+      const runs: ISubjectRun[] = [];
+      for (const [ , p, o ] of <[number, number, number][]> patterns) {
+        const memo = { positions: new Map<number, number>() };
+        for (const group of <ISubjectGroup[]> groups) {
+          runs.push({ group, predicate: p, object: o, memo });
+        }
+      }
+      return runs;
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * Determine the groups of subjects whose ids follow the term order, which are cached.
+   */
+  protected* subjectGroupsSteps(pins: PinSet): Steps<ISubjectGroup[]> {
+    if (this.subjectGroups) {
+      return this.subjectGroups;
+    }
+    const sections: [ PfcSection, number ][] = [
+      [ this.dictionary.shared, 0 ],
+      [ this.dictionary.subjects, this.dictionary.numShared ],
+    ];
+    // Literals, blank nodes, and IRIs are the strings that start with ", with _:, and with anything else
+    const encoder = new TextEncoder();
+    const bounds = yield* allSteps(sections.flatMap(([ section ]) => [ '"', '#', '_:', '_;' ]
+      .map(prefix => section.lowerBoundSteps(encoder.encode(prefix), pins))));
+    const groups: ISubjectGroup[] = [];
+    for (const [ i, [ section, offset ]] of sections.entries()) {
+      const [ literalFrom, literalTo, blankFrom, blankTo ] = bounds.slice(i * 4, (i * 4) + 4);
+      const ranges = (termType: ISubjectGroup['termType'], local: [ number, number ][]): void => {
+        const nonEmpty = local.filter(([ from, to ]) => from < to);
+        if (nonEmpty.length > 0) {
+          const global = nonEmpty.map(([ from, to ]): [ number, number ] => [ from + offset, to + offset ]);
+          groups.push({ termType, section, offset, ranges: global });
+        }
+      };
+      ranges('BlankNode', [[ blankFrom, blankTo ]]);
+      ranges('NamedNode', [[ 1, literalFrom ], [ literalTo, blankFrom ], [ blankTo, section.numStrings + 1 ]]);
+      ranges('Literal', [[ literalFrom, literalTo ]]);
+    }
+    this.subjectGroups = groups;
+    return groups;
+  }
+
+  /**
+   * The bindings of a run of subjects, from the given subject id onwards.
+   */
+  protected subjectRunSteps(
+    run: ISubjectRun,
+    from: number,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    options: ISearchOptions,
+  ): KeyedSteps {
+    const steps = this.subjectRangesSteps(run, from, bindingsFactory, variables, graphVariable, options);
+    // The strings of literals do not sort as their terms, so they are sorted entirely
+    return run.group.termType === 'Literal' ? steps : termOrderSteps(steps);
+  }
+
+  /**
+   * The bindings of a run of subjects, from the given subject id onwards, in the order of their ids.
+   * Literals are sorted.
+   */
+  protected* subjectRangesSteps(
+    run: ISubjectRun,
+    from: number,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    options: ISearchOptions,
+  ): KeyedSteps {
+    const { group, predicate, object, memo } = run;
+    const sorted = group.termType !== 'Literal';
+    const all = createKeyedBatch();
+    for (const [ rangeFrom, rangeTo ] of group.ranges) {
+      if (rangeTo <= from) {
+        continue;
+      }
+      for (const step of this.searcher
+        .searchSubjectRangeSteps(predicate, object, Math.max(rangeFrom, from), rangeTo, options, memo)) {
+        if (step instanceof Promise) {
+          yield step;
+          continue;
+        }
+        // Literals are collected to be sorted
+        const keyed = sorted ? createKeyedBatch() : all;
+        yield* this.materializeBindingsSteps(step, bindingsFactory, variables, graphVariable, keyed);
+        if (sorted && keyed.items.length > 0) {
+          yield keyed;
+        }
+      }
+    }
+    if (!sorted && all.items.length > 0) {
+      const batch = createKeyedBatch();
+      appendSorted(batch, all);
+      yield batch;
+    }
+  }
+
+  /**
+   * The first subject id of a group that is not before the given term.
+   */
+  protected* subjectLowerBoundSteps(group: ISubjectGroup, target: RDF.Term, pins: PinSet): Steps<number> {
+    // Strings that come after the target in the term order can come before it in the order of UTF-8 bytes,
+    // if they differ at a code unit from U+D800, so the target is cut off before the first one
+    const high = target.value.search(HIGH_CODE_UNIT);
+    const cut = high < 0 ? target.value : target.value.slice(0, high);
+    const value = target.termType === 'BlankNode' ? `_:${cut}` : cut;
+    const local = yield* group.section.lowerBoundSteps(new TextEncoder().encode(value), pins);
+    return local + group.offset;
   }
 
   /**

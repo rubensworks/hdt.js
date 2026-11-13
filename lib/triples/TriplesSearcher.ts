@@ -1,6 +1,7 @@
 import { PinSet } from '../io/PageCache';
+import type { LogArray } from '../structure/LogArray';
 import type { Steps } from '../util/Steps';
-import { runSteps } from '../util/Steps';
+import { allSteps, runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
 import { createTripleIdBatch } from './TripleIdBatch';
@@ -13,6 +14,26 @@ export interface ISearchOptions {
   offset: number;
   limit: number;
   batchSize: number;
+  /**
+   * Size of the first batch of searches over subject ranges, which grows fourfold per batch up to the batch size,
+   * so that searches of which only the first results are read stay cheap.
+   * Defaults to the batch size.
+   */
+  initialBatchSize?: number;
+}
+
+/**
+ * Data that searches over subject ranges of the same pattern can share.
+ */
+export interface ISubjectRangeMemo {
+  /**
+   * The range of positions of the pattern in its index list.
+   */
+  list?: [ number, number ];
+  /**
+   * Positions in the index list of Y positions.
+   */
+  positions: Map<number, number>;
 }
 
 /**
@@ -150,6 +171,79 @@ export class TriplesSearcher {
     }
   }
 
+  /**
+   * Search the triples of a pattern with a variable subject, of which the subject is in the given range,
+   * as steps that produce them in the order of their subjects.
+   * A pattern with only an object is not supported, since the object index orders its triples on predicate.
+   * @param predicate The predicate id, or 0.
+   * @param object The object id, or 0, which requires a predicate.
+   * @param fromSubject First subject (inclusive).
+   * @param toSubject Last subject (exclusive).
+   * @param options Search options.
+   * @param memo Data that searches of the same pattern can share.
+   */
+  public* searchSubjectRangeSteps(
+    predicate: number,
+    object: number,
+    fromSubject: number,
+    toSubject: number,
+    options: ISearchOptions,
+    memo: ISubjectRangeMemo,
+  ): SearchSteps {
+    const triples = this.triples;
+    const to = Math.min(toSubject, triples.numSubjects + 1);
+    if (fromSubject >= to) {
+      return;
+    }
+    const yFrom = triples.yStart(fromSubject);
+    const yTo = triples.yStart(to);
+    if (predicate === 0 && object === 0) {
+      yield* this.searchSequential(triples.zStart(yFrom), triples.zStart(yTo), 0, 0, options);
+      return;
+    }
+    const index = yield* this.indexSteps();
+    if (!index) {
+      yield* this.searchSequential(triples.zStart(yFrom), triples.zStart(yTo), predicate, object, options);
+      return;
+    }
+
+    // Positions in the list of the pattern, of which the Y positions are sorted
+    const pins = new PinSet();
+    let from: number;
+    let end: number;
+    try {
+      if (!memo.list) {
+        if (object > 0) {
+          memo.list = yield* this.objectRangeSteps(index, object, predicate, pins);
+        } else {
+          memo.list = predicate > index.predicateBitmap.ones ? [ 0, 0 ] : this.predicateRange(index, predicate);
+        }
+      }
+      const list = object > 0 ? index.objectArray : index.predicateArray;
+      [ from, end ] = yield* allSteps([ yFrom, yTo ].map(y => this.listPositionSteps(list, y, memo, pins)));
+    } finally {
+      pins.release();
+    }
+    if (object > 0) {
+      yield* this.searchObjectRange(index, predicate, object, from, end, options);
+    } else {
+      yield* this.searchPredicateRange(index, predicate, from, end, options);
+    }
+  }
+
+  /**
+   * The first position in the list of a memo of which the Y position is not smaller than the given one.
+   */
+  protected* listPositionSteps(list: LogArray, y: number, memo: ISubjectRangeMemo, pins: PinSet): Steps<number> {
+    const [ from, to ] = memo.list!;
+    let position = memo.positions.get(y);
+    if (position === undefined) {
+      position = yield* list.lowerBoundSteps(y, from, to, pins);
+      memo.positions.set(y, position);
+    }
+    return position;
+  }
+
   protected getBufferA(size: number): Float64Array {
     if (this.bufferA.length < size) {
       this.bufferA = new Float64Array(size);
@@ -235,9 +329,14 @@ export class TriplesSearcher {
     let subject = this.triples.subjectOfY(y);
     let zListEnd = bitmapZ.nextOne(z);
     let yListEnd = bitmapY.nextOne(y);
-    const batch = createTripleIdBatch(Math.min(options.batchSize, end - z, remaining));
-    const chunkSize = Math.min(options.batchSize, end - z);
+    const maxChunkSize = Math.min(options.batchSize, end - z);
+    let chunkSize = Math.min(options.initialBatchSize ?? maxChunkSize, maxChunkSize);
+    // Batches grow along with chunks, since searches that skip ahead are often only read briefly
+    let batch = createTripleIdBatch(Math.min(chunkSize, remaining));
     while (z < end && remaining > 0) {
+      if (batch.subjects.length < Math.min(chunkSize, remaining)) {
+        batch = createTripleIdBatch(Math.min(chunkSize, remaining));
+      }
       const chunkStart = z;
       const chunkEnd = Math.min(end, z + chunkSize);
       const yStart = y;
@@ -280,6 +379,7 @@ export class TriplesSearcher {
         }
       }
       pins.release();
+      chunkSize = Math.min(chunkSize * 4, maxChunkSize);
       if (count > 0) {
         batch.length = count;
         yield batch;
@@ -347,14 +447,41 @@ export class TriplesSearcher {
     if (predicate > index.predicateBitmap.ones) {
       return;
     }
+    const [ from, to ] = this.predicateRange(index, predicate);
+    yield* this.searchPredicateRange(index, predicate, from, to, options);
+  }
+
+  /**
+   * The range of positions in the predicate index of a predicate that occurs.
+   * @return Start (inclusive) and end (exclusive) positions.
+   */
+  protected predicateRange(index: TriplesIndex, predicate: number): [ number, number ] {
+    const { predicateBitmap } = index;
+    return [
+      predicate === 1 ? 0 : predicateBitmap.select1(predicate - 1) + 1,
+      predicateBitmap.select1(predicate) + 1,
+    ];
+  }
+
+  /**
+   * Iterate over the triples of a predicate in a range of positions of the predicate index.
+   */
+  protected* searchPredicateRange(
+    index: TriplesIndex,
+    predicate: number,
+    from: number,
+    to: number,
+    options: ISearchOptions,
+  ): SearchSteps {
     const { arrayZ } = this.triples;
-    const { predicateArray, predicateBitmap } = index;
+    const { predicateArray } = index;
     const batchSize = Math.min(options.batchSize, options.limit);
-    const batch = createTripleIdBatch(batchSize);
+    let size = Math.min(options.initialBatchSize ?? batchSize, batchSize);
+    let batch = createTripleIdBatch(size);
     let skip = options.offset;
     let remaining = options.limit;
-    let i = predicate === 1 ? 0 : predicateBitmap.select1(predicate - 1) + 1;
-    const end = predicateBitmap.select1(predicate) + 1;
+    let i = from;
+    const end = to;
     if (skip > 0) {
       // Entries for the offset are loaded at once instead of per batch, estimated via the triples per entry
       const triplesPerEntry = index.predicateCount.get(predicate - 1) / (end - i);
@@ -368,7 +495,7 @@ export class TriplesSearcher {
     let count = 0;
     while (i < end && remaining > 0) {
       const chunkStart = i;
-      const chunkEnd = Math.min(end, i + options.batchSize);
+      const chunkEnd = Math.min(end, i + size);
       const pins = new PinSet();
       try {
         const loading = predicateArray.ensure(i, chunkEnd, pins);
@@ -407,7 +534,7 @@ export class TriplesSearcher {
           const zTo = ranges[r + 2];
           let z = ranges[r + 1];
           while (z < zTo && remaining > 0) {
-            const n = Math.min(zTo - z, batchSize - count, remaining);
+            const n = Math.min(zTo - z, size - count, remaining);
             // Most lists are short, for which decoding a range is slower than reading values directly
             if (n < 16) {
               for (let k = 0; k < n; k++) {
@@ -423,10 +550,14 @@ export class TriplesSearcher {
             count += n;
             z += n;
             remaining -= n;
-            if (count === batchSize) {
+            if (count === size) {
               batch.length = count;
               count = 0;
               yield batch;
+              if (size < batchSize) {
+                size = Math.min(size * 4, batchSize);
+                batch = createTripleIdBatch(size);
+              }
             }
           }
         }
@@ -449,8 +580,6 @@ export class TriplesSearcher {
     object: number,
     options: ISearchOptions,
   ): SearchSteps {
-    const { arrayY } = this.triples;
-    const { objectArray } = index;
     const rangePins = new PinSet();
     let from: number;
     let to: number;
@@ -459,16 +588,38 @@ export class TriplesSearcher {
     } finally {
       rangePins.release();
     }
+    yield* this.searchObjectRange(index, predicate, object, from, to, options);
+  }
+
+  /**
+   * Iterate over the triples of an object, optionally with a given predicate,
+   * in a range of positions of the object index.
+   */
+  protected* searchObjectRange(
+    index: TriplesIndex,
+    predicate: number,
+    object: number,
+    from: number,
+    to: number,
+    options: ISearchOptions,
+  ): SearchSteps {
+    const { arrayY } = this.triples;
+    const { objectArray } = index;
     let i = from + options.offset;
     const end = Math.min(to, i + options.limit);
     if (i >= end) {
       return;
     }
     const batchSize = Math.min(options.batchSize, end - i);
-    const batch = createTripleIdBatch(batchSize);
+    let size = Math.min(options.initialBatchSize ?? batchSize, batchSize);
+    let batch = createTripleIdBatch(size);
     while (i < end) {
-      const chunkEnd = Math.min(end, i + batchSize);
+      const chunkEnd = Math.min(end, i + size);
       const count = chunkEnd - i;
+      if (batch.subjects.length < count) {
+        batch = createTripleIdBatch(count);
+      }
+      size = Math.min(size * 4, batchSize);
       const pins = new PinSet();
       const loading = objectArray.ensure(i, chunkEnd, pins);
       if (loading) {

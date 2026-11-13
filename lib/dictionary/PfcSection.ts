@@ -268,20 +268,48 @@ export class PfcSection {
    * @return The id, or 0 if not found.
    */
   public* locateSteps(key: Uint8Array, pins: PinSet): Steps<number> {
-    if (this.numBlocks === 0) {
+    const [ block, equal ] = yield* this.candidateBlockSteps(key, pins);
+    if (block < 0) {
       return 0;
     }
-    if (this.isResident()) {
-      return this.locateLoaded(key);
-    }
+    return equal ? (block * this.blockSize) + 1 : this.searchInBlock(block, key, false);
+  }
 
-    // Find the last block of which the first string is not larger than the key
+  /**
+   * Find the 1-based id of the first string that is not smaller than the given encoded string,
+   * as steps which only yield if data must be loaded.
+   * @return The id, or the number of strings plus one if all strings are smaller.
+   */
+  public* lowerBoundSteps(key: Uint8Array, pins: PinSet): Steps<number> {
+    const [ block, equal ] = yield* this.candidateBlockSteps(key, pins);
+    if (block < 0) {
+      return 1;
+    }
+    return equal ? (block * this.blockSize) + 1 : this.searchInBlock(block, key, true);
+  }
+
+  /**
+   * Find the last block of which the first string is not larger than the key,
+   * as steps which only yield if data must be loaded.
+   * The block stays pinned.
+   * @return The block, or -1 if all are larger, and whether its first string equals the key.
+   */
+  protected* candidateBlockSteps(key: Uint8Array, pins: PinSet): Steps<[ number, boolean ]> {
+    if (this.numBlocks === 0) {
+      return [ -1, false ];
+    }
+    if (this.isResident()) {
+      return this.candidateBlockLoaded(key);
+    }
     let low = 0;
     let high = this.numBlocks - 1;
     let candidate = -1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      if (this.ensureBlocks([ mid ], pins)) {
+      const loading = this.ensureBlocks([ mid ], pins);
+      if (loading) {
+        // Errors are passed on when loading the probes, which include this block
+        loading.catch(() => {});
         // Since this must wait for data anyway, more blocks are compared at once to need fewer reads
         const probes = [ ...new Set([ mid, ...Array.from({ length: PARALLEL_PROBES }, (value, i) =>
           low + Math.floor(((high - low) * (i + 1)) / (PARALLEL_PROBES + 1))) ]) ]
@@ -290,7 +318,7 @@ export class PfcSection {
         for (const probe of probes) {
           const cmp = this.compareBlock(probe, key);
           if (cmp === 0) {
-            return (probe * this.blockSize) + 1;
+            return [ probe, true ];
           }
           if (cmp > 0) {
             high = probe - 1;
@@ -303,7 +331,7 @@ export class PfcSection {
       }
       const cmp = this.compareBlock(mid, key);
       if (cmp === 0) {
-        return (mid * this.blockSize) + 1;
+        return [ mid, true ];
       }
       if (cmp < 0) {
         candidate = mid;
@@ -312,9 +340,7 @@ export class PfcSection {
         high = mid - 1;
       }
     }
-
-    // The candidate block is still pinned from the binary search
-    return candidate < 0 ? 0 : this.locateInBlock(candidate, key);
+    return [ candidate, false ];
   }
 
   /**
@@ -361,9 +387,9 @@ export class PfcSection {
   }
 
   /**
-   * Synchronous variant of `locate` for resident sections.
+   * Synchronous variant of `candidateBlockSteps` for resident sections.
    */
-  protected locateLoaded(key: Uint8Array): number {
+  protected candidateBlockLoaded(key: Uint8Array): [ number, boolean ] {
     let low = 0;
     let high = this.numBlocks - 1;
     if (this.numBlocks > BLOCKS_PER_SAMPLE) {
@@ -373,7 +399,7 @@ export class PfcSection {
       }
       const sample = this.locateSample(key);
       if (sample < 0) {
-        return 0;
+        return [ -1, false ];
       }
       low = sample * BLOCKS_PER_SAMPLE;
       high = Math.min(this.numBlocks - 1, low + BLOCKS_PER_SAMPLE - 1);
@@ -383,7 +409,7 @@ export class PfcSection {
       const mid = Math.floor((low + high) / 2);
       const cmp = this.compareBlock(mid, key);
       if (cmp === 0) {
-        return (mid * this.blockSize) + 1;
+        return [ mid, true ];
       }
       if (cmp < 0) {
         candidate = mid;
@@ -392,7 +418,7 @@ export class PfcSection {
         high = mid - 1;
       }
     }
-    return candidate < 0 ? 0 : this.locateInBlock(candidate, key);
+    return [ candidate, false ];
   }
 
   /**
@@ -468,7 +494,14 @@ export class PfcSection {
     return compareNullTerminated(this.text.bytes(start, this.blocks.get(block + 1)), 0, key);
   }
 
-  private locateInBlock(block: number, key: Uint8Array): number {
+  /**
+   * Search a key in a loaded block of which the first string is smaller than the key.
+   * @param block The block.
+   * @param key The encoded key.
+   * @param lowerBound If the first string that is not smaller than the key must be found, instead of an equal one.
+   * @return The 1-based id, or 0 if no equal string was found.
+   */
+  private searchInBlock(block: number, key: Uint8Array, lowerBound: boolean): number {
     const data = this.text.bytes(this.blocks.get(block), this.blocks.get(block + 1));
     const result: IVByteResult = { value: 0, position: 0 };
     // Length of the prefix shared by the previous string and the key
@@ -486,7 +519,7 @@ export class PfcSection {
       }
       if (prefix < common) {
         // This string diverges earlier from the key than the previous one, so it is larger
-        return 0;
+        return lowerBound ? (block * this.blockSize) + i + 1 : 0;
       }
       if (prefix === common) {
         // Compare the suffix with the remainder of the key
@@ -498,12 +531,12 @@ export class PfcSection {
           return (block * this.blockSize) + i + 1;
         }
         if (position + j < end && (common + j === key.length || data[position + j] > key[common + j])) {
-          return 0;
+          return lowerBound ? (block * this.blockSize) + i + 1 : 0;
         }
         common += j;
       }
       position = end + 1;
     }
-    return 0;
+    return lowerBound ? Math.min(this.numStrings, (block + 1) * this.blockSize) + 1 : 0;
   }
 }

@@ -5,6 +5,7 @@ import { WindowReader } from '../../lib/io/WindowReader';
 import { LogArray, parseLogArrayHeader } from '../../lib/structure/LogArray';
 import { crc8 } from '../../lib/util/Crc';
 import { EndOfWindowError } from '../../lib/util/EndOfWindowError';
+import { runSteps } from '../../lib/util/Steps';
 
 function header(type: number, bits: number, length: number[]): Uint8Array {
   const data = [ type, bits, ...length ];
@@ -128,6 +129,37 @@ describe('LogArray', () => {
     await expect(array.binarySearch(44, 0, 100, pins)).resolves.toBe(22);
     pins.release();
     expect(array.region.pages.filter(Boolean).length).toBeLessThan(array.region.pages.length);
+  });
+
+  it('finds lower bounds', async() => {
+    const values = Array.from({ length: 1_000 }, (_, i) => Math.floor(i / 3) * 2);
+    const resident = LogArray.fromValues(values, 11, cache);
+    const data = serialize(resident);
+    const reader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
+    const { array: paged } = await LogArray.read(reader, 0, new PageCache(512), 16);
+    const pins = new PinSet();
+    for (const array of [ resident, paged ]) {
+      for (const [ from, to ] of [[ 0, 1_000 ], [ 100, 900 ], [ 5, 5 ], [ 999, 1_000 ]]) {
+        for (const value of [ -1, 0, 1, 2, 301, 302, 666, 667, 700 ]) {
+          const expected = values.slice(from, to).findIndex(current => current >= value);
+          await expect(runSteps(array.lowerBoundSteps(value, from, to, pins)))
+            .resolves.toBe(expected < 0 ? to : from + expected);
+        }
+      }
+    }
+    pins.release();
+  });
+
+  it('passes on errors when finding lower bounds', async() => {
+    const values = Array.from({ length: 1_000 }, (_, i) => i);
+    const data = serialize(LogArray.fromValues(values, 10, cache));
+    const source = new ByteSourceBuffer(data);
+    const reader = new WindowReader(new PagedRegion(source, cache, 0, data.length, 64));
+    const { array } = await LogArray.read(reader, 0, new PageCache(512), 16);
+    jest.spyOn(source, 'read').mockRejectedValue(new Error('read failed'));
+    const pins = new PinSet();
+    await expect(runSteps(array.lowerBoundSteps(500, 0, 1_000, pins))).rejects.toThrow('read failed');
+    pins.release();
   });
 
   it('loads values at given indexes', async() => {

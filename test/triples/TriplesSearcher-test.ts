@@ -91,6 +91,18 @@ describe('TriplesSearcher', () => {
     await paged.close();
   });
 
+  it('produces nothing for empty subject ranges', () => {
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: 3 };
+    const memo = { positions: new Map<number, number>() };
+    expect([ ...document.searcher.searchSubjectRangeSteps(0, 0, 5, 5, options, memo) ]).toEqual([]);
+    expect([ ...document.searcher.searchSubjectRangeSteps(1, 0, 1, Number.POSITIVE_INFINITY, options, memo) ])
+      .not.toEqual([]);
+    const unknown = document.dictionary.numPredicates + 1;
+    expect([ ...document.searcher
+      .searchSubjectRangeSteps(unknown, 0, 1, Number.POSITIVE_INFINITY, options, { positions: new Map() }) ])
+      .toEqual([]);
+  });
+
   it('scans without index', async() => {
     const searcher = new TriplesSearcher(document.triples, function* () {
       yield Promise.resolve();
