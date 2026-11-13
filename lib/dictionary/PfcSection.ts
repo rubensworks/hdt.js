@@ -9,6 +9,8 @@ import type { IVByteResult } from '../util/VByte';
 import { decodeVByte } from '../util/VByte';
 
 const PFC_TYPE = 2;
+// Number of blocks per sampled first string, which speeds up lookups in resident sections
+const BLOCKS_PER_SAMPLE = 16;
 
 /**
  * Header of a serialized PFC section.
@@ -86,6 +88,8 @@ export class PfcSection {
   private cursorPosition = 0;
   private cursorLength = 0;
   private cursorData: Uint8Array = this.scratch;
+  private sampleBytes: Uint8Array | undefined;
+  private sampleOffsets: Float64Array | undefined;
 
   public constructor(header: IPfcHeader, blocks: LogArray, text: PagedRegion) {
     this.numStrings = header.numStrings;
@@ -297,6 +301,18 @@ export class PfcSection {
   protected locateLoaded(key: Uint8Array): number {
     let low = 0;
     let high = this.numBlocks - 1;
+    if (this.numBlocks > BLOCKS_PER_SAMPLE) {
+      // Narrow the range of blocks via a compact array of sampled first strings
+      if (!this.sampleBytes) {
+        this.createSamples();
+      }
+      const sample = this.locateSample(key);
+      if (sample < 0) {
+        return 0;
+      }
+      low = sample * BLOCKS_PER_SAMPLE;
+      high = Math.min(this.numBlocks - 1, low + BLOCKS_PER_SAMPLE - 1);
+    }
     let candidate = -1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
@@ -312,6 +328,68 @@ export class PfcSection {
       }
     }
     return candidate < 0 ? 0 : this.locateInBlock(candidate, key);
+  }
+
+  /**
+   * Create a concatenation of the first strings of every n-th block.
+   */
+  protected createSamples(): void {
+    const text = this.text.pages[0]!.bytes;
+    const count = Math.ceil(this.numBlocks / BLOCKS_PER_SAMPLE);
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let length = 0;
+    for (let i = 0; i < count; i++) {
+      const start = this.blocks.get(i * BLOCKS_PER_SAMPLE);
+      const end = text.indexOf(0, start);
+      starts.push(start);
+      ends.push(end);
+      length += end - start;
+    }
+    this.sampleBytes = new Uint8Array(length);
+    this.sampleOffsets = new Float64Array(count + 1);
+    let offset = 0;
+    for (let i = 0; i < count; i++) {
+      this.sampleOffsets[i] = offset;
+      this.sampleBytes.set(text.subarray(starts[i], ends[i]), offset);
+      offset += ends[i] - starts[i];
+    }
+    this.sampleOffsets[count] = offset;
+  }
+
+  /**
+   * Find the last sample that is not larger than the given key.
+   * @return The sample index, or -1 if all samples are larger.
+   */
+  protected locateSample(key: Uint8Array): number {
+    const bytes = this.sampleBytes!;
+    const offsets = this.sampleOffsets!;
+    let low = 0;
+    let high = offsets.length - 2;
+    let candidate = -1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const start = offsets[mid];
+      const length = offsets[mid + 1] - start;
+      let cmp = 0;
+      for (let i = 0; ; i++) {
+        if (i === length || i === key.length) {
+          cmp = length - key.length;
+          break;
+        }
+        cmp = bytes[start + i] - key[i];
+        if (cmp !== 0) {
+          break;
+        }
+      }
+      if (cmp <= 0) {
+        candidate = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return candidate;
   }
 
   /**
