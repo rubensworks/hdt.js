@@ -1,0 +1,217 @@
+<http://ex.org/s/0> <http://ex.org/p/0> <http://ex.org/o/0> .
+<http://ex.org/s/0> <http://ex.org/p/link> <http://ex.org/s/1> .
+<http://ex.org/s/0> <http://ex.org/p/label> "plain 0"@en .
+<http://ex.org/s/0> <http://ex.org/p/value> "0"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx0> <http://ex.org/p/0> "plain" .
+<http://ex.org/s/1> <http://ex.org/p/1> <http://ex.org/o/7> .
+<http://ex.org/s/1> <http://ex.org/p/link> <http://ex.org/s/2> .
+<http://ex.org/s/1> <http://ex.org/p/label> "a\"quote 1"@en .
+<http://ex.org/s/1> <http://ex.org/p/value> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1> <http://ex.org/p/1> "new\nline" .
+<http://ex.org/s/2> <http://ex.org/p/2> <http://ex.org/o/14> .
+<http://ex.org/s/2> <http://ex.org/p/link> <http://ex.org/s/3> .
+<http://ex.org/s/2> <http://ex.org/p/label> "back\\slash 2"@en .
+<http://ex.org/s/2> <http://ex.org/p/value> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2> <http://ex.org/p/2> "東京" .
+<http://ex.org/s/3> <http://ex.org/p/3> <http://ex.org/o/21> .
+<http://ex.org/s/3> <http://ex.org/p/link> <http://ex.org/s/4> .
+<http://ex.org/s/3> <http://ex.org/p/label> "new\nline 3"@en .
+<http://ex.org/s/3> <http://ex.org/p/value> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3> <http://ex.org/p/0> "a" .
+<http://ex.org/s/4> <http://ex.org/p/4> <http://ex.org/o/5> .
+<http://ex.org/s/4> <http://ex.org/p/link> <http://ex.org/s/5> .
+<http://ex.org/s/4> <http://ex.org/p/label> "tab\tbed 4"@en .
+<http://ex.org/s/4> <http://ex.org/p/value> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx4> <http://ex.org/p/1> "a\"quote" .
+<http://ex.org/s/5> <http://ex.org/p/0> <http://ex.org/o/12> .
+<http://ex.org/s/5> <http://ex.org/p/link> <http://ex.org/s/6> .
+<http://ex.org/s/5> <http://ex.org/p/label> "é 5"@en .
+<http://ex.org/s/5> <http://ex.org/p/value> "5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx5> <http://ex.org/p/2> "tab\tbed" .
+<http://ex.org/s/6> <http://ex.org/p/1> <http://ex.org/o/19> .
+<http://ex.org/s/6> <http://ex.org/p/link> <http://ex.org/s/7> .
+<http://ex.org/s/6> <http://ex.org/p/label> "東京 6"@en .
+<http://ex.org/s/6> <http://ex.org/p/value> "6"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx6> <http://ex.org/p/0> "a😀" .
+<http://ex.org/s/7> <http://ex.org/p/2> <http://ex.org/o/3> .
+<http://ex.org/s/7> <http://ex.org/p/link> <http://ex.org/s/8> .
+<http://ex.org/s/7> <http://ex.org/p/label> "a😀 7"@en .
+<http://ex.org/s/7> <http://ex.org/p/value> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx7> <http://ex.org/p/1> "b😀😀" .
+<http://ex.org/s/8> <http://ex.org/p/3> <http://ex.org/o/10> .
+<http://ex.org/s/8> <http://ex.org/p/link> <http://ex.org/s/9> .
+<http://ex.org/s/8> <http://ex.org/p/label> "a！ 8"@en .
+<http://ex.org/s/8> <http://ex.org/p/value> "8"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx8> <http://ex.org/p/2> "back\\slash" .
+<http://ex.org/s/9> <http://ex.org/p/4> <http://ex.org/o/17> .
+<http://ex.org/s/9> <http://ex.org/p/link> <http://ex.org/s/10> .
+<http://ex.org/s/9> <http://ex.org/p/label> "a 9"@en .
+<http://ex.org/s/9> <http://ex.org/p/value> "9"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx9> <http://ex.org/p/0> "é" .
+<http://ex.org/s/10> <http://ex.org/p/0> <http://ex.org/o/1> .
+<http://ex.org/s/10> <http://ex.org/p/link> <http://ex.org/s/11> .
+<http://ex.org/s/10> <http://ex.org/p/label> "b😀😀 10"@en .
+<http://ex.org/s/10> <http://ex.org/p/value> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx10> <http://ex.org/p/1> "a！" .
+<http://ex.org/s/11> <http://ex.org/p/1> <http://ex.org/o/8> .
+<http://ex.org/s/11> <http://ex.org/p/link> <http://ex.org/s/12> .
+<http://ex.org/s/11> <http://ex.org/p/label> "plain 11"@en .
+<http://ex.org/s/11> <http://ex.org/p/value> "11"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx11> <http://ex.org/p/2> "plain" .
+<http://ex.org/s/12> <http://ex.org/p/2> <http://ex.org/o/15> .
+<http://ex.org/s/12> <http://ex.org/p/link> <http://ex.org/s/13> .
+<http://ex.org/s/12> <http://ex.org/p/label> "a\"quote 12"@en .
+<http://ex.org/s/12> <http://ex.org/p/value> "12"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx12> <http://ex.org/p/0> "new\nline" .
+<http://ex.org/s/13> <http://ex.org/p/3> <http://ex.org/o/22> .
+<http://ex.org/s/13> <http://ex.org/p/link> <http://ex.org/s/14> .
+<http://ex.org/s/13> <http://ex.org/p/label> "back\\slash 13"@en .
+<http://ex.org/s/13> <http://ex.org/p/value> "13"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx13> <http://ex.org/p/1> "東京" .
+<http://ex.org/s/14> <http://ex.org/p/4> <http://ex.org/o/6> .
+<http://ex.org/s/14> <http://ex.org/p/link> <http://ex.org/s/15> .
+<http://ex.org/s/14> <http://ex.org/p/label> "new\nline 14"@en .
+<http://ex.org/s/14> <http://ex.org/p/value> "14"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx14> <http://ex.org/p/2> "a" .
+<http://ex.org/s/15> <http://ex.org/p/0> <http://ex.org/o/13> .
+<http://ex.org/s/15> <http://ex.org/p/link> <http://ex.org/s/16> .
+<http://ex.org/s/15> <http://ex.org/p/label> "tab\tbed 15"@en .
+<http://ex.org/s/15> <http://ex.org/p/value> "15"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx15> <http://ex.org/p/0> "a\"quote" .
+<http://ex.org/s/16> <http://ex.org/p/1> <http://ex.org/o/20> .
+<http://ex.org/s/16> <http://ex.org/p/link> <http://ex.org/s/17> .
+<http://ex.org/s/16> <http://ex.org/p/label> "é 16"@en .
+<http://ex.org/s/16> <http://ex.org/p/value> "16"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx16> <http://ex.org/p/1> "tab\tbed" .
+<http://ex.org/s/17> <http://ex.org/p/2> <http://ex.org/o/4> .
+<http://ex.org/s/17> <http://ex.org/p/link> <http://ex.org/s/18> .
+<http://ex.org/s/17> <http://ex.org/p/label> "東京 17"@en .
+<http://ex.org/s/17> <http://ex.org/p/value> "17"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx17> <http://ex.org/p/2> "a😀" .
+<http://ex.org/s/18> <http://ex.org/p/3> <http://ex.org/o/11> .
+<http://ex.org/s/18> <http://ex.org/p/link> <http://ex.org/s/19> .
+<http://ex.org/s/18> <http://ex.org/p/label> "a😀 18"@en .
+<http://ex.org/s/18> <http://ex.org/p/value> "18"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx18> <http://ex.org/p/0> "b😀😀" .
+<http://ex.org/s/19> <http://ex.org/p/4> <http://ex.org/o/18> .
+<http://ex.org/s/19> <http://ex.org/p/link> <http://ex.org/s/20> .
+<http://ex.org/s/19> <http://ex.org/p/label> "a！ 19"@en .
+<http://ex.org/s/19> <http://ex.org/p/value> "19"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx19> <http://ex.org/p/1> "back\\slash" .
+<http://ex.org/s/20> <http://ex.org/p/0> <http://ex.org/o/2> .
+<http://ex.org/s/20> <http://ex.org/p/link> <http://ex.org/s/21> .
+<http://ex.org/s/20> <http://ex.org/p/label> "a 20"@en .
+<http://ex.org/s/20> <http://ex.org/p/value> "20"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx20> <http://ex.org/p/2> "é" .
+<http://ex.org/s/21> <http://ex.org/p/1> <http://ex.org/o/9> .
+<http://ex.org/s/21> <http://ex.org/p/link> <http://ex.org/s/22> .
+<http://ex.org/s/21> <http://ex.org/p/label> "b😀😀 21"@en .
+<http://ex.org/s/21> <http://ex.org/p/value> "21"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx21> <http://ex.org/p/0> "a！" .
+<http://ex.org/s/22> <http://ex.org/p/2> <http://ex.org/o/16> .
+<http://ex.org/s/22> <http://ex.org/p/link> <http://ex.org/s/23> .
+<http://ex.org/s/22> <http://ex.org/p/label> "plain 22"@en .
+<http://ex.org/s/22> <http://ex.org/p/value> "22"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx22> <http://ex.org/p/1> "plain" .
+<http://ex.org/s/23> <http://ex.org/p/3> <http://ex.org/o/0> .
+<http://ex.org/s/23> <http://ex.org/p/link> <http://ex.org/s/24> .
+<http://ex.org/s/23> <http://ex.org/p/label> "a\"quote 23"@en .
+<http://ex.org/s/23> <http://ex.org/p/value> "23"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx23> <http://ex.org/p/2> "new\nline" .
+<http://ex.org/s/24> <http://ex.org/p/4> <http://ex.org/o/7> .
+<http://ex.org/s/24> <http://ex.org/p/link> <http://ex.org/s/25> .
+<http://ex.org/s/24> <http://ex.org/p/label> "back\\slash 24"@en .
+<http://ex.org/s/24> <http://ex.org/p/value> "24"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx24> <http://ex.org/p/0> "東京" .
+<http://ex.org/s/25> <http://ex.org/p/0> <http://ex.org/o/14> .
+<http://ex.org/s/25> <http://ex.org/p/link> <http://ex.org/s/26> .
+<http://ex.org/s/25> <http://ex.org/p/label> "new\nline 25"@en .
+<http://ex.org/s/25> <http://ex.org/p/value> "25"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx25> <http://ex.org/p/1> "a" .
+<http://ex.org/s/26> <http://ex.org/p/1> <http://ex.org/o/21> .
+<http://ex.org/s/26> <http://ex.org/p/link> <http://ex.org/s/27> .
+<http://ex.org/s/26> <http://ex.org/p/label> "tab\tbed 26"@en .
+<http://ex.org/s/26> <http://ex.org/p/value> "26"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx26> <http://ex.org/p/2> "a\"quote" .
+<http://ex.org/s/27> <http://ex.org/p/2> <http://ex.org/o/5> .
+<http://ex.org/s/27> <http://ex.org/p/link> <http://ex.org/s/28> .
+<http://ex.org/s/27> <http://ex.org/p/label> "é 27"@en .
+<http://ex.org/s/27> <http://ex.org/p/value> "27"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx27> <http://ex.org/p/0> "tab\tbed" .
+<http://ex.org/s/28> <http://ex.org/p/3> <http://ex.org/o/12> .
+<http://ex.org/s/28> <http://ex.org/p/link> <http://ex.org/s/29> .
+<http://ex.org/s/28> <http://ex.org/p/label> "東京 28"@en .
+<http://ex.org/s/28> <http://ex.org/p/value> "28"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx28> <http://ex.org/p/1> "a😀" .
+<http://ex.org/s/29> <http://ex.org/p/4> <http://ex.org/o/19> .
+<http://ex.org/s/29> <http://ex.org/p/link> <http://ex.org/s/30> .
+<http://ex.org/s/29> <http://ex.org/p/label> "a😀 29"@en .
+<http://ex.org/s/29> <http://ex.org/p/value> "29"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx29> <http://ex.org/p/2> "b😀😀" .
+<http://ex.org/s/30> <http://ex.org/p/0> <http://ex.org/o/3> .
+<http://ex.org/s/30> <http://ex.org/p/link> <http://ex.org/s/31> .
+<http://ex.org/s/30> <http://ex.org/p/label> "a！ 30"@en .
+<http://ex.org/s/30> <http://ex.org/p/value> "30"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx30> <http://ex.org/p/0> "back\\slash" .
+<http://ex.org/s/31> <http://ex.org/p/1> <http://ex.org/o/10> .
+<http://ex.org/s/31> <http://ex.org/p/link> <http://ex.org/s/32> .
+<http://ex.org/s/31> <http://ex.org/p/label> "a 31"@en .
+<http://ex.org/s/31> <http://ex.org/p/value> "31"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx31> <http://ex.org/p/1> "é" .
+<http://ex.org/s/32> <http://ex.org/p/2> <http://ex.org/o/17> .
+<http://ex.org/s/32> <http://ex.org/p/link> <http://ex.org/s/33> .
+<http://ex.org/s/32> <http://ex.org/p/label> "b😀😀 32"@en .
+<http://ex.org/s/32> <http://ex.org/p/value> "32"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx32> <http://ex.org/p/2> "a！" .
+<http://ex.org/s/33> <http://ex.org/p/3> <http://ex.org/o/1> .
+<http://ex.org/s/33> <http://ex.org/p/link> <http://ex.org/s/34> .
+<http://ex.org/s/33> <http://ex.org/p/label> "plain 33"@en .
+<http://ex.org/s/33> <http://ex.org/p/value> "33"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx33> <http://ex.org/p/0> "plain" .
+<http://ex.org/s/34> <http://ex.org/p/4> <http://ex.org/o/8> .
+<http://ex.org/s/34> <http://ex.org/p/link> <http://ex.org/s/35> .
+<http://ex.org/s/34> <http://ex.org/p/label> "a\"quote 34"@en .
+<http://ex.org/s/34> <http://ex.org/p/value> "34"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx34> <http://ex.org/p/1> "new\nline" .
+<http://ex.org/s/35> <http://ex.org/p/0> <http://ex.org/o/15> .
+<http://ex.org/s/35> <http://ex.org/p/link> <http://ex.org/s/36> .
+<http://ex.org/s/35> <http://ex.org/p/label> "back\\slash 35"@en .
+<http://ex.org/s/35> <http://ex.org/p/value> "35"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx35> <http://ex.org/p/2> "東京" .
+<http://ex.org/s/36> <http://ex.org/p/1> <http://ex.org/o/22> .
+<http://ex.org/s/36> <http://ex.org/p/link> <http://ex.org/s/37> .
+<http://ex.org/s/36> <http://ex.org/p/label> "new\nline 36"@en .
+<http://ex.org/s/36> <http://ex.org/p/value> "36"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx36> <http://ex.org/p/0> "a" .
+<http://ex.org/s/37> <http://ex.org/p/2> <http://ex.org/o/6> .
+<http://ex.org/s/37> <http://ex.org/p/link> <http://ex.org/s/38> .
+<http://ex.org/s/37> <http://ex.org/p/label> "tab\tbed 37"@en .
+<http://ex.org/s/37> <http://ex.org/p/value> "37"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx37> <http://ex.org/p/1> "a\"quote" .
+<http://ex.org/s/38> <http://ex.org/p/3> <http://ex.org/o/13> .
+<http://ex.org/s/38> <http://ex.org/p/link> <http://ex.org/s/39> .
+<http://ex.org/s/38> <http://ex.org/p/label> "é 38"@en .
+<http://ex.org/s/38> <http://ex.org/p/value> "38"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx38> <http://ex.org/p/2> "tab\tbed" .
+<http://ex.org/s/39> <http://ex.org/p/4> <http://ex.org/o/20> .
+<http://ex.org/s/39> <http://ex.org/p/link> <http://ex.org/s/0> .
+<http://ex.org/s/39> <http://ex.org/p/label> "東京 39"@en .
+<http://ex.org/s/39> <http://ex.org/p/value> "39"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex.org/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx39> <http://ex.org/p/0> "a😀" .
+<http://ex.org/s/0> <http://ex.org/p/text> "plain" .
+<http://ex.org/s/0> <http://ex.org/p/text> "a\"quote" .
+<http://ex.org/s/0> <http://ex.org/p/text> "back\\slash" .
+<http://ex.org/s/0> <http://ex.org/p/text> "new\nline" .
+<http://ex.org/s/0> <http://ex.org/p/text> "tab\tbed" .
+<http://ex.org/s/0> <http://ex.org/p/text> "é" .
+<http://ex.org/s/0> <http://ex.org/p/text> "東京" .
+<http://ex.org/s/0> <http://ex.org/p/text> "a😀" .
+<http://ex.org/s/0> <http://ex.org/p/text> "a！" .
+<http://ex.org/s/0> <http://ex.org/p/text> "a" .
+<http://ex.org/s/0> <http://ex.org/p/text> "b😀😀" .
+_:b1 <http://ex.org/p/link> _:b2 .
+_:b2 <http://ex.org/p/link> <http://ex.org/s/1> .
+<http://ex.org/p/link> <http://ex.org/p/label> "link"@nl .
+<http://ex.org/s/0> <http://ex.org/p/date> "2024-01-01"^^<http://www.w3.org/2001/XMLSchema#date> .
+<http://ex.org/s/0> <http://ex.org/p/0> <http://ex.org/o/0> .
+<http://ex.org/s/0> <http://ex.org/p/link> <http://ex.org/s/1> .

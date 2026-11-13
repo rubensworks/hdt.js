@@ -4,7 +4,7 @@
 [![Coverage Status](https://coveralls.io/repos/github/rubensworks/hdt.js/badge.svg?branch=master)](https://coveralls.io/github/rubensworks/hdt.js?branch=master)
 [![npm version](https://badge.fury.io/js/hdt-js.svg)](https://www.npmjs.com/package/hdt-js)
 
-A pure TypeScript/JavaScript reader for [HDT](https://www.rdfhdt.org/) files,
+A pure TypeScript/JavaScript reader and writer for [HDT](https://www.rdfhdt.org/) files,
 which works in both Node.js and browsers.
 
 HDT files can be read from memory, local files, Blobs, or remotely over HTTP(S).
@@ -151,6 +151,38 @@ await pipeline(Readable.from(document.serializeIndex()), createWriteStream('data
 ```
 
 In browsers, the index can for example be turned into a Blob via `new Blob(await Array.fromAsync(document.serializeIndex()))`.
+
+### Writing HDT files
+
+HDT files can be created from any [stream of RDF/JS quads](https://rdf.js.org/stream-spec/), or any (async) iterable of quads.
+This library does not include RDF parsers,
+but for example [rdf-parse](https://github.com/rubensworks/rdf-parse.js) can parse files in any RDF serialization:
+
+```typescript
+import { createReadStream, createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { rdfParser } from 'rdf-parse';
+import { serializeHdt } from 'hdt-js';
+
+const quads = rdfParser.parse(createReadStream('data.ttl'), { contentType: 'text/turtle' });
+await pipeline(Readable.from(serializeHdt(quads)), createWriteStream('data.hdt'));
+```
+
+Similarly, the results of a CONSTRUCT query with [Comunica](https://comunica.dev/) can be written as HDT:
+
+```typescript
+const quads = await engine.queryQuads('CONSTRUCT WHERE { ?s ?p ?o }', { sources: [ 'https://example.org/data.ttl' ] });
+await pipeline(Readable.from(serializeHdt(quads)), createWriteStream('data.hdt'));
+```
+
+The dictionary and triples are the same as hdt-cpp produces from the same N-Triples.
+Graphs are ignored, duplicate triples are removed,
+and literals of type `xsd:string` are written without datatype, as RDF/JS does not distinguish them from plain literals.
+The header can be configured via the `baseIri` and `issued` options.
+
+All terms and triples are kept in memory while writing,
+which for example takes 0.9 GiB for 11M triples of WatDiv, and 1.8 GiB for 3.6M triples of BSBM with its long literals.
 
 ### Options
 

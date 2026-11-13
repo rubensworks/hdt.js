@@ -50,6 +50,26 @@ export class TermConverter {
   }
 
   /**
+   * Convert a term to its HDT string, in the form that hdt-cpp produces from N-Triples.
+   * Literals of type xsd:string are stored without datatype.
+   */
+  public static termToString(term: RDF.Term): string {
+    switch (term.termType) {
+      case 'NamedNode':
+        return term.value;
+      case 'BlankNode':
+        return `_:${term.value}`;
+      case 'Literal':
+        if (term.language) {
+          return `"${term.value}"@${term.language}${term.direction ? `--${term.direction}` : ''}`;
+        }
+        return term.datatype.value === XSD_STRING ? `"${term.value}"` : `"${term.value}"^^<${term.datatype.value}>`;
+      default:
+        throw new Error(`HDT can not contain ${term.termType} terms`);
+    }
+  }
+
+  /**
    * Convert a term to its possible HDT strings, in order of preference.
    * Returns undefined for terms that act as wildcards, such as variables.
    */

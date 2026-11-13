@@ -13,7 +13,7 @@ import { decodeVByte } from '../util/VByte';
 // Number of blocks that are compared at once when a lookup must wait for data
 const PARALLEL_PROBES = 7;
 
-const PFC_TYPE = 2;
+export const PFC_TYPE = 2;
 // Number of blocks per sampled first string, which speeds up lookups in resident sections
 const BLOCKS_PER_SAMPLE = 16;
 

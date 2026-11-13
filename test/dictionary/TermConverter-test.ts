@@ -65,4 +65,29 @@ describe('TermConverter', () => {
       expect(TermConverter.languageVariants('x-private1')).toEqual([ 'x-private1', 'X-PRIVATE1' ]);
     });
   });
+
+  describe('termToString', () => {
+    it('converts terms into the strings of hdt-cpp', () => {
+      expect(TermConverter.termToString(DF.namedNode('http://ex.org/a'))).toBe('http://ex.org/a');
+      expect(TermConverter.termToString(DF.blankNode('b'))).toBe('_:b');
+      expect(TermConverter.termToString(DF.literal('a"b'))).toBe('"a"b"');
+      expect(TermConverter.termToString(DF.literal('a', 'en'))).toBe('"a"@en');
+      expect(TermConverter.termToString(DF.literal('a', { language: 'ar', direction: 'rtl' }))).toBe('"a"@ar--rtl');
+      expect(TermConverter.termToString(DF.literal('1', DF.namedNode('http://www.w3.org/2001/XMLSchema#integer'))))
+        .toBe('"1"^^<http://www.w3.org/2001/XMLSchema#integer>');
+      expect(TermConverter.termToString(DF.literal('a', DF.namedNode('http://www.w3.org/2001/XMLSchema#string'))))
+        .toBe('"a"');
+    });
+
+    it('throws on other terms', () => {
+      expect(() => TermConverter.termToString(DF.variable('v'))).toThrow('HDT can not contain Variable terms');
+    });
+
+    it('converts terms into strings that convert back into the same terms', () => {
+      const converter = new TermConverter(DF);
+      for (const term of [ DF.namedNode('http://ex.org/a'), DF.literal('a', 'en'), DF.literal('a', { language: 'ar', direction: 'rtl' }) ]) {
+        expect(converter.stringToTerm(TermConverter.termToString(term)).equals(term)).toBe(true);
+      }
+    });
+  });
 });
