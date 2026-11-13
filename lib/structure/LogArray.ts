@@ -4,6 +4,8 @@ import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import type { Steps } from '../util/Steps';
+import { runSteps } from '../util/Steps';
 import { decodeVByte } from '../util/VByte';
 
 const TWO_POW_32 = 4_294_967_296;
@@ -202,21 +204,32 @@ export class LogArray {
    * @return The index, or -1 if not found.
    */
   public async binarySearch(value: number, from: number, to: number, pins?: PinSet): Promise<number> {
-    if (!pins) {
-      const localPins = new PinSet();
-      try {
-        return await this.binarySearch(value, from, to, localPins);
-      } finally {
+    const localPins = pins ?? new PinSet();
+    try {
+      return await runSteps(this.binarySearchSteps(value, from, to, localPins));
+    } finally {
+      if (!pins) {
         localPins.release();
       }
     }
+  }
+
+  /**
+   * Binary search as steps, which only yield if values must be loaded.
+   * @param value The value to find.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @param pins Pin set for loaded values.
+   * @return The index, or -1 if not found.
+   */
+  public* binarySearchSteps(value: number, from: number, to: number, pins: PinSet): Steps<number> {
     let low = from;
     let high = to - 1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
       const loading = this.ensure(mid, mid + 1, pins);
       if (loading) {
-        await loading;
+        yield loading;
       }
       const current = this.get(mid);
       if (current < value) {

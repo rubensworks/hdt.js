@@ -1,5 +1,5 @@
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
-import { PageCache } from '../../lib/io/PageCache';
+import { PageCache, PinSet } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { WindowReader } from '../../lib/io/WindowReader';
 import { LogArray, parseLogArrayHeader } from '../../lib/structure/LogArray';
@@ -108,6 +108,9 @@ describe('LogArray', () => {
     const reader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
     const { array } = await LogArray.read(reader, 0, new PageCache(1_000), 16);
     await expect(array.binarySearch(42, 0, 100)).resolves.toBe(21);
+    const pins = new PinSet();
+    await expect(array.binarySearch(44, 0, 100, pins)).resolves.toBe(22);
+    pins.release();
     expect(array.region.pages.filter(Boolean).length).toBeLessThan(array.region.pages.length);
   });
 

@@ -209,6 +209,17 @@ describe('HdtDocument', () => {
         .resolves.toEqual({ count: 12, exact: true });
     });
 
+    it('materializes batches of ids', async() => {
+      const quads = await document.materialize({
+        subjects: new Float64Array([ 4 ]),
+        predicates: new Float64Array([ 2 ]),
+        objects: new Float64Array([ 4 ]),
+        length: 1,
+      });
+      expect(quads).toHaveLength(1);
+      expect(quads[0].subject).toEqual(DF.namedNode(`${EX}s2`));
+    });
+
     it('produces batches of quads', async() => {
       const batches: RDF.Quad[][] = [];
       for await (const batch of document.searchTripleBatches()) {

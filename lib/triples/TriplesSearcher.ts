@@ -1,4 +1,6 @@
 import { PinSet } from '../io/PageCache';
+import type { Steps } from '../util/Steps';
+import { runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
 import { createTripleIdBatch } from './TripleIdBatch';
@@ -14,21 +16,22 @@ export interface ISearchOptions {
 }
 
 /**
- * Await the given promise, if any.
+ * Search steps, which yield batches of results, or promises when data must be loaded.
  */
-async function wait(loading: Promise<void> | undefined): Promise<void> {
-  if (loading) {
-    await loading;
-  }
-}
+export type SearchSteps = Generator<ITripleIdBatch | Promise<void>, void, undefined>;
 
 /**
  * Searches triple patterns of ids, where 0 is a wildcard.
  * Results are produced in the same order as hdt-cpp.
+ *
+ * Searches are implemented as synchronous steps that only yield promises when data must be loaded,
+ * so that searches over loaded data do not incur the overhead of asynchronous code.
  */
 export class TriplesSearcher {
   public readonly triples: BitmapTriples;
   private readonly getIndex: () => Promise<TriplesIndex | undefined>;
+  private index: TriplesIndex | undefined;
+  private indexLoaded = false;
 
   /**
    * @param triples The triples.
@@ -42,48 +45,9 @@ export class TriplesSearcher {
   /**
    * Count the triples matching the given pattern.
    */
-  public async count(subject: number, predicate: number, object: number): Promise<ITripleCount> {
-    const triples = this.triples;
-    if (subject > 0) {
-      if (subject > triples.numSubjects) {
-        return { count: 0, exact: true };
-      }
-      const yFrom = triples.yStart(subject);
-      const yTo = triples.yEnd(subject);
-      if (predicate > 0) {
-        const pins = new PinSet();
-        try {
-          const y = await triples.arrayY.binarySearch(predicate, yFrom, yTo, pins);
-          if (y < 0) {
-            return { count: 0, exact: true };
-          }
-          if (object > 0) {
-            const z = await triples.arrayZ.binarySearch(object, triples.zStart(y), triples.zEnd(y), pins);
-            return { count: z < 0 ? 0 : 1, exact: true };
-          }
-          return { count: triples.zEnd(y) - triples.zStart(y), exact: true };
-        } finally {
-          pins.release();
-        }
-      }
-      const count = triples.zEnd(yTo - 1) - triples.zStart(yFrom);
-      return { count, exact: object === 0 };
-    }
-    if (predicate === 0 && object === 0) {
-      return { count: triples.numTriples, exact: true };
-    }
-    const index = await this.getIndex();
-    if (!index) {
-      return { count: triples.numTriples, exact: false };
-    }
-    if (object > 0) {
-      const [ from, to ] = await this.objectRange(index, object, predicate);
-      return { count: to - from, exact: true };
-    }
-    if (predicate > index.predicateCount.length) {
-      return { count: 0, exact: true };
-    }
-    return { count: index.predicateCount.get(predicate - 1), exact: true };
+  public count(subject: number, predicate: number, object: number): Promise<ITripleCount> {
+    const pins = new PinSet();
+    return runSteps(this.countSteps(subject, predicate, object, pins)).finally(() => pins.release());
   }
 
   /**
@@ -95,6 +59,61 @@ export class TriplesSearcher {
     object: number,
     options: ISearchOptions,
   ): AsyncGenerator<ITripleIdBatch> {
+    for (const step of this.searchSteps(subject, predicate, object, options)) {
+      if (step instanceof Promise) {
+        await step;
+      } else {
+        yield step;
+      }
+    }
+  }
+
+  /**
+   * Count the triples matching the given pattern, as steps.
+   */
+  public* countSteps(subject: number, predicate: number, object: number, pins: PinSet): Steps<ITripleCount> {
+    const triples = this.triples;
+    if (subject > 0) {
+      if (subject > triples.numSubjects) {
+        return { count: 0, exact: true };
+      }
+      const yFrom = triples.yStart(subject);
+      const yTo = triples.yEnd(subject);
+      if (predicate > 0) {
+        const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+        if (y < 0) {
+          return { count: 0, exact: true };
+        }
+        if (object > 0) {
+          const z = yield* triples.arrayZ.binarySearchSteps(object, triples.zStart(y), triples.zEnd(y), pins);
+          return { count: z < 0 ? 0 : 1, exact: true };
+        }
+        return { count: triples.zEnd(y) - triples.zStart(y), exact: true };
+      }
+      const count = triples.zEnd(yTo - 1) - triples.zStart(yFrom);
+      return { count, exact: object === 0 };
+    }
+    if (predicate === 0 && object === 0) {
+      return { count: triples.numTriples, exact: true };
+    }
+    const index = yield* this.indexSteps();
+    if (!index) {
+      return { count: triples.numTriples, exact: false };
+    }
+    if (object > 0) {
+      const [ from, to ] = yield* this.objectRangeSteps(index, object, predicate, pins);
+      return { count: to - from, exact: true };
+    }
+    if (predicate > index.predicateCount.length) {
+      return { count: 0, exact: true };
+    }
+    return { count: index.predicateCount.get(predicate - 1), exact: true };
+  }
+
+  /**
+   * Search the triples matching the given pattern, as steps.
+   */
+  public* searchSteps(subject: number, predicate: number, object: number, options: ISearchOptions): SearchSteps {
     const triples = this.triples;
     if (options.limit <= 0) {
       return;
@@ -106,27 +125,7 @@ export class TriplesSearcher {
       const yFrom = triples.yStart(subject);
       const yTo = triples.yEnd(subject);
       if (predicate > 0) {
-        const pins = new PinSet();
-        let y: number;
-        let z = -1;
-        try {
-          y = await triples.arrayY.binarySearch(predicate, yFrom, yTo, pins);
-          if (y >= 0 && object > 0) {
-            z = await triples.arrayZ.binarySearch(object, triples.zStart(y), triples.zEnd(y), pins);
-          }
-        } finally {
-          pins.release();
-        }
-        if (y >= 0 && object === 0) {
-          yield* this.searchSequential(triples.zStart(y), triples.zEnd(y), 0, 0, options);
-        } else if (z >= 0 && options.offset === 0) {
-          const batch = createTripleIdBatch(1);
-          batch.subjects[0] = subject;
-          batch.predicates[0] = predicate;
-          batch.objects[0] = object;
-          batch.length = 1;
-          yield batch;
-        }
+        yield* this.searchSubjectPredicate(subject, yFrom, yTo, predicate, object, options);
       } else if (object > 0) {
         yield* this.searchSubjectObject(subject, yFrom, yTo, object, options);
       } else {
@@ -138,7 +137,7 @@ export class TriplesSearcher {
       yield* this.searchSequential(0, triples.numTriples, 0, 0, options);
       return;
     }
-    const index = await this.getIndex();
+    const index = yield* this.indexSteps();
     if (!index) {
       yield* this.searchSequential(0, triples.numTriples, predicate, object, options);
     } else if (object > 0) {
@@ -149,15 +148,63 @@ export class TriplesSearcher {
   }
 
   /**
+   * Get the index, only yielding if it was not loaded before.
+   */
+  protected* indexSteps(): Steps<TriplesIndex | undefined> {
+    if (!this.indexLoaded) {
+      yield this.getIndex().then((index) => {
+        this.index = index;
+        this.indexLoaded = true;
+      });
+    }
+    return this.index;
+  }
+
+  /**
+   * Find the triples of a subject and predicate, and optionally an object.
+   */
+  protected* searchSubjectPredicate(
+    subject: number,
+    yFrom: number,
+    yTo: number,
+    predicate: number,
+    object: number,
+    options: ISearchOptions,
+  ): SearchSteps {
+    const triples = this.triples;
+    const pins = new PinSet();
+    let y: number;
+    let z = -1;
+    try {
+      y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+      if (y >= 0 && object > 0) {
+        z = yield* triples.arrayZ.binarySearchSteps(object, triples.zStart(y), triples.zEnd(y), pins);
+      }
+    } finally {
+      pins.release();
+    }
+    if (y >= 0 && object === 0) {
+      yield* this.searchSequential(triples.zStart(y), triples.zEnd(y), 0, 0, options);
+    } else if (z >= 0 && options.offset === 0) {
+      const batch = createTripleIdBatch(1);
+      batch.subjects[0] = subject;
+      batch.predicates[0] = predicate;
+      batch.objects[0] = object;
+      batch.length = 1;
+      yield batch;
+    }
+  }
+
+  /**
    * Iterate over a range of Z positions, optionally filtering on predicate and object.
    */
-  protected async* searchSequential(
+  protected* searchSequential(
     zFrom: number,
     zTo: number,
     predicate: number,
     object: number,
     options: ISearchOptions,
-  ): AsyncGenerator<ITripleIdBatch> {
+  ): SearchSteps {
     const { arrayY, arrayZ, bitmapY, bitmapZ } = this.triples;
     const filtering = predicate > 0 || object > 0;
     let z = filtering ? zFrom : zFrom + options.offset;
@@ -178,7 +225,7 @@ export class TriplesSearcher {
       const loadingZ = arrayZ.ensure(z, chunkEnd, pins);
       const loadingY = arrayY.ensure(y, this.triples.yOfZ(chunkEnd - 1) + 1, pins);
       if (loadingZ ?? loadingY) {
-        await Promise.all([ loadingZ, loadingY ]);
+        yield Promise.all([ loadingZ, loadingY ]).then(() => {});
       }
       let currentPredicate = arrayY.get(y);
       let count = 0;
@@ -220,13 +267,13 @@ export class TriplesSearcher {
   /**
    * Find an object in each predicate list of a subject.
    */
-  protected async* searchSubjectObject(
+  protected* searchSubjectObject(
     subject: number,
     yFrom: number,
     yTo: number,
     object: number,
     options: ISearchOptions,
-  ): AsyncGenerator<ITripleIdBatch> {
+  ): SearchSteps {
     const { arrayY, arrayZ } = this.triples;
     const batchSize = Math.min(options.batchSize, yTo - yFrom, options.limit);
     const batch = createTripleIdBatch(batchSize);
@@ -235,9 +282,12 @@ export class TriplesSearcher {
     let count = 0;
     const pins = new PinSet();
     try {
-      await wait(arrayY.ensure(yFrom, yTo, pins));
+      const loading = arrayY.ensure(yFrom, yTo, pins);
+      if (loading) {
+        yield loading;
+      }
       for (let y = yFrom; y < yTo && remaining > 0; y++) {
-        const z = await arrayZ.binarySearch(object, this.triples.zStart(y), this.triples.zEnd(y), pins);
+        const z = yield* arrayZ.binarySearchSteps(object, this.triples.zStart(y), this.triples.zEnd(y), pins);
         if (z >= 0) {
           if (skip > 0) {
             skip--;
@@ -266,11 +316,7 @@ export class TriplesSearcher {
   /**
    * Iterate over all triples of a predicate, using the predicate index.
    */
-  protected async* searchPredicate(
-    index: TriplesIndex,
-    predicate: number,
-    options: ISearchOptions,
-  ): AsyncGenerator<ITripleIdBatch> {
+  protected* searchPredicate(index: TriplesIndex, predicate: number, options: ISearchOptions): SearchSteps {
     if (predicate > index.predicateBitmap.ones) {
       return;
     }
@@ -288,7 +334,10 @@ export class TriplesSearcher {
       const chunkEnd = Math.min(end, i + options.batchSize);
       const pins = new PinSet();
       try {
-        await wait(predicateArray.ensure(i, chunkEnd, pins));
+        const loading = predicateArray.ensure(i, chunkEnd, pins);
+        if (loading) {
+          yield loading;
+        }
 
         // Determine the Z ranges of this chunk, taking into account the offset
         ranges.length = 0;
@@ -307,12 +356,14 @@ export class TriplesSearcher {
         }
         const loads: Promise<void>[] = [];
         for (let r = 0; r < ranges.length; r += 3) {
-          const loading = arrayZ.ensure(ranges[r + 1], ranges[r + 2], pins);
-          if (loading) {
-            loads.push(loading);
+          const rangeLoading = arrayZ.ensure(ranges[r + 1], ranges[r + 2], pins);
+          if (rangeLoading) {
+            loads.push(rangeLoading);
           }
         }
-        await Promise.all(loads);
+        if (loads.length > 0) {
+          yield Promise.all(loads).then(() => {});
+        }
 
         for (let r = 0; r < ranges.length && remaining > 0; r += 3) {
           const subject = this.triples.subjectOfY(ranges[r]);
@@ -342,15 +393,22 @@ export class TriplesSearcher {
   /**
    * Iterate over all triples of an object, optionally with a given predicate, using the object index.
    */
-  protected async* searchObject(
+  protected* searchObject(
     index: TriplesIndex,
     predicate: number,
     object: number,
     options: ISearchOptions,
-  ): AsyncGenerator<ITripleIdBatch> {
+  ): SearchSteps {
     const { arrayY } = this.triples;
     const { objectArray } = index;
-    const [ from, to ] = await this.objectRange(index, object, predicate);
+    const rangePins = new PinSet();
+    let from: number;
+    let to: number;
+    try {
+      [ from, to ] = yield* this.objectRangeSteps(index, object, predicate, rangePins);
+    } finally {
+      rangePins.release();
+    }
     let i = from + options.offset;
     const end = Math.min(to, i + options.limit);
     if (i >= end) {
@@ -363,12 +421,18 @@ export class TriplesSearcher {
       const chunkEnd = Math.min(end, i + batchSize);
       const count = chunkEnd - i;
       const pins = new PinSet();
-      await wait(objectArray.ensure(i, chunkEnd, pins));
+      const loading = objectArray.ensure(i, chunkEnd, pins);
+      if (loading) {
+        yield loading;
+      }
       for (let j = 0; j < count; j++) {
         positions[j] = objectArray.get(i + j);
       }
       if (predicate === 0) {
-        await wait(arrayY.ensureIndexes(positions, 0, count, pins));
+        const loadingY = arrayY.ensureIndexes(positions, 0, count, pins);
+        if (loadingY) {
+          yield loadingY;
+        }
       }
       for (let j = 0; j < count; j++) {
         const y = positions[j];
@@ -387,7 +451,12 @@ export class TriplesSearcher {
    * Determine the range in the object index for the given object and optional predicate.
    * @return Start (inclusive) and end (exclusive) positions.
    */
-  protected async objectRange(index: TriplesIndex, object: number, predicate: number): Promise<[number, number]> {
+  protected* objectRangeSteps(
+    index: TriplesIndex,
+    object: number,
+    predicate: number,
+    pins: PinSet,
+  ): Steps<[number, number]> {
     if (object > index.objectBitmap.ones) {
       return [ 0, 0 ];
     }
@@ -396,35 +465,36 @@ export class TriplesSearcher {
     if (predicate === 0) {
       return [ from, to ];
     }
-    const pins = new PinSet();
-    try {
-      return [
-        await this.lowerBoundPredicate(index, from, to, predicate, pins),
-        await this.lowerBoundPredicate(index, from, to, predicate + 1, pins),
-      ];
-    } finally {
-      pins.release();
-    }
+    return [
+      yield* this.lowerBoundPredicate(index, from, to, predicate, pins),
+      yield* this.lowerBoundPredicate(index, from, to, predicate + 1, pins),
+    ];
   }
 
   /**
    * First position in the given object index range with a predicate that is not smaller than the given one.
    */
-  protected async lowerBoundPredicate(
+  protected* lowerBoundPredicate(
     index: TriplesIndex,
     from: number,
     to: number,
     predicate: number,
     pins: PinSet,
-  ): Promise<number> {
+  ): Steps<number> {
     const { arrayY } = this.triples;
     let low = from;
     let high = to;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
-      await wait(index.objectArray.ensure(mid, mid + 1, pins));
+      const loadingIndex = index.objectArray.ensure(mid, mid + 1, pins);
+      if (loadingIndex) {
+        yield loadingIndex;
+      }
       const y = index.objectArray.get(mid);
-      await wait(arrayY.ensure(y, y + 1, pins));
+      const loadingY = arrayY.ensure(y, y + 1, pins);
+      if (loadingY) {
+        yield loadingY;
+      }
       if (arrayY.get(y) < predicate) {
         low = mid + 1;
       } else {

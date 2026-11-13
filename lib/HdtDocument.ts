@@ -16,6 +16,8 @@ import { BitmapTriples } from './triples/BitmapTriples';
 import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import { TriplesSearcher } from './triples/TriplesSearcher';
+import type { Steps } from './util/Steps';
+import { runSteps } from './util/Steps';
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
@@ -344,9 +346,25 @@ export class HdtDocument {
     const direct = patterns.length === 1 && !repeated;
     let skip = direct ? 0 : options.offset ?? 0;
     let remaining = direct ? Number.POSITIVE_INFINITY : options.limit ?? Number.POSITIVE_INFINITY;
+    const searchOptions = {
+      offset: direct ? options.offset ?? 0 : 0,
+      limit: direct ? options.limit ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY,
+      batchSize: this.batchSize,
+    };
     for (const [ s, p, o ] of patterns) {
-      for await (const batch of this.searchTripleIds(s, p, o, direct ? options : {})) {
-        let quads = await this.materialize(batch);
+      for (const step of this.searcher.searchSteps(s, p, o, searchOptions)) {
+        if (step instanceof Promise) {
+          await step;
+          continue;
+        }
+        let quads: RDF.Quad[];
+        const materializing = this.materializeSteps(step);
+        let materialized = materializing.next();
+        while (!materialized.done) {
+          await materialized.value;
+          materialized = materializing.next();
+        }
+        quads = materialized.value;
         if (repeated) {
           quads = quads.filter(quad => HdtDocument.matchesRepeatedVariables(quad, subject, predicate, object));
         }
@@ -387,17 +405,34 @@ export class HdtDocument {
   /**
    * Convert a batch of triple ids into quads.
    */
-  public async materialize(batch: ITripleIdBatch): Promise<RDF.Quad[]> {
+  public materialize(batch: ITripleIdBatch): Promise<RDF.Quad[]> {
+    return runSteps(this.materializeSteps(batch));
+  }
+
+  /**
+   * Convert a batch of triple ids into quads, as steps that only yield when dictionary data must be loaded.
+   */
+  public* materializeSteps(batch: ITripleIdBatch): Steps<RDF.Quad[]> {
     const { subjects, predicates, objects, length } = batch;
-    const subjectTerms = await this.resolveTerms(subjects, length, TripleComponentRole.subject);
-    const predicateTerms = await this.resolveTerms(predicates, length, TripleComponentRole.predicate);
-    const objectTerms = await this.resolveTerms(objects, length, TripleComponentRole.object);
+    const pins = new PinSet();
+    try {
+      const subjectTerms = yield* this.resolveTerms(subjects, length, TripleComponentRole.subject, pins);
+      const predicateTerms = yield* this.resolveTerms(predicates, length, TripleComponentRole.predicate, pins);
+      const objectTerms = yield* this.resolveTerms(objects, length, TripleComponentRole.object, pins);
+      return this.createQuads(subjectTerms, predicateTerms, objectTerms, length);
+    } finally {
+      pins.release();
+    }
+  }
+
+  // Hot loops are kept out of generators, which V8 optimizes less well
+  protected createQuads(subjects: RDF.Term[], predicates: RDF.Term[], objects: RDF.Term[], length: number): RDF.Quad[] {
     const quads: RDF.Quad[] = [];
     for (let i = 0; i < length; i++) {
       quads.push(this.dataFactory.quad(
-        <RDF.Quad_Subject> subjectTerms[i],
-        <RDF.Quad_Predicate> predicateTerms[i],
-        <RDF.Quad_Object> objectTerms[i],
+        <RDF.Quad_Subject> subjects[i],
+        <RDF.Quad_Predicate> predicates[i],
+        <RDF.Quad_Object> objects[i],
         this.defaultGraph,
       ));
     }
@@ -407,9 +442,32 @@ export class HdtDocument {
   /**
    * Get the terms for the given ids, loading dictionary data for ids that are not cached.
    */
-  protected async resolveTerms(ids: ArrayLike<number>, length: number, role: TripleComponentRole): Promise<RDF.Term[]> {
+  protected* resolveTerms(
+    ids: ArrayLike<number>,
+    length: number,
+    role: TripleComponentRole,
+    pins: PinSet,
+  ): Steps<RDF.Term[]> {
     const terms: RDF.Term[] = [];
     const missing: number[] = [];
+    this.collectCachedTerms(ids, length, role, terms, missing);
+    if (missing.length > 0) {
+      const loading = this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins);
+      if (loading) {
+        yield loading;
+      }
+      this.fillTerms(ids, role, terms, missing);
+    }
+    return terms;
+  }
+
+  protected collectCachedTerms(
+    ids: ArrayLike<number>,
+    length: number,
+    role: TripleComponentRole,
+    terms: RDF.Term[],
+    missing: number[],
+  ): void {
     for (let i = 0; i < length; i++) {
       const term = this.cachedTerm(ids[i], role);
       if (!term) {
@@ -417,21 +475,12 @@ export class HdtDocument {
       }
       terms.push(term!);
     }
-    if (missing.length > 0) {
-      const pins = new PinSet();
-      try {
-        const loading = this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins);
-        if (loading) {
-          await loading;
-        }
-        for (const i of missing) {
-          terms[i] = this.term(ids[i], role);
-        }
-      } finally {
-        pins.release();
-      }
+  }
+
+  protected fillTerms(ids: ArrayLike<number>, role: TripleComponentRole, terms: RDF.Term[], missing: number[]): void {
+    for (const i of missing) {
+      terms[i] = this.term(ids[i], role);
     }
-    return terms;
   }
 
   /**
