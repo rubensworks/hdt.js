@@ -2,9 +2,9 @@ import type { PageCache } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { popcount32, selectInWord32 } from '../util/Bits';
-import { crc8 } from '../util/Crc';
+import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
-import { decodeVByte } from '../util/VByte';
+import { decodeVByte, encodeVByte } from '../util/VByte';
 
 // Rank directory: absolute counts per superblock, and counts per word relative to their superblock
 const WORDS_PER_SUPER = 2_048;
@@ -106,6 +106,19 @@ export class Bitmap {
     // Errors are handled by whoever awaits the bitmap
     bitmap.catch(() => {});
     return { bitmap, byteLength: header.headerLength + header.dataLength + 4 };
+  }
+
+  /**
+   * Serialize this bitmap in the format of HDT.
+   * @return Chunks of bytes, of which the data refers to the words of this bitmap.
+   */
+  public serialize(): Uint8Array[] {
+    const header = [ 1 ];
+    encodeVByte(this.bits, header);
+    header.push(crc8(new Uint8Array(header), 0, header.length));
+    const dataLength = this.bits === 0 ? 1 : Math.floor((this.bits - 1) / 8) + 1;
+    const data = new Uint8Array(this.words.buffer, this.words.byteOffset, dataLength);
+    return [ new Uint8Array(header), data, crc32cBytes(data) ];
   }
 
   /**

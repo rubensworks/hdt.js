@@ -139,6 +139,19 @@ This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
 With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 
+A generated index can be written to a file, so that it does not have to be generated again,
+and so that it can be published next to an HDT file for querying over HTTP:
+
+```typescript
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+await pipeline(Readable.from(document.serializeIndex()), createWriteStream('data.hdt.index.v1-1'));
+```
+
+In browsers, the index can for example be turned into a Blob via `new Blob(await Array.fromAsync(document.serializeIndex()))`.
+
 ### Options
 
 All methods to open HDT files accept the following options:

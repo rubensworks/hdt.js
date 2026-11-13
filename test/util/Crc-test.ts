@@ -1,4 +1,4 @@
-import { crc16, crc8 } from '../../lib/util/Crc';
+import { crc16, crc32c, crc32cBytes, crc8 } from '../../lib/util/Crc';
 
 const CHECK = new TextEncoder().encode('123456789');
 
@@ -15,5 +15,12 @@ describe('crc8', () => {
 describe('crc16', () => {
   it('computes CRC-16-ANSI', () => {
     expect(crc16(CHECK, 0, CHECK.length)).toBe(0xBB3D);
+  });
+});
+
+describe('crc32c', () => {
+  it('computes CRC-32C', () => {
+    expect(crc32c(CHECK, 0, CHECK.length)).toBe(0xE3069283);
+    expect(crc32cBytes(CHECK)).toEqual(new Uint8Array([ 0x83, 0x92, 0x06, 0xE3 ]));
   });
 });

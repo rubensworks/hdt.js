@@ -1,4 +1,8 @@
-import { ControlInformationType, parseControlInformation } from '../format/ControlInformation';
+import {
+  ControlInformationType,
+  parseControlInformation,
+  serializeControlInformation,
+} from '../format/ControlInformation';
 import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
@@ -7,6 +11,8 @@ import { LogArray } from '../structure/LogArray';
 import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
+
+const INDEX_FORMAT = '<http://purl.org/HDT/hdt#indexFoQ>';
 
 /**
  * Additional indexes for triple patterns with unbound subjects, compatible with hdt-cpp's `.hdt.index.v1-1` files.
@@ -33,6 +39,23 @@ export class TriplesIndex {
     this.predicateBitmap = predicateBitmap;
     this.predicateArray = predicateArray;
     this.predicateCount = predicateCount;
+  }
+
+  /**
+   * Serialize this index in the format of hdt-cpp's `.hdt.index.v1-1` files.
+   * @param numTriples The number of triples of the HDT file.
+   */
+  public async* serialize(numTriples: number): AsyncGenerator<Uint8Array> {
+    yield serializeControlInformation(ControlInformationType.index, INDEX_FORMAT, {
+      numTriples: String(numTriples),
+      // SPO
+      order: '1',
+    });
+    yield* this.objectBitmap.serialize();
+    yield* await this.objectArray.serialize();
+    yield* this.predicateBitmap.serialize();
+    yield* await this.predicateArray.serialize();
+    yield* await this.predicateCount.serialize();
   }
 
   /**
@@ -120,6 +143,10 @@ export class TriplesIndex {
         zEnd = bitmapZ.nextOne(zStart) + 1;
         predicateCounts[predicate - 1] += zEnd - zStart;
       }
+      let maxCount = 0;
+      for (const count of predicateCounts) {
+        maxCount = Math.max(maxCount, count);
+      }
 
       // Group Y positions by object, inserted in order of predicate and Y position
       let numObjects = 0;
@@ -147,7 +174,8 @@ export class TriplesIndex {
         LogArray.fromValues(objectPositions, yBits, residentCache),
         TriplesIndex.boundariesToBitmap(predicateEnds, numY),
         LogArray.fromValues(predicatePositions, yBits, residentCache),
-        LogArray.fromValues(predicateCounts, bitsFor(numZ), residentCache),
+        // Like hdt-cpp, counts use the bits of the largest count
+        LogArray.fromValues(predicateCounts, bitsFor(maxCount), residentCache),
       );
     } finally {
       pins.release();

@@ -31,3 +31,14 @@ export function decodeVByte(data: Uint8Array, position: number, result: IVByteRe
   result.position = position;
   return result;
 }
+
+/**
+ * Append an HDT VByte of the given value to the given bytes.
+ */
+export function encodeVByte(value: number, bytes: number[]): void {
+  while (value >= 128) {
+    bytes.push(value % 128);
+    value = Math.floor(value / 128);
+  }
+  bytes.push(value | 0x80);
+}

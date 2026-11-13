@@ -66,3 +66,28 @@ export function parseControlInformation(data: Uint8Array): IControlInformation {
   }
   return { type, format, properties, byteLength: crcPosition + 2 };
 }
+
+/**
+ * Serialize control information.
+ * @param type The type of section.
+ * @param format The format of the section.
+ * @param properties Properties, in the order in which they are serialized.
+ */
+export function serializeControlInformation(
+  type: ControlInformationType,
+  format: string,
+  properties: Record<string, string>,
+): Uint8Array {
+  const encoder = new TextEncoder();
+  const formatBytes = encoder.encode(format);
+  const propertyBytes = encoder.encode(Object.entries(properties).map(([ key, value ]) => `${key}=${value};`).join(''));
+  const data = new Uint8Array(4 + 1 + formatBytes.length + 1 + propertyBytes.length + 1 + 2);
+  data.set([ 0x24, 0x48, 0x44, 0x54, type ]);
+  data.set(formatBytes, 5);
+  data.set(propertyBytes, 6 + formatBytes.length);
+  const crcPosition = data.length - 2;
+  const crc = crc16(data, 0, crcPosition);
+  data[crcPosition] = crc & 0xFF;
+  data[crcPosition + 1] = crc >>> 8;
+  return data;
+}

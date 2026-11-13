@@ -1,5 +1,5 @@
 import { EndOfWindowError } from '../../lib/util/EndOfWindowError';
-import { decodeVByte } from '../../lib/util/VByte';
+import { decodeVByte, encodeVByte } from '../../lib/util/VByte';
 
 describe('decodeVByte', () => {
   it('decodes a single byte', () => {
@@ -17,5 +17,16 @@ describe('decodeVByte', () => {
 
   it('throws when the terminating byte is missing', () => {
     expect(() => decodeVByte(new Uint8Array([ 0x01 ]), 0, { value: 0, position: 0 })).toThrow(EndOfWindowError);
+  });
+});
+
+describe('encodeVByte', () => {
+  it('encodes values that decode to the same value', () => {
+    for (const value of [ 0, 5, 127, 128, 300, 2 ** 32, Number.MAX_SAFE_INTEGER ]) {
+      const bytes: number[] = [];
+      encodeVByte(value, bytes);
+      expect(decodeVByte(new Uint8Array(bytes), 0, { value: 0, position: 0 }))
+        .toEqual({ value, position: bytes.length });
+    }
   });
 });

@@ -2,11 +2,11 @@ import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
-import { crc8 } from '../util/Crc';
+import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
 import { runSteps } from '../util/Steps';
-import { decodeVByte } from '../util/VByte';
+import { decodeVByte, encodeVByte } from '../util/VByte';
 
 const TWO_POW_32 = 4_294_967_296;
 
@@ -97,6 +97,26 @@ export class LogArray {
       array: new LogArray(header.bits, header.length, region),
       byteLength: header.headerLength + header.dataLength + 4,
     };
+  }
+
+  /**
+   * Serialize this log array in the format of HDT, loading its values if needed.
+   * @return Chunks of bytes.
+   */
+  public async serialize(): Promise<Uint8Array[]> {
+    const header = [ 1, this.bits ];
+    encodeVByte(this.length, header);
+    header.push(crc8(new Uint8Array(header), 0, header.length));
+    const dataLength = Math.ceil((this.bits * this.length) / 8);
+    const pins = new PinSet();
+    try {
+      await this.region.ensure(0, dataLength, pins);
+      // Copied, since pages can be evicted afterwards
+      const data = new Uint8Array(this.region.bytes(0, dataLength));
+      return [ new Uint8Array(header), data, crc32cBytes(data) ];
+    } finally {
+      pins.release();
+    }
   }
 
   /**

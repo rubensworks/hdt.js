@@ -1,4 +1,8 @@
-import { ControlInformationType, parseControlInformation } from '../../lib/format/ControlInformation';
+import {
+  ControlInformationType,
+  parseControlInformation,
+  serializeControlInformation,
+} from '../../lib/format/ControlInformation';
 import { crc16 } from '../../lib/util/Crc';
 import { EndOfWindowError } from '../../lib/util/EndOfWindowError';
 import { readAsset } from '../util';
@@ -41,5 +45,13 @@ describe('parseControlInformation', () => {
     for (let length = 0; length < data.length; length++) {
       expect(() => parseControlInformation(data.subarray(0, length))).toThrow(EndOfWindowError);
     }
+  });
+});
+
+describe('serializeControlInformation', () => {
+  it('serializes control information that can be parsed', () => {
+    const data = serializeControlInformation(ControlInformationType.index, 'f', { numTriples: '12', order: '1' });
+    expect(data).toEqual(create(ControlInformationType.index, 'f', 'numTriples=12;order=1;'));
+    expect(parseControlInformation(data).properties).toEqual({ numTriples: '12', order: '1' });
   });
 });

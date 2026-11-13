@@ -363,6 +363,19 @@ export class HdtDocument {
   }
 
   /**
+   * Serialize the index in the format of hdt-cpp's `.hdt.index.v1-1` files, loading or generating it if needed.
+   * This allows an index that is generated in memory to be stored next to the HDT file.
+   * @return Chunks of bytes.
+   */
+  public async* serializeIndex(): AsyncGenerator<Uint8Array> {
+    const index = await this.getIndex();
+    if (!index) {
+      throw new Error('No index is available, and generating one is disabled');
+    }
+    yield* index.serialize(this.triples.numTriples);
+  }
+
+  /**
    * Get the index as steps, which only yield if data must be loaded.
    */
   public* indexSteps(): Steps<TriplesIndex | undefined> {

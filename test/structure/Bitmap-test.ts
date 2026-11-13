@@ -116,4 +116,11 @@ describe('Bitmap', () => {
     expect(bitmap.select1(4)).toBe(7);
     expect(bitmap.select1(6)).toBe(9);
   });
+
+  it('serializes an empty bitmap', () => {
+    const [ header, data, crc ] = Bitmap.fromOnes(0, []).serialize();
+    expect(parseBitmapHeader(header)).toEqual({ bits: 0, headerLength: 3, dataLength: 1 });
+    expect(data).toEqual(new Uint8Array([ 0 ]));
+    expect(crc).toHaveLength(4);
+  });
 });
