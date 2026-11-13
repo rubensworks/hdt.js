@@ -156,14 +156,11 @@ export class PfcSection {
   }
 
   private ensureBlocksText(blocks: number[], pins: PinSet): Promise<void> | undefined {
-    const loads: Promise<void>[] = [];
+    const ranges: number[] = [];
     for (const block of blocks) {
-      const loading = this.text.ensure(this.blocks.get(block), this.blocks.get(block + 1), pins);
-      if (loading) {
-        loads.push(loading);
-      }
+      ranges.push(this.blocks.get(block), this.blocks.get(block + 1));
     }
-    return loads.length > 0 ? Promise.all(loads).then(() => {}) : undefined;
+    return this.text.ensureRanges(ranges, pins);
   }
 
   /**

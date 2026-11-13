@@ -10,6 +10,12 @@ import { PinSet } from './PageCache';
 export const PAGE_OVERLAP = 8;
 
 /**
+ * Maximum number of bytes of unneeded pages in between needed pages that are read along with them,
+ * since one read is cheaper than two for sources such as HTTP.
+ */
+export const MAX_READ_GAP = 16_384;
+
+/**
  * A contiguous byte range of a source, loaded lazily in pages.
  * Page boundaries are relative to the region start, so pages are word-aligned to the region.
  */
@@ -78,7 +84,7 @@ export class PagedRegion {
     }
     const first = Math.floor(from / this.pageSize);
     const last = to > from ? Math.min(this.pages.length - 1, Math.floor((to - 1) / this.pageSize)) : first;
-    let missing = false;
+    let missing: number[] | undefined;
     for (let i = first; i <= last; i++) {
       const page = this.pages[i];
       if (page) {
@@ -86,63 +92,123 @@ export class PagedRegion {
           pins.pin(page);
         }
       } else {
-        missing = true;
+        (missing ??= []).push(i);
       }
     }
     if (!missing) {
       return undefined;
     }
-    if (this.source.readInto) {
-      this.loadImmediately(first, last, pins);
-      return undefined;
+    const needed: number[] = [];
+    for (let i = first; i <= last; i++) {
+      needed.push(i);
     }
-    return this.load(first, last, pins);
+    return this.loadMissing(missing, needed, pins);
   }
 
-  private loadImmediately(first: number, last: number, pins?: PinSet): void {
-    for (let i = first; i <= last; i++) {
-      if (!this.pages[i]) {
+  /**
+   * Make sure that all pages covering the given byte ranges are loaded,
+   * where nearby pages are read together.
+   * Returns undefined if no loading was needed.
+   * @param ranges Start (inclusive) and end (exclusive) bytes, as consecutive pairs.
+   * @param pins Optional pin set to keep the pages loaded until released.
+   */
+  public ensureRanges(ranges: number[], pins?: PinSet): Promise<void> | undefined {
+    if (this.resident) {
+      return undefined;
+    }
+    const missing: number[] = [];
+    const needed: number[] = [];
+    for (let r = 0; r < ranges.length; r += 2) {
+      const first = Math.floor(ranges[r] / this.pageSize);
+      const last = Math.min(this.pages.length - 1, Math.floor((ranges[r + 1] - 1) / this.pageSize));
+      for (let i = first; i <= last; i++) {
+        needed.push(i);
+        const page = this.pages[i];
+        if (page) {
+          if (pins) {
+            pins.pin(page);
+          }
+        } else {
+          missing.push(i);
+        }
+      }
+    }
+    if (missing.length === 0) {
+      return undefined;
+    }
+    // Ranges can share pages
+    return this.loadMissing([ ...new Set(missing) ].sort((a, b) => a - b), needed, pins);
+  }
+
+  /**
+   * Load the given missing pages.
+   * @param missing Missing pages in ascending order.
+   * @param needed All pages that must be loaded afterwards.
+   * @param pins Optional pin set.
+   */
+  private loadMissing(missing: number[], needed: number[], pins?: PinSet): Promise<void> | undefined {
+    if (this.source.readInto) {
+      for (const i of missing) {
         // Read directly into the page buffer
         const offset = i * this.pageSize;
         const length = Math.min(this.length, offset + this.pageSize + PAGE_OVERLAP) - offset;
         const bytes = PagedRegion.allocatePage(length);
-        this.source.readInto!(this.start + offset, bytes.subarray(0, length));
+        this.source.readInto(this.start + offset, bytes.subarray(0, length));
         this.addPage(i, bytes);
       }
+      this.finishLoadPages(needed, pins);
+      return undefined;
     }
-    this.finishLoad(first, last, pins);
+    return this.loadPages(missing, needed, pins);
   }
 
-  private async load(first: number, last: number, pins?: PinSet): Promise<void> {
+  private async loadPages(missing: number[], needed: number[], pins?: PinSet): Promise<void> {
     const waits: Promise<void>[] = [];
+    const maxGapPages = Math.floor(MAX_READ_GAP / this.pageSize);
     let runStart = -1;
-    for (let i = first; i <= last + 1; i++) {
-      const needed = i <= last && !this.pages[i];
-      if (needed && this.loading[i]) {
-        waits.push(this.loading[i]!);
-      }
-      const startsRun = needed && !this.loading[i];
-      if (startsRun && runStart < 0) {
+    let runEnd = -1;
+    for (const i of missing) {
+      const loading = this.loading[i];
+      if (loading) {
+        waits.push(loading);
+      } else if (runStart >= 0 && i - runEnd - 1 <= maxGapPages && this.canReadGap(runEnd + 1, i)) {
+        runEnd = i;
+      } else {
+        if (runStart >= 0) {
+          waits.push(this.loadRun(runStart, runEnd));
+        }
         runStart = i;
-      } else if (!startsRun && runStart >= 0) {
-        waits.push(this.loadRun(runStart, i - 1));
-        runStart = -1;
+        runEnd = i;
       }
+    }
+    if (runStart >= 0) {
+      waits.push(this.loadRun(runStart, runEnd));
     }
     await Promise.all(waits);
-    for (let i = first; i <= last; i++) {
-      if (!this.pages[i]) {
-        // Evicted while waiting, which can only happen with very small caches
-        return this.load(first, last, pins);
-      }
+    const evicted = needed.filter(i => !this.pages[i]);
+    if (evicted.length > 0) {
+      // Evicted while waiting, which can only happen with very small caches
+      return this.loadPages(evicted, needed, pins);
     }
-    this.finishLoad(first, last, pins);
+    this.finishLoadPages(needed, pins);
   }
 
-  private finishLoad(first: number, last: number, pins?: PinSet): void {
-    // Pages of this range must survive the eviction below, even if the caller does not pin them
+  /**
+   * If the given pages in between needed pages can be read along, which is only useful if they are not loaded yet.
+   */
+  private canReadGap(from: number, to: number): boolean {
+    for (let i = from; i < to; i++) {
+      if (this.pages[i] ?? this.loading[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private finishLoadPages(indexes: number[], pins?: PinSet): void {
+    // All loaded pages must survive the eviction below, even if the caller does not pin them
     const localPins = pins ?? new PinSet();
-    for (let i = first; i <= last; i++) {
+    for (const i of indexes) {
       const page = this.pages[i]!;
       this.cache.touch(page);
       localPins.pin(page);

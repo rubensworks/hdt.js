@@ -134,4 +134,60 @@ describe('PagedRegion', () => {
     await retry;
     expect(region.page(0)).toBeDefined();
   });
+
+  describe('ensureRanges', () => {
+    it('reads nearby pages together', async() => {
+      const source = createSource();
+      const region = new PagedRegion(source, new PageCache(1_000), 0, 100, 8);
+      const pins = new PinSet();
+      await region.ensureRanges([ 0, 1, 24, 25, 26, 27 ], pins);
+      expect(source.read.mock.calls).toEqual([[ 0, 40 ]]);
+      expect(region.bytes(24, 26)).toEqual(new Uint8Array([ 24, 25 ]));
+      expect(region.ensureRanges([ 8, 16 ])).toBeUndefined();
+      pins.release();
+    });
+
+    it('does not read loaded pages again', async() => {
+      const source = createSource();
+      const region = new PagedRegion(source, new PageCache(1_000), 0, 100, 8);
+      await region.ensure(8, 9);
+      await region.ensureRanges([ 0, 1, 24, 25 ]);
+      expect(source.read.mock.calls).toEqual([[ 8, 16 ], [ 0, 16 ], [ 24, 16 ]]);
+    });
+
+    it('waits for pages that are being loaded', async() => {
+      const source = createDeferredSource();
+      const region = new PagedRegion(source, new PageCache(1_000), 0, 100, 8);
+      const first = region.ensure(8, 9)!;
+      const second = region.ensureRanges([ 0, 1, 8, 9, 24, 25 ])!;
+      expect(source.pending.map(read => [ read.offset, read.length ])).toEqual([[ 8, 16 ], [ 0, 16 ], [ 24, 16 ]]);
+      for (const read of source.pending) {
+        read.resolve();
+      }
+      await first;
+      await second;
+      expect(region.bytes(0, 10)).toEqual(DATA.subarray(0, 10));
+      expect(region.bytes(24, 26)).toEqual(DATA.subarray(24, 26));
+    });
+
+    it('does not read far pages together', async() => {
+      const data = new Uint8Array(65_536);
+      const source = { ...createSource(), read: jest.fn(async(offset: number, length: number) =>
+        data.subarray(offset, offset + length)) };
+      const region = new PagedRegion(source, new PageCache(100_000), 0, data.length, 8);
+      await region.ensureRanges([ 0, 1, 40_000, 40_001 ]);
+      expect(source.read.mock.calls).toEqual([[ 0, 16 ], [ 40_000, 16 ]]);
+    });
+
+    it('reads pages synchronously if possible', () => {
+      const source = { ...createSource(), readInto: jest.fn((offset: number, target: Uint8Array) => {
+        target.set(DATA.subarray(offset, offset + target.length));
+        return target.length;
+      }) };
+      const region = new PagedRegion(source, new PageCache(1_000), 0, 100, 8);
+      expect(region.ensureRanges([ 0, 1, 2, 3, 24, 25 ])).toBeUndefined();
+      expect(source.readInto).toHaveBeenCalledTimes(2);
+      expect(region.bytes(24, 26)).toEqual(new Uint8Array([ 24, 25 ]));
+    });
+  });
 });

@@ -393,15 +393,13 @@ export class TriplesSearcher {
             skip = 0;
           }
         }
-        const loads: Promise<void>[] = [];
+        const zRanges: number[] = [];
         for (let r = 0; r < ranges.length; r += 3) {
-          const rangeLoading = arrayZ.ensure(ranges[r + 1], ranges[r + 2], pins);
-          if (rangeLoading) {
-            loads.push(rangeLoading);
-          }
+          zRanges.push(ranges[r + 1], ranges[r + 2]);
         }
-        if (loads.length > 0) {
-          yield Promise.all(loads).then(() => {});
+        const loadingZ = arrayZ.ensureRanges(zRanges, pins);
+        if (loadingZ) {
+          yield loadingZ;
         }
 
         for (let r = 0; r < ranges.length && remaining > 0; r += 3) {

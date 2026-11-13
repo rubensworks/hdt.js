@@ -57,10 +57,15 @@ export interface IHdtDocumentOptions {
    */
   eagerIndex?: boolean;
   /**
-   * Page size in bytes for lazily loaded data.
-   * Defaults to 256 KiB for files and blobs, and 64 KiB otherwise.
+   * Page size in bytes for lazily loaded triples and indexes.
+   * Defaults to 256 KiB for files and blobs, and 16 KiB otherwise.
    */
   pageSize?: number;
+  /**
+   * Page size in bytes for lazily loaded dictionary strings.
+   * Defaults to the given page size, or otherwise to the default page size, but at least 64 KiB.
+   */
+  dictionaryPageSize?: number;
   /**
    * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 128 MiB.
    */
@@ -206,9 +211,12 @@ export class HdtDocument {
    * @param options Options.
    */
   public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
-    const pageSize = options.pageSize ?? source.preferredPageSize ?? 65_536;
-    if (pageSize % 8 !== 0 || pageSize <= 0) {
-      throw new Error(`The page size must be a positive multiple of 8, got ${pageSize}`);
+    const pageSize = options.pageSize ?? source.preferredPageSize ?? 16_384;
+    const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
+    for (const size of [ pageSize, dictionaryPageSize ]) {
+      if (size % 8 !== 0 || size <= 0) {
+        throw new Error(`The page size must be a positive multiple of 8, got ${size}`);
+      }
     }
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ? residentCache : new PageCache(options.cacheSize ?? 134_217_728);
@@ -233,8 +241,13 @@ export class HdtDocument {
     position += headerLength;
 
     // Dictionary and triples
-    const { dictionary, byteLength } = await FourSectionDictionary
-      .read(reader, position, cache, residentCache, regionPageSize);
+    const { dictionary, byteLength } = await FourSectionDictionary.read(
+      reader,
+      position,
+      cache,
+      residentCache,
+      source.inMemory ? Number.POSITIVE_INFINITY : dictionaryPageSize,
+    );
     position += byteLength;
     const triples = await BitmapTriples.read(reader, position, residentCache, cache, regionPageSize);
 

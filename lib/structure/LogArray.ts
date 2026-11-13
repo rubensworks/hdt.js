@@ -156,14 +156,25 @@ export class LogArray {
     if (this.region.resident) {
       return undefined;
     }
-    const loads: Promise<void>[] = [];
+    const ranges: number[] = [];
     for (let i = from; i < to; i++) {
-      const loading = this.ensure(indexes[i], indexes[i] + 1, pins);
-      if (loading) {
-        loads.push(loading);
-      }
+      ranges.push(indexes[i], indexes[i] + 1);
     }
-    return loads.length > 0 ? Promise.all(loads).then(() => {}) : undefined;
+    return this.ensureRanges(ranges, pins);
+  }
+
+  /**
+   * Make sure that the values in the given ranges are loaded, where nearby values are read together.
+   * Returns undefined if nothing had to be loaded.
+   * @param ranges Start (inclusive) and end (exclusive) indexes, as consecutive pairs.
+   * @param pins Optional pin set to keep the values loaded until released.
+   */
+  public ensureRanges(ranges: number[], pins?: PinSet): Promise<void> | undefined {
+    const bytes: number[] = [];
+    for (let r = 0; r < ranges.length; r += 2) {
+      bytes.push(Math.floor((ranges[r] * this.bits) / 8), Math.floor(((ranges[r + 1] - 1) * this.bits) / 8) + 1);
+    }
+    return this.region.ensureRanges(bytes, pins);
   }
 
   /**
