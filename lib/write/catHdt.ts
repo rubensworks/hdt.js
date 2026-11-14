@@ -11,12 +11,14 @@ import type { Steps } from '../util/Steps';
 import { allSteps, loadSteps, runSteps } from '../util/Steps';
 import type { QuadSource } from './buildHdt';
 import { addQuad, buildHdt, consumeQuads } from './buildHdt';
+import type { IChunkStorage, ITemporaryFile } from './ChunkStorage';
 import { DictionaryBuilder } from './DictionaryBuilder';
 import { compareBytes, PfcCursor } from './PfcCursor';
 import { PfcWriter } from './PfcWriter';
+import { BitmapStream, LogArrayStream } from './StreamedParts';
 import type { IBitmapTriplesParts } from './TriplesBuilder';
 import { TriplesBuilder } from './TriplesBuilder';
-import type { IDictionaryWriters, IHdtHeaderOptions } from './writeHdt';
+import type { IDictionaryWriters, IHdtHeaderOptions, ISerializedTriples } from './writeHdt';
 import { writeHdt } from './writeHdt';
 
 /**
@@ -66,6 +68,11 @@ export interface ICatHdtOptions extends IHdtHeaderOptions {
    * Graphs are ignored.
    */
   insert?: QuadSource;
+  /**
+   * Storage for the parts of the result while merging, such as temporary files with `ChunkStorageFile`,
+   * so that memory does not grow with the size of the result. By default, they are kept in memory.
+   */
+  storage?: IChunkStorage;
 }
 
 /**
@@ -107,9 +114,24 @@ export async function* catHdt(
   for (const [ input, deleted ] of deletions.entries()) {
     usages.push(deleted ? await findUsage(inputs[input], deleted) : undefined);
   }
-  const dictionary = await mergeDictionaries(inputs, usages);
-  const parts = await mergeTriples(inputs, dictionary, deletions, usages);
-  yield* writeHdt(dictionary.writers, parts, options);
+  const files: ITemporaryFile[] = [];
+  const createFile = options.storage?.createFile;
+  const create = createFile ?
+    async(): Promise<ITemporaryFile> => {
+      const file = await createFile.call(options.storage);
+      files.push(file);
+      return file;
+    } :
+    undefined;
+  try {
+    const dictionary = await mergeDictionaries(inputs, usages, create);
+    const parts = await mergeTriples(inputs, dictionary, deletions, usages, create);
+    yield* writeHdt(dictionary.writers, parts, options);
+  } finally {
+    for (const file of files) {
+      await file.remove();
+    }
+  }
 }
 
 /**
@@ -310,12 +332,18 @@ async function findUsage(document: HdtDocument, deleted: Uint32Array): Promise<I
  * Merge the dictionaries of documents, in one pass over each of their sections.
  * @param documents The documents.
  * @param usages Per document, the terms that are still used, or undefined if all are.
+ * @param create Creates temporary files for the merged sections, or undefined to keep them in memory.
  */
 export async function mergeDictionaries(
   documents: HdtDocument[],
   usages: (IUsage | undefined)[],
+  create?: () => Promise<ITemporaryFile>,
 ): Promise<IMergedDictionary> {
-  const writers = <IDictionaryWriters> [ 0, 1, 2, 3 ].map(() => new PfcWriter());
+  const sections: PfcWriter[] = [];
+  for (let section = 0; section < 4; section++) {
+    sections.push(new PfcWriter(create ? { text: await create(), offsets: await create() } : undefined));
+  }
+  const writers = <IDictionaryWriters> sections;
   const total = documents.reduce((sum, { dictionary }) =>
     sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
   const createMap = (length: number): IdMap => createIdMap(length, total);
@@ -499,7 +527,8 @@ export async function mergeTriples(
   dictionary: IMergedDictionary,
   deletions: (Uint32Array | undefined)[],
   usages: (IUsage | undefined)[],
-): Promise<IBitmapTriplesParts> {
+  create?: () => Promise<ITemporaryFile>,
+): Promise<IBitmapTriplesParts | ISerializedTriples> {
   const { numShared } = dictionary;
   const heap = new Heap<ISubjectCursor>((left, right) => left.merged - right.merged);
   for (const [ input, document ] of documents.entries()) {
@@ -526,7 +555,14 @@ export async function mergeTriples(
   }
 
   const maxTriples = documents.reduce((sum, document) => sum + document.triples.numTriples, 0);
-  const output = new TriplesOutput(dictionary.numPredicates, numShared + dictionary.numObjects, maxTriples);
+  const output = new TriplesOutput(
+    dictionary.numPredicates,
+    numShared + dictionary.numObjects,
+    maxTriples,
+    create ?
+        { ys: await create(), zs: await create(), yEnds: await create(), zEnds: await create(), create } :
+      undefined,
+  );
   const group: ISubjectCursor[] = [];
   const pins = new PinSet();
   try {
@@ -607,6 +643,17 @@ function ensureSubject(triples: BitmapTriples, yFrom: number, yTo: number, pins:
 }
 
 /**
+ * Temporary files for the parts of merged triples, and to create more.
+ */
+export interface ITriplesFiles {
+  ys: ITemporaryFile;
+  zs: ITemporaryFile;
+  yEnds: ITemporaryFile;
+  zEnds: ITemporaryFile;
+  create: () => Promise<ITemporaryFile>;
+}
+
+/**
  * Collects merged triples per subject, and converts them into bitmap triples.
  */
 export class TriplesOutput {
@@ -618,22 +665,34 @@ export class TriplesOutput {
   private objects = new Float64Array(64);
   private keys = new Float64Array(64);
   private length = 0;
-  // Bitmap triples, which are compact while they grow
-  private readonly ys: LogArrayWriter;
-  private readonly zs: LogArrayWriter;
-  private readonly yEnds = new BitmapWriter();
-  private readonly zEnds = new BitmapWriter();
+  // Bitmap triples, which are compact while they grow, or written to temporary files
+  private readonly ys: LogArrayWriter | LogArrayStream;
+  private readonly zs: LogArrayWriter | LogArrayStream;
+  private readonly yEnds: BitmapWriter | BitmapStream;
+  private readonly zEnds: BitmapWriter | BitmapStream;
+  private readonly files: ITriplesFiles | undefined;
 
   /**
    * @param numPredicates The number of predicates.
    * @param numObjects The number of objects.
    * @param maxTriples The maximum number of triples.
+   * @param files Temporary files for the parts, or undefined to keep them in memory.
    */
-  public constructor(numPredicates: number, numObjects: number, maxTriples: number) {
+  public constructor(numPredicates: number, numObjects: number, maxTriples: number, files?: ITriplesFiles) {
     this.predicateBits = bitsFor(numPredicates);
+    this.files = files;
     // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
-    this.ys = new LogArrayWriter(this.predicateBits);
-    this.zs = new LogArrayWriter(bitsFor(maxTriples));
+    if (files) {
+      this.ys = new LogArrayStream(this.predicateBits, files.ys);
+      this.zs = new LogArrayStream(bitsFor(maxTriples), files.zs);
+      this.yEnds = new BitmapStream(files.yEnds);
+      this.zEnds = new BitmapStream(files.zEnds);
+    } else {
+      this.ys = new LogArrayWriter(this.predicateBits);
+      this.zs = new LogArrayWriter(bitsFor(maxTriples));
+      this.yEnds = new BitmapWriter();
+      this.zEnds = new BitmapWriter();
+    }
     this.objectRange = numObjects + 1;
     // Pairs of predicates and objects are sorted as single numbers if they fit
     this.packed = (numPredicates + 1) * this.objectRange < Number.MAX_SAFE_INTEGER;
@@ -751,7 +810,7 @@ export class TriplesOutput {
   /**
    * Convert the appended triples into bitmap triples, in the form of hdt-cpp.
    */
-  public build(): IBitmapTriplesParts {
+  public async build(): Promise<IBitmapTriplesParts | ISerializedTriples> {
     const numY = this.ys.length;
     const numZ = this.zs.length;
     // Like hdt-cpp, the bitmaps end with a one-bit, even without triples
@@ -759,8 +818,24 @@ export class TriplesOutput {
       this.yEnds.set(0);
       this.zEnds.set(0);
     }
+    if (this.files) {
+      let zs = <LogArrayStream> this.zs;
+      if (zs.bits !== bitsFor(numZ)) {
+        // Fewer triples remained than at most, after removing duplicates
+        zs = await zs.copy(bitsFor(numZ), await this.files.create());
+      }
+      return {
+        numTriples: numZ,
+        parts: [
+          (<BitmapStream> this.yEnds).part(Math.max(1, numY)),
+          (<BitmapStream> this.zEnds).part(Math.max(1, numZ)),
+          (<LogArrayStream> this.ys).part(),
+          zs.part(),
+        ],
+      };
+    }
     const cache = new PageCache(Number.POSITIVE_INFINITY);
-    let arrayZ = this.zs.build(cache);
+    let arrayZ = (<LogArrayWriter> this.zs).build(cache);
     if (arrayZ.bits !== bitsFor(numZ)) {
       // Fewer triples remained than at most, after removing duplicates
       const zs = new LogArrayWriter(bitsFor(numZ));
@@ -771,9 +846,9 @@ export class TriplesOutput {
     }
     return {
       numTriples: numZ,
-      bitmapY: this.yEnds.build(Math.max(1, numY)),
-      bitmapZ: this.zEnds.build(Math.max(1, numZ)),
-      arrayY: this.ys.build(cache),
+      bitmapY: (<BitmapWriter> this.yEnds).build(Math.max(1, numY)),
+      bitmapZ: (<BitmapWriter> this.zEnds).build(Math.max(1, numZ)),
+      arrayY: (<LogArrayWriter> this.ys).build(cache),
       arrayZ,
     };
   }

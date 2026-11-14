@@ -2,6 +2,8 @@ import { DICTIONARY_FOUR } from '../dictionary/FourSectionDictionary';
 import { ControlInformationType, serializeControlInformation } from '../format/ControlInformation';
 import { TRIPLES_BITMAP } from '../triples/BitmapTriples';
 import type { PfcWriter } from './PfcWriter';
+import type { IHdtPart } from './StreamedParts';
+import { memoryPart } from './StreamedParts';
 import type { IBitmapTriplesParts } from './TriplesBuilder';
 
 const HDT_V1 = '<http://purl.org/HDT/hdt#HDTv1>';
@@ -27,37 +29,48 @@ export interface IHdtHeaderOptions {
 export type IDictionaryWriters = [ PfcWriter, PfcWriter, PfcWriter, PfcWriter ];
 
 /**
+ * Bitmap triples of which the parts are serialized, in the order of bitmap Y, bitmap Z, array Y, and array Z.
+ */
+export interface ISerializedTriples {
+  numTriples: number;
+  parts: IHdtPart[];
+}
+
+/**
  * Serialize an HDT file from its dictionary sections and triples.
+ * Parts that are written to temporary files are read once the header, which includes the size of the file, is written.
  * @param sections The dictionary sections.
- * @param parts The triples.
+ * @param triples The triples, or their serialized parts.
  * @param options Options.
  * @return Chunks of bytes.
  */
 export async function* writeHdt(
   sections: IDictionaryWriters,
-  parts: IBitmapTriplesParts,
+  triples: IBitmapTriplesParts | ISerializedTriples,
   options: IHdtHeaderOptions,
 ): AsyncGenerator<Uint8Array> {
   const [ shared, subjects, predicates, objects ] = sections;
   let sizeStrings = 0;
-  const dictionaryChunks: Uint8Array[] = [];
+  const parts: IHdtPart[] = [];
   for (const section of sections) {
     sizeStrings += section.sizeStrings;
-    dictionaryChunks.push(...await section.serialize());
+    parts.push(await section.serialize());
   }
-  dictionaryChunks.unshift(serializeControlInformation(ControlInformationType.dictionary, DICTIONARY_FOUR, {
+  parts.unshift(memoryPart([ serializeControlInformation(ControlInformationType.dictionary, DICTIONARY_FOUR, {
     mapping: '1',
     sizeStrings: String(sizeStrings),
-  }));
-  const triplesChunks = await serializeBitmapTriples(parts);
+  }) ]));
+  const triplesHeader = serializeControlInformation(ControlInformationType.triples, TRIPLES_BITMAP, { order: '1' });
+  parts.push(memoryPart([ triplesHeader ]));
+  parts.push(...'parts' in triples ? triples.parts : [ memoryPart(await serializeBitmapTriples(triples)) ]);
   const global = serializeControlInformation(ControlInformationType.global, HDT_V1, {});
 
   // The header contains the size of the whole file, including itself
-  const otherSize = [ global, ...dictionaryChunks, ...triplesChunks ].reduce((size, chunk) => size + chunk.length, 0);
+  const otherSize = parts.reduce((size, part) => size + part.length, global.length);
   const statistics: IHeaderStatistics = {
     baseIri: options.baseIri ?? 'file://dataset.hdt',
     issued: options.issued ?? new Date(),
-    numTriples: parts.numTriples,
+    numTriples: triples.numTriples,
     numPredicates: predicates.numStrings,
     numSubjects: shared.numStrings + subjects.numStrings,
     numObjects: shared.numStrings + objects.numStrings,
@@ -76,13 +89,13 @@ export async function* writeHdt(
   }
   yield global;
   yield* header;
-  yield* dictionaryChunks;
-  yield* triplesChunks;
+  for (const part of parts) {
+    yield* part.chunks();
+  }
 }
 
 async function serializeBitmapTriples(parts: IBitmapTriplesParts): Promise<Uint8Array[]> {
   return [
-    serializeControlInformation(ControlInformationType.triples, TRIPLES_BITMAP, { order: '1' }),
     ...parts.bitmapY.serialize(),
     ...parts.bitmapZ.serialize(),
     ...await parts.arrayY.serialize(),

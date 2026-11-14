@@ -10,9 +10,31 @@ export interface IChunkStorage {
    */
   store: (bytes: AsyncIterable<Uint8Array>) => Promise<IStoredChunk>;
   /**
+   * Create a temporary file for parts of HDT files, if supported.
+   */
+  createFile?: () => Promise<ITemporaryFile>;
+  /**
    * Release all resources, after which no chunks remain.
    */
   close: () => Promise<void>;
+}
+
+/**
+ * A temporary file to which bytes are appended, and which is read once it is complete.
+ */
+export interface ITemporaryFile {
+  /**
+   * Append bytes, which may be reused afterwards.
+   */
+  append: (bytes: Uint8Array) => void;
+  /**
+   * Read the appended bytes, in chunks that are not reused.
+   */
+  read: () => AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+  /**
+   * Remove the file.
+   */
+  remove: () => Promise<void>;
 }
 
 /**
@@ -44,6 +66,17 @@ export class ChunkStorageMemory implements IChunkStorage {
       open: options => HdtDocument.fromBlob(blob!, options),
       remove: async() => {
         blob = undefined;
+      },
+    };
+  }
+
+  public async createFile(): Promise<ITemporaryFile> {
+    let parts: Uint8Array[] = [];
+    return {
+      append: bytes => parts.push(new Uint8Array(bytes)),
+      read: () => parts,
+      remove: async() => {
+        parts = [];
       },
     };
   }

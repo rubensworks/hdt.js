@@ -238,6 +238,8 @@ Beyond it, the collected triples are written to a chunk, and all chunks are merg
 The result is the same either way.
 Chunks are temporary files in Node.js, and are kept in memory otherwise,
 or can be stored elsewhere via `chunkStorage`.
+Merges write the parts of their result to the same storage until it is complete,
+so that the memory of the final merge does not grow with the size of the result.
 For example, 11M triples of WatDiv take 43 s and 0.9 GiB at once,
 and 58 s within a budget of 64 MiB, which also succeeds with a heap of 256 MiB.
 
@@ -255,7 +257,8 @@ await pipeline(Readable.from(catHdt(documents)), createWriteStream('merged.hdt')
 Documents can come from any source, such as files, Blobs, or HTTP, and are read once from start to end.
 Equal terms are merged, including blank nodes with the same label,
 so blank nodes of different files must have different labels to stay apart.
-The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv.
+The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv,
+unless a `storage` is given, such as `new ChunkStorageFile()` in Node.js, to which its parts are written meanwhile.
 
 Quads can be deleted and inserted while merging, which is how a single HDT file can be updated:
 

@@ -118,7 +118,7 @@ async function* mergeChunks(
       const group = level.slice(i, i + factor);
       if (group.length > 1) {
         const documents = await open(group);
-        const merged = await storage.store(catHdt(documents, {}));
+        const merged = await storage.store(catHdt(documents, { storage }));
         await release(group, documents);
         chunks.push(merged);
       }
@@ -127,7 +127,7 @@ async function* mergeChunks(
   const group = [ ...chunks ];
   const documents = await open(group);
   try {
-    yield* catHdt(documents, options);
+    yield* catHdt(documents, { ...options, storage });
   } finally {
     await release(group, documents);
   }
