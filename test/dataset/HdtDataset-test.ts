@@ -24,7 +24,14 @@ const compaction = (<any> HdtDataset.prototype).compaction;
 afterEach(async() => {
   for (const dataset of compacting) {
     // Compactions that a failed test paused are not waited for
-    await Promise.race([ dataset.idle().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1_000)) ]);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      dataset.idle().catch(() => {}),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, 1_000);
+      }),
+    ]);
+    clearTimeout(timer);
   }
   compacting.clear();
 });
