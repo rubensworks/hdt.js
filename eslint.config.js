@@ -2,7 +2,7 @@ const config = require('@rubensworks/eslint-config');
 
 module.exports = config([
   {
-    ignores: [ 'test/assets/**' ],
+    ignores: [ 'test/assets/**', 'test/browser/dist/**' ],
   },
   {
     files: [ '**/*.ts' ],
@@ -19,9 +19,16 @@ module.exports = config([
     },
   },
   {
-    files: [ 'test/**/*.ts', 'perf/**/*.ts' ],
+    files: [ 'test/**/*.ts', 'perf/**/*.ts', 'test/browser/bundle.js' ],
     rules: {
       'import/no-nodejs-modules': 'off',
+    },
+  },
+  {
+    // The package only resolves once bundle.js extracts it, which changes the expected order of imports
+    files: [ 'test/browser/index.js' ],
+    rules: {
+      'import/order': 'off',
     },
   },
 ]);

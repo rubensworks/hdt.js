@@ -20,3 +20,5 @@ yarn-error.log
 coverage
 documentation
 .eslintcache
+!/test/browser/*.js
+/test/browser/dist
