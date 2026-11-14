@@ -467,8 +467,9 @@ Compressed (`.hdt.gz`) files must be decompressed first.
 
 Merging HDT files loads the triples completely into memory,
 so it is not yet possible for files with more triples than fit in memory.
-Generating an index keeps the index in memory while reading the triples in chunks,
-so that it needs about the size of the index, the predicates of the triples, and at most 1 GiB to sort.
+Generating an index keeps the index in memory, and reads the triples in chunks.
+Besides the index, it needs the predicates of the triples, a position per object, and at most 1 GiB to sort,
+which for the 1.25 billion triples of WDBench, with an index of 8 GB, peaks at 12 GB.
 
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results,
