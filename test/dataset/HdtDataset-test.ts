@@ -242,7 +242,7 @@ describe('HdtDataset', () => {
     isolation: string,
     mode: string,
   ): Promise<void> {
-    const script = join(__dirname, 'concurrentWriter.js');
+    const script = join(__dirname, 'concurrent-writer.cjs');
     await Promise.all(Array.from({ length: writers }, (value, id) => new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, [ script, dir, String(id), String(count), isolation, mode ], {
         stdio: [ 'ignore', 'ignore', 'inherit' ],
@@ -283,7 +283,7 @@ describe('HdtDataset', () => {
     const dir = directory();
     const dataset = await HdtDataset.create(dir, [ quad(0, 0) ]);
     await dataset.close();
-    const script = join(__dirname, 'crashingWriter.js');
+    const script = join(__dirname, 'crashing-writer.cjs');
     for (let round = 0; round < 4; round++) {
       const child = spawn(process.execPath, [ script, dir, String(round) ], { stdio: [ 'ignore', 'pipe', 'inherit' ]});
       // Kill the writer once it has committed some updates, at a moment in between
