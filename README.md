@@ -202,6 +202,15 @@ Entries that do not match the bitmaps, for example because the HDT file was repl
 in which case those bitmaps are read once when opening, as without a rank directory.
 `serializeIndexRanks` requires the index to be read from a file or URL, not generated.
 
+For files on servers that you can not write to, rank directories can be kept locally,
+and passed as the `ranks` and `indexRanks` options, such as `new ByteSourceFile('lod-a-lot.hdt.ranks')`.
+For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
+with 28 billion triples in 325.7 GB and an index of 236 GB,
+reads 6.6 GB of bitmaps in about 3 minutes, and so does loading its index,
+of which the rank directories are 3.2 MB each.
+With them, opening takes 2 to 3 seconds, and triple patterns with an empty cache take 1.5 to 13 seconds,
+for example 4 seconds for the first 100 of the 14,989 triples about `dbr:Amsterdam`.
+
 ### Writing HDT files
 
 HDT files can be created from any [stream of RDF/JS quads](https://rdf.js.org/stream-spec/), or any (async) iterable of quads.
