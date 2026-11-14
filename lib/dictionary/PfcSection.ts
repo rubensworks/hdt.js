@@ -84,6 +84,8 @@ export class PfcSection {
   public readonly numBlocks: number;
   public readonly blocks: LogArray;
   public readonly text: PagedRegion;
+  // Length of the prefix that the last string compared by `compareFrom` shares with the key
+  private comparedPrefix = 0;
 
   private readonly decoder = new TextDecoder();
   private scratch = allocateBytes(256);
@@ -424,17 +426,23 @@ export class PfcSection {
     let low = 0;
     let high = this.numBlocks - 1;
     let candidate = -1;
+    // Lengths of the prefixes that the key shares with the strings at both bounds,
+    // of which the shortest is shared by all strings in between, so that it does not have to be compared
+    let lowPrefix = 0;
+    let highPrefix = 0;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      const cmp = this.compareBlockSynchronously(mid, key);
+      const cmp = this.compareBlockSynchronously(mid, key, Math.min(lowPrefix, highPrefix));
       if (cmp === 0) {
         return [ mid, true ];
       }
       if (cmp < 0) {
         candidate = mid;
         low = mid + 1;
+        lowPrefix = this.comparedPrefix;
       } else {
         high = mid - 1;
+        highPrefix = this.comparedPrefix;
       }
     }
     if (candidate >= 0) {
@@ -446,14 +454,16 @@ export class PfcSection {
 
   /**
    * Compare the first string of a block with the given key, loading its data synchronously if needed.
+   * @param block The block.
+   * @param key The encoded key.
+   * @param skip Length of a prefix that the string is known to share with the key.
    */
-  private compareBlockSynchronously(block: number, key: Uint8Array): number {
+  private compareBlockSynchronously(block: number, key: Uint8Array, skip: number): number {
     const { blocks, text } = this;
-    if (!blocks.region.resident) {
-      loadedSynchronously(blocks.ensure(block, block + 2));
+    if (!blocks.isLoaded(block)) {
+      loadedSynchronously(blocks.ensure(block, block + 1));
     }
     const start = blocks.get(block);
-    const end = blocks.get(block + 1);
     const pageIndex = Math.floor(start / text.pageSize);
     if (!text.pages[pageIndex]) {
       loadedSynchronously(text.ensure(start, start + 1));
@@ -462,10 +472,31 @@ export class PfcSection {
     // At most the length of the key and a terminator are compared, which must be in the data of the page,
     // which can be followed by padding
     if (offset + key.length < text.pageSize + PAGE_OVERLAP) {
-      return compareNullTerminated(text.pages[pageIndex]!.bytes, offset, key);
+      return this.compareFrom(text.pages[pageIndex]!.bytes, offset, key, skip);
     }
+    // The string can continue on the next page, up to the end of the block
+    loadedSynchronously(blocks.ensure(block, block + 2));
+    const end = blocks.get(block + 1);
     loadedSynchronously(text.ensure(start, end));
-    return compareNullTerminated(text.bytes(start, end), 0, key);
+    return this.compareFrom(text.bytes(start, end), 0, key, skip);
+  }
+
+  /**
+   * Compare a null-terminated string with a key from the given position on,
+   * and keep the length of the prefix they share in `comparedPrefix`.
+   */
+  private compareFrom(data: Uint8Array, position: number, key: Uint8Array, from: number): number {
+    for (let i = from; ; i++) {
+      const byte = data[position + i];
+      if (i === key.length) {
+        this.comparedPrefix = i;
+        return byte === 0 ? 0 : 1;
+      }
+      if (byte !== key[i]) {
+        this.comparedPrefix = i;
+        return byte - key[i];
+      }
+    }
   }
 
   /**

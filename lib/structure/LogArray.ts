@@ -155,6 +155,17 @@ export class LogArray {
    * @param to Last index (exclusive).
    * @param pins Optional pin set.
    */
+  /**
+   * If the value at the given index can be read with `get`.
+   */
+  public isLoaded(index: number): boolean {
+    if (this.region.resident) {
+      return true;
+    }
+    const bit = index * this.bits;
+    return this.region.pages[Math.floor((bit - (bit & 31)) / 32 / this.wordsPerPage)] !== undefined;
+  }
+
   public ensure(from: number, to: number, pins?: PinSet): Promise<void> | undefined {
     if (to <= from) {
       return undefined;
