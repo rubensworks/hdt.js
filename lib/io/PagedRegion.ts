@@ -73,6 +73,21 @@ export class PagedRegion {
   }
 
   /**
+   * If all pages covering the given byte range (relative to the region) are loaded.
+   * @param from Start byte (inclusive).
+   * @param to End byte (exclusive), after the start byte.
+   */
+  public isLoaded(from: number, to: number): boolean {
+    const last = Math.floor((to - 1) / this.pageSize);
+    for (let i = Math.floor(from / this.pageSize); i <= last; i++) {
+      if (!this.pages[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Make sure that all pages covering the given byte range (relative to the region) are loaded.
    * Returns undefined if no loading was needed.
    * @param from Start byte (inclusive).

@@ -70,6 +70,15 @@ describe('PagedRegion', () => {
     expect(region.pages.map(Boolean)).toEqual([ false, true, false, false, false ]);
   });
 
+  it('tells if ranges are loaded', async() => {
+    const region = new PagedRegion(createSource(), new PageCache(1_000), 0, 80, 16);
+    await region.ensure(16, 48);
+    expect(region.isLoaded(16, 48)).toBe(true);
+    expect(region.isLoaded(20, 21)).toBe(true);
+    expect(region.isLoaded(10, 20)).toBe(false);
+    expect(region.isLoaded(40, 49)).toBe(false);
+  });
+
   it('copies bytes across pages', async() => {
     const region = new PagedRegion(createSource(), new PageCache(1_000), 0, 100, 16);
     await region.ensure(0, 100);

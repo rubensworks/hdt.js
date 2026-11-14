@@ -84,6 +84,11 @@ export class PfcSection {
   public readonly numBlocks: number;
   public readonly blocks: LogArray;
   public readonly text: PagedRegion;
+  /**
+   * If missing data is loaded synchronously, such as from local files,
+   * so that searches never wait, and strings can be extracted without loading their blocks first.
+   */
+  public readonly synchronous: boolean;
   // Length of the prefix that the last string compared by `compareFrom` shares with the key
   private comparedPrefix = 0;
 
@@ -104,13 +109,7 @@ export class PfcSection {
     this.numBlocks = Math.max(0, blocks.length - 1);
     this.blocks = blocks;
     this.text = text;
-  }
-
-  /**
-   * If missing data is loaded synchronously, such as from local files, so that searches never wait.
-   */
-  public get synchronous(): boolean {
-    return this.text.source.readInto !== undefined;
+    this.synchronous = text.source.readInto !== undefined;
   }
 
   /**
@@ -207,7 +206,7 @@ export class PfcSection {
   }
 
   /**
-   * Get the string with the given 1-based id, of which the block must be loaded.
+   * Get the string with the given 1-based id, of which the block must be loaded, unless data loads synchronously.
    */
   public extract(id: number): string {
     if (!(id >= 1 && id <= this.numStrings)) {
@@ -216,7 +215,16 @@ export class PfcSection {
     const block = Math.floor((id - 1) / this.blockSize);
     const index = id - 1 - (block * this.blockSize);
     if (block !== this.cursorBlock || index < this.cursorIndex) {
-      const data = this.text.bytes(this.blocks.get(block), this.blocks.get(block + 1));
+      const { blocks, text } = this;
+      if (this.synchronous && !(blocks.isLoaded(block) && blocks.isLoaded(block + 1))) {
+        loadedSynchronously(blocks.ensure(block, block + 2));
+      }
+      const start = blocks.get(block);
+      const end = blocks.get(block + 1);
+      if (this.synchronous && !text.isLoaded(start, end)) {
+        loadedSynchronously(text.ensure(start, end));
+      }
+      const data = text.bytes(start, end);
       this.cursorData = data;
       this.cursorBlock = block;
       this.cursorIndex = 0;

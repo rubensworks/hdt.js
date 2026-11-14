@@ -119,7 +119,8 @@ export class FourSectionDictionary {
     role: TripleComponentRole,
     pins?: PinSet,
   ): Promise<void> | undefined {
-    if (this.isResident(role)) {
+    // Strings are extracted directly if data loads synchronously
+    if (this.isResident(role) || this.shared.synchronous) {
       return undefined;
     }
     const blocks = new Map<PfcSection, Set<number>>();
@@ -147,6 +148,9 @@ export class FourSectionDictionary {
    * Returns undefined if nothing had to be loaded.
    */
   public ensureId(id: number, role: TripleComponentRole): Promise<void> | undefined {
+    if (this.shared.synchronous) {
+      return undefined;
+    }
     const [ section, localId ] = this.section(id, role);
     return section.ensureBlocks([ section.blockOf(localId) ]);
   }
@@ -163,7 +167,7 @@ export class FourSectionDictionary {
   }
 
   /**
-   * Get the string for the given id, which must be loaded via `ensureIds`.
+   * Get the string for the given id, which must be loaded via `ensureIds`, unless data loads synchronously.
    */
   public idToString(id: number, role: TripleComponentRole): string {
     const [ section, localId ] = this.section(id, role);
