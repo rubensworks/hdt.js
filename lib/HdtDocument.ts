@@ -303,10 +303,13 @@ export class HdtDocument {
     this.base = base;
     this.deletions = deletions && deletions.count > 0 ? deletions : undefined;
     this.predicateTerms = base ? base.predicateTerms : [];
-    this.subjectTermKeys = base ? base.subjectTermKeys : new Float64Array(TERM_CACHE_SIZE).fill(-1);
-    this.subjectTerms = base ? base.subjectTerms : Array.from({ length: TERM_CACHE_SIZE });
-    this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(TERM_CACHE_SIZE).fill(-1);
-    this.objectTerms = base ? base.objectTerms : Array.from({ length: TERM_CACHE_SIZE });
+    // Caches of small documents have a slot per id, since documents are opened often, such as segments of datasets
+    const subjectSlots = cacheSlots(args.dictionary.numSubjects);
+    const objectSlots = cacheSlots(args.dictionary.numObjects);
+    this.subjectTermKeys = base ? base.subjectTermKeys : new Float64Array(subjectSlots).fill(-1);
+    this.subjectTerms = base ? base.subjectTerms : Array.from({ length: subjectSlots });
+    this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(objectSlots).fill(-1);
+    this.objectTerms = base ? base.objectTerms : Array.from({ length: objectSlots });
     this.hasBlankNodes = base?.hasBlankNodes;
     this.source = args.source;
     this.header = args.header;
@@ -1301,10 +1304,11 @@ export class HdtDocument {
     if (role === TripleComponentRole.predicate) {
       return this.predicateTerms[id];
     }
-    const slot = id % TERM_CACHE_SIZE;
     if (role === TripleComponentRole.subject) {
+      const slot = slotOf(id, this.subjectTermKeys);
       return this.subjectTermKeys[slot] === id ? this.subjectTerms[slot] : undefined;
     }
+    const slot = slotOf(id, this.objectTermKeys);
     return this.objectTermKeys[slot] === id ? this.objectTerms[slot] : undefined;
   }
 
@@ -1315,15 +1319,14 @@ export class HdtDocument {
     const term = this.converter.stringToTerm(this.dictionary.idToString(id, role));
     if (role === TripleComponentRole.predicate) {
       this.predicateTerms[id] = term;
+    } else if (role === TripleComponentRole.subject) {
+      const slot = slotOf(id, this.subjectTermKeys);
+      this.subjectTermKeys[slot] = id;
+      this.subjectTerms[slot] = term;
     } else {
-      const slot = id % TERM_CACHE_SIZE;
-      if (role === TripleComponentRole.subject) {
-        this.subjectTermKeys[slot] = id;
-        this.subjectTerms[slot] = term;
-      } else {
-        this.objectTermKeys[slot] = id;
-        this.objectTerms[slot] = term;
-      }
+      const slot = slotOf(id, this.objectTermKeys);
+      this.objectTermKeys[slot] = id;
+      this.objectTerms[slot] = term;
     }
     return term;
   }
@@ -1875,6 +1878,21 @@ async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise
     crc: await readCrc(source, location),
     superRanks: bitmap.superRanks,
   };
+}
+
+/**
+ * The number of slots of a cache of terms of the given number of ids, which is a power of two.
+ */
+function cacheSlots(ids: number): number {
+  return Math.min(TERM_CACHE_SIZE, 2 ** Math.ceil(Math.log2(ids + 1)));
+}
+
+/**
+ * The slot of an id in a cache of terms, of which the number of slots is a power of two.
+ */
+function slotOf(id: number, keys: Float64Array): number {
+  // Ids are below 2^53, of which the low 32 bits are kept by bitwise operations
+  return id & (keys.length - 1);
 }
 
 /**
