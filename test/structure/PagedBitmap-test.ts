@@ -104,6 +104,35 @@ describe('PagedBitmap', () => {
     }
   });
 
+  it('scans asynchronous sources with multiple reads at once', async() => {
+    // One bit per byte, so that each superblock of 8,192 bytes has 8,192 ones
+    const bytes = new Uint8Array((10 * 1_048_576) + 100).fill(1);
+    let reading = 0;
+    let maximum = 0;
+    const delayed: IByteSource = {
+      ...source(bytes, false),
+      async read(offset, length) {
+        maximum = Math.max(maximum, ++reading);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        reading--;
+        return bytes.subarray(offset, offset + length);
+      },
+    };
+    const superRanks = await PagedBitmap.scan(delayed, 0, bytes.length * 8);
+    expect(superRanks).toHaveLength(Math.ceil(bytes.length / 8_192) + 1);
+    expect([ ...superRanks ].every((ones, i) => ones === Math.min(i * 8_192, bytes.length))).toBe(true);
+    expect(maximum).toBe(8);
+  });
+
+  it('rejects scans of which a read fails', async() => {
+    const bytes = new Uint8Array(3 * 1_048_576);
+    const failing: IByteSource = {
+      ...source(bytes, false),
+      read: async offset => offset > 0 ? Promise.reject(new Error('failed read')) : bytes.subarray(0, 1_048_576),
+    };
+    await expect(PagedBitmap.scan(failing, 0, bytes.length * 8)).rejects.toThrow('failed read');
+  });
+
   describe.each([[ 'synchronous', true ], [ 'asynchronous', false ]])('over a %s source', (_name, synchronous) => {
     it.each([
       [ 0, 0.5 ],

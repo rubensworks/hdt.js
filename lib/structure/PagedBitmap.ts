@@ -13,6 +13,8 @@ const WORDS_PER_SUPER = 2_048;
 const SUPER_BYTES = WORDS_PER_SUPER * 4;
 // Bytes read at once when computing a rank directory
 const SCAN_BYTES = SUPER_BYTES * 128;
+// Chunks that are read at once from asynchronous sources, such as over HTTP, so that latency does not add up
+const SCAN_AHEAD = 8;
 // Words that are scanned for the next one before it is selected via the rank directory instead
 const SCAN_WORDS = 16;
 
@@ -77,12 +79,20 @@ export class PagedBitmap implements IBitmap {
     const words = new Uint32Array(buffer.buffer, buffer.byteOffset, (SCAN_BYTES + 8) / 4);
     let total = 0;
     let superblock = 0;
+    const reads: Promise<Uint8Array>[] = [];
+    let next = 0;
     for (let offset = 0; offset < length; offset += SCAN_BYTES) {
       const size = Math.min(SCAN_BYTES, length - offset);
       if (source.readInto) {
         source.readInto(start + offset, buffer.subarray(0, size));
       } else {
-        buffer.set(await source.read(start + offset, size));
+        for (; next < length && reads.length < SCAN_AHEAD; next += SCAN_BYTES) {
+          const read = source.read(start + next, Math.min(SCAN_BYTES, length - next));
+          // A failed read is thrown once it is awaited
+          read.catch(() => {});
+          reads.push(read);
+        }
+        buffer.set(await reads.shift()!);
       }
       // Bytes after the data belong to its CRC
       buffer.fill(0, size, size + 8);
