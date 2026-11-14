@@ -13,6 +13,7 @@ export * from './lib/io/WindowReader';
 export * from './lib/structure/Bitmap';
 export * from './lib/structure/LogArray';
 export * from './lib/triples/BitmapTriples';
+export * from './lib/triples/TripleDeletions';
 export * from './lib/triples/TripleIdBatch';
 export * from './lib/triples/TriplesIndex';
 export * from './lib/triples/TriplesSearcher';

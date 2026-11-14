@@ -91,9 +91,12 @@ export async function* catHdt(
   options: ICatHdtOptions = {},
 ): AsyncGenerator<Uint8Array> {
   const inputs = [ ...documents ];
-  const deletions = options.delete ?
-    await findDeletions(documents, options.delete) :
-    Array.from<Uint32Array | undefined>({ length: documents.length });
+  // Triples that are deleted from views of documents are not merged either
+  const deletions = documents
+    .map(document => document.deletions ? new Uint32Array(document.deletions.bitmap.words) : undefined);
+  if (options.delete) {
+    await findDeletions(documents, options.delete, deletions);
+  }
   if (options.insert) {
     // Inserted quads are not deleted
     inputs.push(await createDocument(options.insert));
@@ -134,10 +137,15 @@ async function createDocument(quads: QuadSource): Promise<HdtDocument> {
 
 /**
  * Find the positions of the triples of documents that must be deleted.
- * @return Per document, a bitmap of deleted triples, or undefined if none are deleted.
+ * @param documents The documents.
+ * @param quads The quads to delete.
+ * @param deletions Per document, a bitmap of deleted triples, or undefined if none are deleted, which is extended.
  */
-async function findDeletions(documents: HdtDocument[], quads: QuadSource): Promise<(Uint32Array | undefined)[]> {
-  const deletions = Array.from<Uint32Array | undefined>({ length: documents.length });
+async function findDeletions(
+  documents: HdtDocument[],
+  quads: QuadSource,
+  deletions: (Uint32Array | undefined)[],
+): Promise<void> {
   await consumeQuads(quads, async(quad) => {
     for (const [ input, document ] of documents.entries()) {
       for (const position of await findTriples(document, quad)) {
@@ -146,7 +154,6 @@ async function findDeletions(documents: HdtDocument[], quads: QuadSource): Promi
       }
     }
   });
-  return deletions;
 }
 
 /**

@@ -27,6 +27,7 @@ import {
   termOrderSteps,
 } from './SubjectOrderedSearch';
 import { BitmapTriples } from './triples/BitmapTriples';
+import type { TripleDeletions } from './triples/TripleDeletions';
 import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
 import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
@@ -115,6 +116,25 @@ export interface ISearchTriplesOptions {
 /**
  * An HDT document that can be searched by triple patterns.
  */
+/**
+ * The parts of a document that its views with deletions share.
+ */
+interface IHdtDocumentArgs {
+  source: IByteSource;
+  header: string;
+  dictionary: FourSectionDictionary;
+  triples: BitmapTriples;
+  dataFactory: RDF.DataFactory;
+  indexSource: IByteSource | undefined;
+  generateIndex: boolean;
+  residentCache: PageCache;
+  cache: PageCache;
+  pageSize: number;
+  batchSize: number;
+  synchronous: boolean;
+  orderedBindings: boolean;
+}
+
 export class HdtDocument {
   public readonly source: IByteSource;
   public readonly header: string;
@@ -183,28 +203,31 @@ export class HdtDocument {
   // The index of the index source, which synchronous documents read upfront
   private sourceIndex: { index: TriplesIndex | undefined } | undefined;
 
-  private readonly predicateTerms: RDF.Term[] = [];
-  private readonly subjectTermKeys = new Float64Array(TERM_CACHE_SIZE).fill(-1);
-  private readonly subjectTerms: RDF.Term[] = Array.from({ length: TERM_CACHE_SIZE });
-  private readonly objectTermKeys = new Float64Array(TERM_CACHE_SIZE).fill(-1);
-  private readonly objectTerms: RDF.Term[] = Array.from({ length: TERM_CACHE_SIZE });
+  private readonly predicateTerms: RDF.Term[];
+  private readonly subjectTermKeys: Float64Array;
+  private readonly subjectTerms: RDF.Term[];
+  private readonly objectTermKeys: Float64Array;
+  private readonly objectTerms: RDF.Term[];
   private readonly defaultGraph: RDF.DefaultGraph;
+  /**
+   * The triples that are deleted from this view of a document, if any.
+   */
+  public readonly deletions: TripleDeletions | undefined;
+  // The document of which this is a view with deletions, which holds the index and caches
+  private readonly base: HdtDocument | undefined;
+  private readonly args: IHdtDocumentArgs;
 
-  protected constructor(args: {
-    source: IByteSource;
-    header: string;
-    dictionary: FourSectionDictionary;
-    triples: BitmapTriples;
-    dataFactory: RDF.DataFactory;
-    indexSource: IByteSource | undefined;
-    generateIndex: boolean;
-    residentCache: PageCache;
-    cache: PageCache;
-    pageSize: number;
-    batchSize: number;
-    synchronous: boolean;
-    orderedBindings: boolean;
-  }) {
+  protected constructor(args: IHdtDocumentArgs & { deletions?: TripleDeletions; base?: HdtDocument }) {
+    const { deletions, base, ...shared } = args;
+    this.args = shared;
+    this.base = base;
+    this.deletions = deletions && deletions.count > 0 ? deletions : undefined;
+    this.predicateTerms = base ? base.predicateTerms : [];
+    this.subjectTermKeys = base ? base.subjectTermKeys : new Float64Array(TERM_CACHE_SIZE).fill(-1);
+    this.subjectTerms = base ? base.subjectTerms : Array.from({ length: TERM_CACHE_SIZE });
+    this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(TERM_CACHE_SIZE).fill(-1);
+    this.objectTerms = base ? base.objectTerms : Array.from({ length: TERM_CACHE_SIZE });
+    this.hasBlankNodes = base?.hasBlankNodes;
     this.source = args.source;
     this.header = args.header;
     this.dictionary = args.dictionary;
@@ -218,10 +241,15 @@ export class HdtDocument {
     this.pageSize = args.pageSize;
     this.batchSize = args.batchSize;
     this.orderedBindings = args.orderedBindings;
-    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps());
+    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
-    this.features = { quotedTripleFiltering: true, indexNodes: true, indexDistinctTerms: this.synchronous };
+    this.features = {
+      quotedTripleFiltering: true,
+      // Nodes are read from the dictionary, which also contains terms of deleted triples
+      indexNodes: !this.deletions,
+      indexDistinctTerms: this.synchronous,
+    };
     if (this.synchronous) {
       this.getBindings = (bindingsFactory, subject, predicate, object, graph) =>
         runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
@@ -377,10 +405,23 @@ export class HdtDocument {
   }
 
   /**
+   * A view of this document of which the given triples are deleted.
+   * The view shares the data, caches, and index of this document, so creating it is cheap,
+   * and closing either closes both.
+   * @param deletions The deleted triples of this document, or undefined to delete none.
+   */
+  public withDeletions(deletions: TripleDeletions | undefined): HdtDocument {
+    return new HdtDocument({ ...this.args, deletions, base: this.base ?? this });
+  }
+
+  /**
    * Get the index, which is loaded or generated on first use.
    * Resolves to undefined if no index is available and generation is disabled.
    */
   public getIndex(): Promise<TriplesIndex | undefined> {
+    if (this.base) {
+      return this.base.getIndex();
+    }
     if (!this.indexPromise) {
       this.indexPromise = this.loadIndex().then((index) => {
         this.indexResult = { index };
@@ -407,6 +448,9 @@ export class HdtDocument {
    * Get the index as steps, which only yield if data must be loaded.
    */
   public* indexSteps(): Steps<TriplesIndex | undefined> {
+    if (this.base) {
+      return yield* this.base.indexSteps();
+    }
     if (!this.indexResult) {
       if (this.sourceIndex && this.synchronous && !this.indexPromise) {
         // Synchronous documents can generate an index without waiting
@@ -1201,6 +1245,9 @@ export class HdtDocument {
    * Determine the groups of subjects whose ids follow the term order, which are cached.
    */
   protected* subjectGroupsSteps(pins: PinSet): Steps<ISubjectGroup[]> {
+    if (this.base) {
+      return yield* this.base.subjectGroupsSteps(pins);
+    }
     if (this.subjectGroups) {
       return this.subjectGroups;
     }

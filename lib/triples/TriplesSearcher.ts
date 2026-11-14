@@ -3,6 +3,7 @@ import type { LogArray } from '../structure/LogArray';
 import type { Steps } from '../util/Steps';
 import { allSteps, runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
+import type { TripleDeletions } from './TripleDeletions';
 import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
 import { createTripleIdBatch } from './TripleIdBatch';
 import type { TriplesIndex } from './TriplesIndex';
@@ -54,9 +55,11 @@ export type SearchSteps = Generator<ITripleIdBatch | Promise<void>, void, undefi
  *
  * Searches are implemented as synchronous steps that only yield promises when data must be loaded,
  * so that searches over loaded data do not incur the overhead of asynchronous code.
+ * Deleted triples are skipped, and are not counted.
  */
 export class TriplesSearcher {
   public readonly triples: BitmapTriples;
+  public readonly deletions: TripleDeletions | undefined;
   private readonly getIndexSteps: () => Steps<TriplesIndex | undefined>;
   // Buffers for decoded values, which are only used in between yields, so they can be shared by searches
   private bufferA = new Float64Array(64);
@@ -65,10 +68,17 @@ export class TriplesSearcher {
   /**
    * @param triples The triples.
    * @param getIndexSteps Callback for the optional index, which is only invoked when needed.
+   * @param deletions The deleted triples, if any.
    */
-  public constructor(triples: BitmapTriples, getIndexSteps: () => Steps<TriplesIndex | undefined>) {
+  public constructor(
+    triples: BitmapTriples,
+    getIndexSteps: () => Steps<TriplesIndex | undefined>,
+    deletions?: TripleDeletions,
+  ) {
     this.triples = triples;
     this.getIndexSteps = getIndexSteps;
+    // Deletions of no triples behave as no deletions
+    this.deletions = deletions && deletions.count > 0 ? deletions : undefined;
   }
 
   /**
@@ -101,7 +111,7 @@ export class TriplesSearcher {
    * Count the triples matching the given pattern, as steps.
    */
   public* countSteps(subject: number, predicate: number, object: number, pins: PinSet): Steps<ITripleCount> {
-    const triples = this.triples;
+    const { triples, deletions } = this;
     if (subject > 0) {
       if (subject > triples.numSubjects) {
         return { count: 0, exact: true };
@@ -117,28 +127,33 @@ export class TriplesSearcher {
         const zTo = triples.zEndFrom(zFrom);
         if (object > 0) {
           const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
-          return { count: z < 0 ? 0 : 1, exact: true };
+          return { count: z < 0 || deletions?.has(z) ? 0 : 1, exact: true };
         }
-        return { count: zTo - zFrom, exact: true };
+        return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
       }
-      const count = triples.zEnd(yTo - 1) - triples.zStart(yFrom);
-      return { count, exact: object === 0 };
+      const zFrom = triples.zStart(yFrom);
+      const zTo = triples.zEnd(yTo - 1);
+      return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: object === 0 };
     }
+    const deleted = deletions?.count ?? 0;
     if (predicate === 0 && object === 0) {
-      return { count: triples.numTriples, exact: true };
+      return { count: triples.numTriples - deleted, exact: true };
     }
     const index = yield* this.indexSteps();
     if (!index) {
-      return { count: triples.numTriples, exact: false };
+      return { count: triples.numTriples - deleted, exact: false };
     }
     if (object > 0) {
       const [ from, to ] = yield* this.objectRangeSteps(index, object, predicate, pins);
-      return { count: to - from, exact: true };
+      return { count: to - from - (deletions?.countObject(object, predicate) ?? 0), exact: true };
     }
     if (predicate > index.predicateCount.length) {
       return { count: 0, exact: true };
     }
-    return { count: index.predicateCount.get(predicate - 1), exact: true };
+    return {
+      count: index.predicateCount.get(predicate - 1) - (deletions?.countPredicate(predicate) ?? 0),
+      exact: true,
+    };
   }
 
   /**
@@ -303,7 +318,7 @@ export class TriplesSearcher {
     }
     if (y >= 0 && object === 0) {
       yield* this.searchSequential(zFrom, zTo, 0, 0, options);
-    } else if (z >= 0 && options.offset === 0) {
+    } else if (z >= 0 && options.offset === 0 && !this.deletions?.has(z)) {
       const batch = createTripleIdBatch(1);
       batch.subjects[0] = subject;
       batch.predicates[0] = predicate;
@@ -324,7 +339,8 @@ export class TriplesSearcher {
     options: ISearchOptions,
   ): SearchSteps {
     const { arrayY, arrayZ, bitmapY, bitmapZ } = this.triples;
-    const filtering = predicate > 0 || object > 0;
+    const deletions = this.deletions && this.deletions.countIn(zFrom, zTo) > 0 ? this.deletions : undefined;
+    const filtering = predicate > 0 || object > 0 || deletions !== undefined;
     let z = filtering ? zFrom : zFrom + options.offset;
     const end = filtering ? zTo : Math.min(zTo, z + options.limit);
     if (z >= end) {
@@ -336,6 +352,7 @@ export class TriplesSearcher {
     let subject = this.triples.subjectOfY(y);
     let zListEnd = bitmapZ.nextOne(z);
     let yListEnd = bitmapY.nextOne(y);
+    let nextDeleted = deletions ? deletions.next(z) : Number.POSITIVE_INFINITY;
     const maxChunkSize = Math.min(options.batchSize, end - z);
     const sizer = options.sizer ?? { size: maxChunkSize };
     // Batches grow along with chunks, since searches that skip ahead are often only read briefly
@@ -363,7 +380,9 @@ export class TriplesSearcher {
       let count = 0;
       for (; z < chunkEnd; z++) {
         const currentObject = objects[z - chunkStart];
-        if (!filtering ||
+        if (z === nextDeleted) {
+          nextDeleted = deletions!.next(z + 1);
+        } else if (!filtering ||
           ((predicate === 0 || currentPredicate === predicate) && (object === 0 || currentObject === object))) {
           if (skip > 0) {
             skip--;
@@ -423,7 +442,7 @@ export class TriplesSearcher {
         const zFrom = zTo;
         zTo = this.triples.zEndFrom(zFrom);
         const z = yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
-        if (z >= 0) {
+        if (z >= 0 && !this.deletions?.has(z)) {
           if (skip > 0) {
             skip--;
           } else {
@@ -482,6 +501,7 @@ export class TriplesSearcher {
     options: ISearchOptions,
   ): SearchSteps {
     const { arrayZ } = this.triples;
+    const { deletions } = this;
     const { predicateArray } = index;
     const batchSize = Math.min(options.batchSize, options.limit);
     const sizer = options.sizer ?? { size: batchSize };
@@ -521,11 +541,22 @@ export class TriplesSearcher {
           const y = ys[i - chunkStart];
           const zFrom = this.triples.zStart(y);
           const zTo = this.triples.zEndFrom(zFrom);
-          if (skip >= zTo - zFrom) {
-            skip -= zTo - zFrom;
+          const deleted = deletions?.countIn(zFrom, zTo) ?? 0;
+          if (skip >= zTo - zFrom - deleted) {
+            skip -= zTo - zFrom - deleted;
           } else {
-            ranges.push(y, zFrom + skip, zTo);
-            rangesSize += zTo - zFrom - skip;
+            let start = zFrom + skip;
+            if (deleted > 0) {
+              // The offset only counts triples that are not deleted
+              start = zFrom;
+              for (; skip > 0; start++) {
+                if (!deletions!.has(start)) {
+                  skip--;
+                }
+              }
+            }
+            ranges.push(y, start, zTo);
+            rangesSize += zTo - start;
             skip = 0;
           }
         }
@@ -542,8 +573,15 @@ export class TriplesSearcher {
           const subject = this.triples.subjectOfY(ranges[r]);
           const zTo = ranges[r + 2];
           let z = ranges[r + 1];
+          const rangeDeletions = deletions && deletions.countIn(z, zTo) > 0 ? deletions : undefined;
           while (z < zTo && remaining > 0) {
-            const n = Math.min(zTo - z, size - count, remaining);
+            // Triples are produced in runs in between deleted ones
+            if (rangeDeletions?.has(z)) {
+              z++;
+              continue;
+            }
+            const runEnd = rangeDeletions ? Math.min(zTo, rangeDeletions.next(z)) : zTo;
+            const n = Math.min(runEnd - z, size - count, remaining);
             // Most lists are short, for which decoding a range is slower than reading values directly
             if (n < 16) {
               for (let k = 0; k < n; k++) {
@@ -613,6 +651,10 @@ export class TriplesSearcher {
     to: number,
     options: ISearchOptions,
   ): SearchSteps {
+    if (this.deletions && this.deletions.countObject(object, predicate) > 0) {
+      yield* this.searchObjectRangeWithDeletions(index, predicate, object, from, to, options, this.deletions);
+      return;
+    }
     const { arrayY } = this.triples;
     const { objectArray } = index;
     let i = from + options.offset;
@@ -657,6 +699,76 @@ export class TriplesSearcher {
       i = chunkEnd;
       batch.length = count;
       yield batch;
+    }
+  }
+
+  /**
+   * Iterate over the triples of an object like `searchObjectRange`, skipping deleted ones,
+   * which are identified by their Y position and object.
+   */
+  protected* searchObjectRangeWithDeletions(
+    index: TriplesIndex,
+    predicate: number,
+    object: number,
+    from: number,
+    to: number,
+    options: ISearchOptions,
+    deletions: TripleDeletions,
+  ): SearchSteps {
+    const { arrayY } = this.triples;
+    const { objectArray } = index;
+    let skip = options.offset;
+    let remaining = options.limit;
+    const batchSize = Math.min(options.batchSize, to - from);
+    const sizer = options.sizer ?? { size: batchSize };
+    let batch = createTripleIdBatch(Math.min(sizer.size, batchSize));
+    let i = from;
+    while (i < to && remaining > 0) {
+      const size = Math.min(sizer.size, batchSize);
+      const chunkEnd = Math.min(to, i + size);
+      if (batch.subjects.length < size) {
+        batch = createTripleIdBatch(size);
+      }
+      sizer.size = Math.min(size * 4, batchSize);
+      let count = 0;
+      const pins = new PinSet();
+      try {
+        const loading = objectArray.ensure(i, chunkEnd, pins);
+        if (loading) {
+          yield loading;
+        }
+        // Not the shared buffer, since loading predicates may yield to other searches
+        const ys = new Float64Array(chunkEnd - i);
+        objectArray.decode(i, chunkEnd, ys, 0);
+        for (const y of ys) {
+          if (deletions.hasObject(y, object)) {
+            continue;
+          }
+          if (skip > 0) {
+            skip--;
+            continue;
+          }
+          if (predicate === 0) {
+            const loadingY = arrayY.ensure(y, y + 1, pins);
+            if (loadingY) {
+              yield loadingY;
+            }
+          }
+          batch.subjects[count] = this.triples.subjectOfY(y);
+          batch.predicates[count] = predicate === 0 ? arrayY.get(y) : predicate;
+          batch.objects[count++] = object;
+          if (--remaining === 0) {
+            break;
+          }
+        }
+      } finally {
+        pins.release();
+      }
+      i = chunkEnd;
+      if (count > 0) {
+        batch.length = count;
+        yield batch;
+      }
     }
   }
 

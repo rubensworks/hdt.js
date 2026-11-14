@@ -83,8 +83,8 @@ export class DistinctTerms {
     const { dictionary, triples } = this.document;
     const positions = query.positions.filter(position => position < 3).sort((a, b) => a - b);
     const [ pattern ] = query.patterns;
-    if (query.patterns.length === 1 && pattern.every(id => id === 0)) {
-      // Without filters, the dictionary and triples determine the counts
+    if (query.patterns.length === 1 && pattern.every(id => id === 0) && !this.document.deletions) {
+      // Without filters and deletions, the dictionary and triples determine the counts
       switch (positions.join(',')) {
         case '':
           return Math.min(triples.numTriples, 1);
@@ -156,8 +156,9 @@ export class DistinctTerms {
     const positions = query.positions;
     const idPositions = positions.filter(position => position < 3);
     const [ pattern ] = query.patterns;
-    if (query.patterns.length === 1 && pattern.every(id => id === 0) && idPositions.length === 1) {
-      // Without filters, a single position can be produced from the dictionary
+    if (query.patterns.length === 1 && pattern.every(id => id === 0) && idPositions.length === 1 &&
+      !this.document.deletions) {
+      // Without filters and deletions, a single position can be produced from the dictionary
       const position = idPositions[0];
       const last = [ dictionary.numSubjects, dictionary.numPredicates, dictionary.numObjects ][position];
       const role = [ TripleComponentRole.subject, TripleComponentRole.predicate, TripleComponentRole.object ][position];

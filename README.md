@@ -284,6 +284,22 @@ for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
 }
 ```
 
+### Deleted triples
+
+A view of a document can leave out triples by their positions in the SPO order of the file,
+without changing the file, which is how updatable datasets apply deletions:
+
+```typescript
+import { TripleDeletions } from 'hdt-js';
+
+const deletions = await TripleDeletions.create(document.triples, [ 0, 5 ]);
+const view = document.withDeletions(deletions);
+```
+
+Views share the data, caches, and index of their document, and behave like a file without the deleted triples,
+including their counts. Merging views with `catHdt` merges the remaining triples.
+Since nodes are read from the dictionary, views with deletions do not advertise the `indexNodes` feature.
+
 ### Limitations
 
 Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt crate are supported:
