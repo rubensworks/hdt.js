@@ -11,6 +11,8 @@ import type { IVByteResult } from '../util/VByte';
 import { decodeVByte } from '../util/VByte';
 
 // Number of blocks that are compared at once when a lookup must wait for data
+// Nodes of the top levels of the search tree of which synchronous searches keep the first strings, from node 1 on
+const TOP_NODES = 4_096;
 const PARALLEL_PROBES = 7;
 
 export const PFC_TYPE = 2;
@@ -91,6 +93,8 @@ export class PfcSection {
   public readonly synchronous: boolean;
   // Length of the prefix that the last string compared by `compareFrom` shares with the key
   private comparedPrefix = 0;
+  // First strings of the blocks at the top levels of synchronous searches, by node of the search tree
+  private topStrings: (Uint8Array | undefined)[] | undefined;
 
   private readonly decoder = new TextDecoder();
   private scratch = allocateBytes(256);
@@ -438,9 +442,15 @@ export class PfcSection {
     // of which the shortest is shared by all strings in between, so that it does not have to be compared
     let lowPrefix = 0;
     let highPrefix = 0;
+    // Node of the search tree, of which the top levels are the same for every search, so their strings are kept
+    let node = 1;
+    const topStrings = this.topStrings ??= Array.from({ length: TOP_NODES });
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
-      const cmp = this.compareBlockSynchronously(mid, key, Math.min(lowPrefix, highPrefix));
+      const skip = Math.min(lowPrefix, highPrefix);
+      const cmp = node < TOP_NODES ?
+        this.compareFrom(topStrings[node] ??= this.firstString(mid), 0, key, skip) :
+        this.compareBlockSynchronously(mid, key, skip);
       if (cmp === 0) {
         return [ mid, true ];
       }
@@ -448,9 +458,11 @@ export class PfcSection {
         candidate = mid;
         low = mid + 1;
         lowPrefix = this.comparedPrefix;
+        node = (2 * node) + 1;
       } else {
         high = mid - 1;
         highPrefix = this.comparedPrefix;
+        node *= 2;
       }
     }
     if (candidate >= 0) {
@@ -458,6 +470,18 @@ export class PfcSection {
       loadedSynchronously(this.ensureBlocks([ candidate ], pins));
     }
     return [ candidate, false ];
+  }
+
+  /**
+   * A copy of the first string of a block with its terminator, loading its data synchronously if needed.
+   */
+  private firstString(block: number): Uint8Array {
+    loadedSynchronously(this.blocks.ensure(block, block + 2));
+    const start = this.blocks.get(block);
+    const end = this.blocks.get(block + 1);
+    loadedSynchronously(this.text.ensure(start, end));
+    const data = this.text.bytes(start, end);
+    return data.slice(0, data.indexOf(0) + 1);
   }
 
   /**

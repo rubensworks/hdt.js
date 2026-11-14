@@ -53,4 +53,29 @@ describe('Dictionary lookups in files that are read synchronously', () => {
       }
     }
   }, 120_000);
+
+  it('finds strings below the top levels of the search tree', async() => {
+    // Sections of thousands of blocks, of which the search goes below the levels with kept first strings
+    const quads: RDF.Quad[] = [];
+    for (let i = 0; i < 80_000; i++) {
+      quads.push(DF.quad(DF.namedNode(`http://example.org/s${i % 100}`), DF.namedNode('http://example.org/p'), DF.literal(`${'x'.repeat(i % 61)}${i}`)));
+    }
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of serializeHdt(quads)) {
+      chunks.push(chunk);
+    }
+    const largePath = join(mkdtempSync(join(tmpdir(), 'hdt-lookup-')), 'large.hdt');
+    writeFileSync(largePath, Buffer.concat(chunks));
+    const reference = await HdtDocument.fromBuffer(readFileSync(largePath));
+    // A tiny cache evicts the block offsets of the levels below
+    for (const options of [{ pageSize: 64, dictionaryPageSize: 64, residentSize: 0, cacheSize: 4_096 }, {}]) {
+      const { dictionary } = await HdtDocument.fromFile(largePath, options);
+      expect(dictionary.objects.numBlocks).toBeGreaterThan(4_096);
+      for (let id = 1; id <= dictionary.numObjects; id += 37) {
+        const value = reference.dictionary.idToString(id, TripleComponentRole.object);
+        await expect(dictionary.stringToId(value, TripleComponentRole.object)).resolves.toBe(id);
+        await expect(dictionary.stringToId(`${value}~`, TripleComponentRole.object)).resolves.toBe(0);
+      }
+    }
+  }, 120_000);
 });
