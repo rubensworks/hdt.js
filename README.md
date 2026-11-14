@@ -14,6 +14,9 @@ which means that large HDT files can be queried over HTTP using Range requests w
 Triple patterns produce [RDF/JS](http://rdf.js.org/data-model-spec/) quads,
 and documents can be used as RDF/JS sources, such as in [Comunica](https://comunica.dev/) for SPARQL querying.
 
+HDT files can also be written from quads and merged, and a directory of HDT files can be used as an
+[updatable dataset](#updatable-datasets), of which updates take milliseconds instead of rewriting a file.
+
 ## Installation
 
 ```bash
@@ -286,64 +289,104 @@ for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
 
 ### Updatable datasets
 
-HDT files can not be changed, so updating one means rewriting it, which takes time linear in its size.
-An updatable dataset avoids that, by keeping a directory of HDT files, of which updates only write the changes:
+An HDT file can not be changed, so updating one means rewriting it completely.
+For data that changes, an updatable dataset keeps a directory of HDT files instead,
+so that an update only writes its changes, which takes milliseconds instead of rewriting all data.
 
 ```typescript
 import { HdtDataset, HdtDatasetSource } from 'hdt-js';
 
-// Create a dataset from quads, or from an existing HDT file with HdtDataset.import
+// Create a dataset from quads, or from an existing HDT file, which is linked or copied
 const dataset = await HdtDataset.create('my-dataset', quads);
+const imported = await HdtDataset.import('my-other-dataset', 'data.hdt');
+
+// Or open an existing one
+const opened = await HdtDataset.open('my-dataset');
+
+// Delete and insert quads, like a SPARQL update, which is durable once it resolves
 await dataset.update({ delete: deletedQuads, insert: insertedQuads });
 
-// Query the current generation, or follow generations that other processes commit
+// Query the dataset, including updates that other processes make
 const bindingsStream = await engine.queryBindings('SELECT * WHERE { ?s ?p ?o }', {
   sources: [ new HdtDatasetSource(dataset) ],
 });
+
+// Merge all files into one, and close them
+await dataset.compact();
+await dataset.close();
 ```
 
-Each generation of a dataset is a manifest that lists its segments: HDT files, of which some triples may be deleted.
-Every live triple is in exactly one segment, so the dataset is their union without their deleted triples.
-An update writes the positions of deleted triples, and inserts triples into a small new segment.
-Quads that are not in the dataset are not deleted, quads that are in it are not inserted again, and graphs are ignored.
-Segments of a similar size are merged once there are `mergeFactor` of them,
+Graphs are ignored, since HDT files only have a default graph.
+Deleting quads that are not in the dataset, or inserting quads that already are, changes nothing.
+`dataset.source` is the current state as a source that does not change, `clear()` deletes all triples,
+and `HdtDataset.openShared(directory)` opens a dataset once per process, so that all its users share it.
+
+#### How it works
+
+The directory contains HDT files, called segments, files with the positions of their deleted triples,
+and a manifest per generation, which lists the files that make up that generation:
+
+```text
+manifest-0000000007.json                        generation 7
+seg-0000000001-ab12cd34.hdt                     the initial data
+seg-0000000001-ab12cd34.hdt.index.v1-1          its index
+seg-0000000001-ab12cd34.hdt.del-0000000005-...  positions of triples deleted from it in generation 5
+seg-0000000006-9f8e7d6c.hdt                     triples inserted in generation 6
+```
+
+An update writes the positions of the triples it deletes, and a small segment with the triples it inserts,
+after which it publishes the next generation.
+Every triple that is not deleted is in exactly one segment,
+so the dataset is the union of the segments without their deleted triples.
+Files are never changed once written, and those that recent generations no longer use are removed after a delay.
+
+So that queries stay fast, segments of a similar size are merged once there are `mergeFactor` of them,
 and all segments are merged into one once the changes exceed `compactionRatio` of the largest segment,
-or if there are more than `maxSegments`.
-Queries over a few segments are about as fast as over a single file,
-but each additional segment makes patterns of terms in all segments slower to merge.
+or if there are more than `maxSegments` segments.
+Queries over a few segments are about as fast as over a single file.
 
-Merging all segments into one takes time linear in the size of the dataset, during which the update that requires it,
-and the thread that runs it, wait. With `backgroundCompaction`, it runs in a worker thread instead,
-while queries and updates continue, which is worth it for long-running processes with large datasets.
-Once the merged segment is written, the triples that updates deleted from its segments meanwhile
-are deleted from it as well, after which it replaces them, and segments that updates inserted meanwhile are kept.
-Only one writer merges all segments at a time, and other writers do not merge its segments otherwise.
-The merge is discarded if it no longer reduces the number of segments or deleted triples,
-for example if another writer merged its segments in the meantime.
-`compact()` merges all segments into one and waits until it is done,
+#### Merging in the background
+
+Merging all segments into one takes time linear in the size of the dataset,
+during which the update that triggered it waits, and so does the rest of its thread.
+With `backgroundCompaction`, the merge runs in a worker thread instead, while queries and updates continue,
+which is worth it for long-running processes, such as SPARQL endpoints, with large datasets.
+Triples that updates delete in the meantime are also deleted from the merged segment,
+and segments that they insert are kept.
+`compact()` then also merges in the background, but waits until the merge is done,
 and `idle()` waits for merges in the background, and throws the error of one that failed since the previous call.
-If a process stops during a merge, the merge is lost, and an update starts it again later.
-The worker uses another CPU core, so updates are slightly slower meanwhile.
+A merge that is interrupted, for example because the process stops, is lost, and started again by a later update.
 
-Updates are durable once their promise resolves: files are synchronized to disk
-before the manifest that uses them is published, by creating it exclusively.
-Multiple writers, such as processes, can update a dataset at the same time.
-With the default `serializable` isolation, an update holds a lock file while it reads and commits its quads,
-so updates with WHERE clauses behave as if they ran one after another.
-With `snapshot` isolation, updates run in parallel, and retry their commit if another writer committed first.
-Locks and exclusive creation of files are only reliable on local file systems.
+#### Durability and multiple processes
+
+An update is durable once its promise resolves, even if the process or machine crashes afterwards,
+since files are synchronized to disk before the generation that uses them is published.
+Multiple processes, such as the workers of a SPARQL endpoint, can query and update the same dataset.
+With the default `serializable` isolation, updates run one after another, by holding a lock file,
+so that updates of which the quads depend on the dataset, such as SPARQL updates with `WHERE` clauses,
+behave as if no other update ran at the same time.
+With `snapshot` isolation, updates run in parallel, and retry if another process committed first,
+which is just as correct for updates of fixed quads, such as `INSERT DATA`.
+Locks are only reliable on local file systems.
+
+#### Options
+
+Options are passed as the last argument of `create`, `import`, `open`, and `openShared`:
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `mergeFactor` | 4 | The number of segments of similar size that are merged into one. |
-| `minimumMergeSize` | 1000 | Segments with fewer live triples than this are of the smallest size. |
+| `minimumMergeSize` | 1000 | Segments with fewer triples than this are of the smallest size. |
 | `compactionRatio` | 0.1 | All segments are merged once the changes since the largest segment exceed this ratio of it. |
 | `maxSegments` | 10 | All segments are merged if there are more than this many. |
 | `indexThreshold` | 100000 | Segments of at least this many triples get an index file. |
-| `isolation` | `serializable` | `serializable` or `snapshot`, see above. |
+| `backgroundCompaction` | `false` | If all segments are merged in a worker thread in the background, see above. |
+| `isolation` | `serializable` | `serializable` or `snapshot`, see above, which can also be passed per update. |
+| `lockTimeout` | 60000 | The maximum time to wait for the lock, in milliseconds. |
+| `maxRetries` | 50 | The maximum number of times that an update is retried after other processes committed first. |
 | `keepGenerations` | 2 | The number of recent generations whose files are kept for readers that have not caught up. |
-| `garbageDelay` | 60000 | Unused files are only removed once they are at least this many milliseconds old. Files of a merge in progress are kept recent every quarter of this delay. |
-| `backgroundCompaction` | `false` | If all segments are merged into one in a worker thread in the background, see above. |
+| `garbageDelay` | 60000 | Unused files are only removed once they are at least this many milliseconds old. |
+| `document` | | Options for opening the HDT files, see above. |
 
 ### Deleted triples
 
