@@ -51,8 +51,9 @@ export class PageCache {
 
   /**
    * @param maxBytes Maximum number of bytes of unpinned pages.
-   * @param largeRegions Regions of more than `length` bytes use pages of at most `pageSize` bytes.
-   * Such regions are mostly read at random, for which large pages read more than needed.
+   * @param largeRegions Regions that are mostly read at random, for which large pages read more than needed.
+   * @param largeRegions.length Regions of more than this many bytes are large.
+   * @param largeRegions.pageSize Maximum page size of large regions.
    */
   public constructor(maxBytes: number, largeRegions?: { length: number; pageSize: number }) {
     this.maxBytes = maxBytes;
