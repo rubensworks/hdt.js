@@ -2,6 +2,7 @@ import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
+import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
@@ -119,7 +120,7 @@ export class LogArray {
       const data = !this.region.resident && bytes.buffer === this.region.pages[0]?.bytes.buffer ?
         new Uint8Array(bytes) :
         bytes;
-      return [ new Uint8Array(header), data, crc32cBytes(data) ];
+      return [ new Uint8Array(header), ...splitBytes(data), crc32cBytes(data) ];
     } finally {
       pins.release();
     }

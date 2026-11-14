@@ -2,6 +2,7 @@ import { PFC_TYPE } from '../dictionary/PfcSection';
 import { PageCache } from '../io/PageCache';
 import { LogArray } from '../structure/LogArray';
 import { bitsFor } from '../util/Bits';
+import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { encodeVByte } from '../util/VByte';
 
@@ -84,6 +85,6 @@ export class PfcWriter {
     encodeVByte(BLOCK_SIZE, header);
     header.push(crc8(new Uint8Array(header), 0, header.length));
     const blocks = LogArray.fromValues(offsets, bitsFor(this.length), new PageCache(Number.POSITIVE_INFINITY));
-    return [ new Uint8Array(header), ...await blocks.serialize(), text, crc32cBytes(text) ];
+    return [ new Uint8Array(header), ...await blocks.serialize(), ...splitBytes(text), crc32cBytes(text) ];
   }
 }

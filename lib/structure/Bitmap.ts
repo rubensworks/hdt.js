@@ -2,6 +2,7 @@ import type { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { countOnes, popcount32, selectInWord32 } from '../util/Bits';
+import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import { onesCounter } from '../util/OnesCounter';
@@ -69,7 +70,7 @@ export function serializeBitmap(bits: number, data: Uint8Array): Uint8Array[] {
   const header = [ 1 ];
   encodeVByte(bits, header);
   header.push(crc8(new Uint8Array(header), 0, header.length));
-  return [ new Uint8Array(header), data, crc32cBytes(data) ];
+  return [ new Uint8Array(header), ...splitBytes(data), crc32cBytes(data) ];
 }
 
 /**
