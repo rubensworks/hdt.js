@@ -1,5 +1,7 @@
+import { Readable } from 'node:stream';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
+import { TermConverter } from '../../lib/dictionary/TermConverter';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { PageCache } from '../../lib/io/PageCache';
 import { Bitmap } from '../../lib/structure/Bitmap';
@@ -89,6 +91,115 @@ describe('catHdt', () => {
     const documents = await Promise.all([ 'writer', 'lists', 'empty' ].map(name => HdtDocument.fromBuffer(readAsset(`${name}.hdt`))));
     const merged = await HdtDocument.fromBuffer(await collect(catHdt(documents)));
     expect(merged.triples.numTriples).toBe(documents.reduce((sum, document) => sum + document.triples.numTriples, 0));
+  });
+
+  describe('with deletions and insertions', () => {
+    const key = (quad: RDF.Quad): string => [ quad.subject, quad.predicate, quad.object ]
+      .map(term => TermConverter.termToString(term)).join(' ');
+
+    async function expectEdit(parts: RDF.Quad[][], deleted: RDF.Quad[], inserted: RDF.Quad[]): Promise<void> {
+      const removed = new Set(deleted.map(key));
+      const quads = [ ...parts.flat().filter(quad => !removed.has(key(quad))), ...inserted ];
+      const expected = await collect(serializeHdt(quads, { issued }));
+      const documents = await Promise.all(parts.map(async part =>
+        HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
+      await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted })))
+        .resolves.toEqual(expected);
+    }
+
+    it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('edits parts of %s like writing the result', async(name) => {
+      const quads = await quadsOf(name);
+      const splits = [
+        [ quads ],
+        [ 0, 1, 2 ].map(part => quads.filter((quad, i) => i % 3 === part)),
+        [ quads.slice(0, (quads.length * 2) / 3), quads.slice(quads.length / 3) ],
+      ];
+      const deletions = [
+        quads.filter((quad, i) => i % 2 === 0),
+        quads.filter((quad, i) => i % 5 === 1),
+        quads,
+        [],
+      ];
+      const insertion = quads.filter((quad, i) => i % 7 === 0);
+      for (const parts of splits) {
+        for (const deleted of deletions) {
+          await expectEdit(parts, deleted, []);
+          await expectEdit(parts, deleted, insertion);
+        }
+      }
+    });
+
+    it('removes, demotes, and promotes terms', async() => {
+      const [ a, b, c, d, p, q ] = [ 'a', 'b', 'c', 'd', 'p', 'q' ].map(name => DF.namedNode(`http://ex.org/${name}`));
+      const parts = [
+        [ DF.quad(a, p, b), DF.quad(b, p, c), DF.quad(c, q, a), DF.quad(d, q, DF.literal('x')) ],
+        [ DF.quad(b, q, d), DF.quad(a, q, DF.literal('x', 'en')) ],
+      ];
+      // Each shared term loses its role as subject or object, and predicate q its triples in one part
+      await expectEdit(parts, [ DF.quad(a, p, b), DF.quad(c, q, a) ], []);
+      await expectEdit(parts, [ DF.quad(b, p, c), DF.quad(b, q, d) ], [ DF.quad(d, p, c) ]);
+      await expectEdit(parts, [
+        DF.quad(c, q, a),
+        DF.quad(d, q, DF.literal('x')),
+        DF.quad(a, q, DF.literal('x', 'en')),
+      ], []);
+    });
+
+    it('ignores deleted quads that do not occur', async() => {
+      const [ a, b, p ] = [ 'a', 'b', 'p' ].map(name => DF.namedNode(`http://ex.org/${name}`));
+      const parts = [[ DF.quad(a, p, b) ]];
+      await expectEdit(parts, [
+        DF.quad(b, p, a),
+        DF.quad(a, b, b),
+        DF.quad(a, p, a),
+        DF.quad(DF.namedNode('http://ex.org/other'), p, b),
+        DF.quad(a, p, DF.literal('b')),
+      ], []);
+    });
+
+    it('rejects deleted quads with variables', async() => {
+      const [ a, p ] = [ 'a', 'p' ].map(name => DF.namedNode(`http://ex.org/${name}`));
+      const document = await HdtDocument.fromBuffer(await collect(serializeHdt([ DF.quad(a, p, a) ], { issued })));
+      await expect(collect(catHdt([ document ], { delete: [ DF.quad(a, p, DF.variable('o')) ]})))
+        .rejects.toThrow('Deleted quads cannot contain variables');
+    });
+
+    it('inserts into no documents', async() => {
+      const [ a, b, p ] = [ 'a', 'b', 'p' ].map(name => DF.namedNode(`http://ex.org/${name}`));
+      await expectEdit([], [ DF.quad(a, p, b) ], [ DF.quad(a, p, b), DF.quad(b, p, a) ]);
+    });
+
+    it('edits lazily loaded documents', async() => {
+      const p = DF.namedNode('http://ex.org/p');
+      const quads = Array.from({ length: 10_000 }, (value, i) =>
+        DF.quad(DF.namedNode(`http://ex.org/s${i % 3_000}`), p, DF.namedNode(`http://ex.org/s${(i * 7) % 5_000}`)));
+      const deleted = quads.filter((quad, i) => i % 3 === 0);
+      const inserted = [ DF.quad(DF.namedNode('http://ex.org/new'), p, DF.literal('new')) ];
+      const removed = new Set(deleted.map(key));
+      const expected = await collect(serializeHdt(
+        [ ...quads.filter(quad => !removed.has(key(quad))), ...inserted ],
+        { issued },
+      ));
+      const documents = await Promise.all([ 0, 1 ].map(async(part) => {
+        const hdt = await collect(serializeHdt(quads.filter((quad, i) => i % 2 === part), { issued }));
+        return HdtDocument.fromBlob(new Blob([ hdt ]), { pageSize: 64, dictionaryPageSize: 64, cacheSize: 4_096 });
+      }));
+      const stream = new Readable({ objectMode: true, read() {} });
+      for (const quad of deleted) {
+        stream.push(quad);
+      }
+      stream.push(null);
+      await expect(collect(catHdt(documents, { issued, delete: stream, insert: inserted })))
+        .resolves.toEqual(expected);
+    });
+
+    it('edits files of hdt-cpp', async() => {
+      const documents = await Promise.all([ 'writer', 'lists' ].map(name => HdtDocument.fromBuffer(readAsset(`${name}.hdt`))));
+      const deleted = (await documents[0].match().toArray()).slice(0, 3);
+      const merged = await HdtDocument.fromBuffer(await collect(catHdt(documents, { delete: deleted })));
+      expect(merged.triples.numTriples)
+        .toBe(documents.reduce((sum, document) => sum + document.triples.numTriples, 0) - 3);
+    });
   });
 
   it('merges no documents', async() => {

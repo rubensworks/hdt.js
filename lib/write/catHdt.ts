@@ -1,13 +1,21 @@
-import type { HdtDocument } from '../HdtDocument';
+import type * as RDF from '@rdfjs/types';
+import { TripleComponentRole } from '../dictionary/FourSectionDictionary';
+import { HdtDocument } from '../HdtDocument';
 import { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
 import { bitsFor } from '../util/Bits';
+import type { Steps } from '../util/Steps';
+import { runSteps } from '../util/Steps';
+import type { QuadSource } from './buildHdt';
+import { addQuad, buildHdt, consumeQuads } from './buildHdt';
+import { DictionaryBuilder } from './DictionaryBuilder';
 import { compareBytes, PfcCursor } from './PfcCursor';
 import { PfcWriter } from './PfcWriter';
 import type { IBitmapTriplesParts } from './TriplesBuilder';
+import { TriplesBuilder } from './TriplesBuilder';
 import type { IDictionaryWriters, IHdtHeaderOptions } from './writeHdt';
 import { writeHdt } from './writeHdt';
 
@@ -32,6 +40,8 @@ interface IMergedDictionary {
 }
 
 const TWO_POW_32 = 4_294_967_296;
+// Predicates scanned per load when finding which terms are still used
+const USAGE_CHUNK = 65_536;
 const SHARED = 0;
 const SUBJECTS = 1;
 const OBJECTS = 2;
@@ -43,26 +53,215 @@ interface ICursorEntry {
 }
 
 /**
- * Merge HDT documents into one HDT file, as their union.
+ * Options for merging HDT files.
+ */
+export interface ICatHdtOptions extends IHdtHeaderOptions {
+  /**
+   * Quads to delete from the documents, before inserting.
+   * Graphs are ignored, quads that are not in the documents are skipped, and variables are not allowed.
+   */
+  delete?: QuadSource;
+  /**
+   * Quads to insert, after deleting, which are collected in memory.
+   * Graphs are ignored.
+   */
+  insert?: QuadSource;
+}
+
+/**
+ * Which terms of a document are still used as subject, predicate, or object, by ids of that role.
+ */
+interface IUsage {
+  subjects: Uint8Array;
+  predicates: Uint8Array;
+  objects: Uint8Array;
+}
+
+/**
+ * Merge HDT documents into one HDT file, as their union, optionally after deleting and inserting quads.
  * Equal terms are merged, including blank nodes with the same label, and duplicate triples are removed.
- * The result is the same as writing all triples of the documents at once.
+ * The result is the same as writing all triples of the documents, without the deleted and with the inserted ones,
+ * at once.
  * @param documents The documents, which may be read from any source.
- * @param options Options for the header of the result.
+ * @param options Options.
  * @return Chunks of bytes.
  */
 export async function* catHdt(
   documents: HdtDocument[],
-  options: IHdtHeaderOptions = {},
+  options: ICatHdtOptions = {},
 ): AsyncGenerator<Uint8Array> {
-  const dictionary = await mergeDictionaries(documents);
-  const parts = await mergeTriples(documents, dictionary);
+  const inputs = [ ...documents ];
+  const deletions = options.delete ?
+    await findDeletions(documents, options.delete) :
+    Array.from<Uint32Array | undefined>({ length: documents.length });
+  if (options.insert) {
+    // Inserted quads are not deleted
+    inputs.push(await createDocument(options.insert));
+    deletions.push(undefined);
+  }
+  const usages: (IUsage | undefined)[] = [];
+  for (const [ input, deleted ] of deletions.entries()) {
+    usages.push(deleted ? await findUsage(inputs[input], deleted) : undefined);
+  }
+  const dictionary = await mergeDictionaries(inputs, usages);
+  const parts = await mergeTriples(inputs, dictionary, deletions, usages);
   yield* writeHdt(dictionary.writers, parts, options);
 }
 
 /**
- * Merge the dictionaries of documents, in one pass over each of their sections.
+ * Create a document in memory from quads.
  */
-export async function mergeDictionaries(documents: HdtDocument[]): Promise<IMergedDictionary> {
+async function createDocument(quads: QuadSource): Promise<HdtDocument> {
+  const dictionary = new DictionaryBuilder();
+  const triples = new TriplesBuilder();
+  await consumeQuads(quads, (quad) => {
+    addQuad(dictionary, triples, quad);
+  });
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  for await (const part of buildHdt(dictionary, triples, {})) {
+    parts.push(new Uint8Array(part));
+    length += part.length;
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return HdtDocument.fromBuffer(bytes, { index: false, generateIndex: false });
+}
+
+/**
+ * Find the positions of the triples of documents that must be deleted.
+ * @return Per document, a bitmap of deleted triples, or undefined if none are deleted.
+ */
+async function findDeletions(documents: HdtDocument[], quads: QuadSource): Promise<(Uint32Array | undefined)[]> {
+  const deletions = Array.from<Uint32Array | undefined>({ length: documents.length });
+  await consumeQuads(quads, async(quad) => {
+    for (const [ input, document ] of documents.entries()) {
+      for (const position of await findTriples(document, quad)) {
+        deletions[input] ??= new Uint32Array(Math.ceil(document.triples.numTriples / 32));
+        deletions[input][position >>> 5] |= 1 << (position & 31);
+      }
+    }
+  });
+  return deletions;
+}
+
+/**
+ * Find the positions of the triples of a document that are equal to a quad, of which literals can have multiple ids.
+ */
+async function findTriples(document: HdtDocument, quad: RDF.Quad): Promise<number[]> {
+  const [ subjects, predicates, objects ] = await Promise.all([
+    document.termToIds(quad.subject, TripleComponentRole.subject),
+    document.termToIds(quad.predicate, TripleComponentRole.predicate),
+    document.termToIds(quad.object, TripleComponentRole.object),
+  ]);
+  if (!subjects || !predicates || !objects) {
+    throw new Error('Deleted quads cannot contain variables');
+  }
+  const positions: number[] = [];
+  const pins = new PinSet();
+  try {
+    for (const subject of subjects) {
+      for (const predicate of predicates) {
+        for (const object of objects) {
+          const position = await runSteps(findTripleSteps(document.triples, subject, predicate, object, pins));
+          if (position >= 0) {
+            positions.push(position);
+          }
+        }
+      }
+    }
+  } finally {
+    pins.release();
+  }
+  return positions;
+}
+
+/**
+ * Find the position of a triple of ids, or -1 if it does not occur.
+ */
+function* findTripleSteps(
+  triples: BitmapTriples,
+  subject: number,
+  predicate: number,
+  object: number,
+  pins: PinSet,
+): Steps<number> {
+  const yFrom = triples.yStart(subject);
+  const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, triples.yEndFrom(yFrom), pins);
+  if (y < 0) {
+    return -1;
+  }
+  const zFrom = triples.zStart(y);
+  return yield* triples.arrayZ.binarySearchSteps(object, zFrom, triples.zEndFrom(zFrom), pins);
+}
+
+/**
+ * If the triple at the given position is deleted.
+ */
+function isDeleted(deleted: Uint32Array, position: number): boolean {
+  return (deleted[position >>> 5] & (1 << (position & 31))) !== 0;
+}
+
+/**
+ * Find which terms of a document are still used by triples that are not deleted.
+ */
+async function findUsage(document: HdtDocument, deleted: Uint32Array): Promise<IUsage> {
+  const { triples, dictionary } = document;
+  const { arrayY, arrayZ, bitmapY, bitmapZ } = triples;
+  const usage: IUsage = {
+    subjects: new Uint8Array(dictionary.numSubjects + 1),
+    predicates: new Uint8Array(dictionary.numPredicates + 1),
+    objects: new Uint8Array(dictionary.numObjects + 1),
+  };
+  const numY = arrayY.length;
+  let subject = 1;
+  let yListEnd = bitmapY.nextOne(0);
+  let z = 0;
+  const pins = new PinSet();
+  try {
+    for (let yFrom = 0; yFrom < numY; yFrom += USAGE_CHUNK) {
+      const yTo = Math.min(numY, yFrom + USAGE_CHUNK);
+      const loadingY = arrayY.ensure(yFrom, yTo, pins);
+      const loadingZ = arrayZ.ensure(z, triples.zStart(yTo), pins);
+      if (loadingY ?? loadingZ) {
+        await Promise.all([ loadingY, loadingZ ]);
+      }
+      for (let y = yFrom; y < yTo; y++) {
+        const predicate = arrayY.get(y);
+        const zTo = bitmapZ.nextOne(z) + 1;
+        for (; z < zTo; z++) {
+          if (!isDeleted(deleted, z)) {
+            usage.subjects[subject] = 1;
+            usage.predicates[predicate] = 1;
+            usage.objects[arrayZ.get(z)] = 1;
+          }
+        }
+        if (y === yListEnd) {
+          subject++;
+          yListEnd = bitmapY.nextOne(y + 1);
+        }
+      }
+      pins.release();
+    }
+  } finally {
+    pins.release();
+  }
+  return usage;
+}
+
+/**
+ * Merge the dictionaries of documents, in one pass over each of their sections.
+ * @param documents The documents.
+ * @param usages Per document, the terms that are still used, or undefined if all are.
+ */
+export async function mergeDictionaries(
+  documents: HdtDocument[],
+  usages: (IUsage | undefined)[],
+): Promise<IMergedDictionary> {
   const writers = <IDictionaryWriters> [ 0, 1, 2, 3 ].map(() => new PfcWriter());
   const total = documents.reduce((sum, { dictionary }) =>
     sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
@@ -88,11 +287,18 @@ export async function mergeDictionaries(documents: HdtDocument[]): Promise<IMerg
   await mergeCursors(nodeEntries, (bytes, group) => {
     let subject = false;
     let object = false;
-    for (const { kind } of group) {
-      subject ||= kind !== OBJECTS;
-      object ||= kind !== SUBJECTS;
+    for (const { cursor, input, kind } of group) {
+      const usage = usages[input];
+      // Ids of shared terms are the same for subjects and objects, and others follow them
+      const id = kind === SHARED ? cursor.id : documents[input].dictionary.numShared + cursor.id;
+      subject ||= kind !== OBJECTS && (!usage || usage.subjects[id] === 1);
+      object ||= kind !== SUBJECTS && (!usage || usage.objects[id] === 1);
     }
     let id: number;
+    if (!subject && !object) {
+      // Only used by deleted triples
+      return;
+    }
     if (subject && object) {
       writers[0].add(bytes);
       id = ++numShared;
@@ -107,7 +313,7 @@ export async function mergeDictionaries(documents: HdtDocument[]): Promise<IMerg
       maps[kind][input][cursor.id] = id;
     }
   });
-  for (const map of [ ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
+  for (const map of [ ...maps[SHARED], ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
     for (let i = 1; i < map.length; i++) {
       if (map[i] < 0) {
         map[i] = numShared - map[i];
@@ -117,6 +323,9 @@ export async function mergeDictionaries(documents: HdtDocument[]): Promise<IMerg
 
   let numPredicates = 0;
   await mergeCursors(predicateEntries, (bytes, group) => {
+    if (!group.some(({ cursor, input }) => !usages[input] || usages[input].predicates[cursor.id] === 1)) {
+      return;
+    }
     writers[2].add(bytes);
     numPredicates++;
     for (const { cursor, input } of group) {
@@ -220,9 +429,13 @@ interface ISubjectCursor {
   map: IdMap;
   offset: number;
   /**
-   * If the merged ids must be shared, or not, or either for shared subjects.
+   * If the merged ids must be shared, or not, or either.
    */
   shared: boolean | undefined;
+  /**
+   * The subjects that still have triples, or undefined if all do.
+   */
+  used: Uint8Array | undefined;
 }
 
 /**
@@ -231,19 +444,28 @@ interface ISubjectCursor {
 export async function mergeTriples(
   documents: HdtDocument[],
   dictionary: IMergedDictionary,
+  deletions: (Uint32Array | undefined)[],
+  usages: (IUsage | undefined)[],
 ): Promise<IBitmapTriplesParts> {
   const { numShared } = dictionary;
   const heap = new Heap<ISubjectCursor>((left, right) => left.merged - right.merged);
   for (const [ input, document ] of documents.entries()) {
     const local = document.dictionary.numShared;
     const subjects = document.dictionary.subjects.numStrings;
-    // Shared subjects stay shared, while other subjects become shared or not, each in their own order
+    const used = usages[input]?.subjects;
+    // Shared subjects stay shared, unless they are no longer objects after deleting triples,
+    // while other subjects become shared or not, each in their own order
     for (const cursor of [
-      { map: dictionary.shared[input], offset: 0, end: local, shared: undefined },
+      ...used ?
+          [
+            { map: dictionary.shared[input], offset: 0, end: local, shared: true },
+            { map: dictionary.shared[input], offset: 0, end: local, shared: false },
+          ] :
+          [{ map: dictionary.shared[input], offset: 0, end: local, shared: undefined }],
       { map: dictionary.subjects[input], offset: local, end: local + subjects, shared: true },
       { map: dictionary.subjects[input], offset: local, end: local + subjects, shared: false },
     ]) {
-      const subjectCursor: ISubjectCursor = { input, subject: cursor.offset, merged: 0, ...cursor };
+      const subjectCursor: ISubjectCursor = { input, subject: cursor.offset, merged: 0, used, ...cursor };
       if (advanceSubject(subjectCursor, numShared)) {
         heap.push(subjectCursor);
       }
@@ -282,6 +504,7 @@ export async function mergeTriples(
           dictionary.shared[cursor.input],
           dictionary.objects[cursor.input],
           documents[cursor.input].dictionary.numShared,
+          deletions[cursor.input],
         );
         if (!unique && advanceSubject(cursor, numShared)) {
           heap.push(cursor);
@@ -306,9 +529,12 @@ export async function mergeTriples(
  * Move a subject cursor to its next subject, if any.
  */
 function advanceSubject(cursor: ISubjectCursor, numShared: number): boolean {
-  const { map, offset, end, shared } = cursor;
+  const { map, offset, end, shared, used } = cursor;
   while (cursor.subject < end) {
     cursor.subject++;
+    if (used && used[cursor.subject] === 0) {
+      continue;
+    }
     const merged = map[cursor.subject - offset];
     if (shared === undefined || (merged <= numShared) === shared) {
       cursor.merged = merged;
@@ -371,6 +597,7 @@ export class TriplesOutput {
     sharedMap: IdMap,
     objectMap: IdMap,
     numShared: number,
+    deleted?: Uint32Array,
   ): void {
     const { arrayY, arrayZ } = triples;
     let zTo = triples.zStart(yFrom);
@@ -382,6 +609,9 @@ export class TriplesOutput {
         this.grow(this.length + zTo - zFrom);
       }
       for (let z = zFrom; z < zTo; z++) {
+        if (deleted && isDeleted(deleted, z)) {
+          continue;
+        }
         const object = arrayZ.get(z);
         this.predicates[this.length] = predicate;
         this.objects[this.length++] = object <= numShared ? sharedMap[object] : objectMap[object - numShared];

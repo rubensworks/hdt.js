@@ -214,6 +214,24 @@ Equal terms are merged, including blank nodes with the same label,
 so blank nodes of different files must have different labels to stay apart.
 The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv.
 
+Quads can be deleted and inserted while merging, which is how a single HDT file can be updated:
+
+```typescript
+const document = await HdtDocument.fromFile('data.hdt', { index: false });
+await pipeline(
+  Readable.from(catHdt([ document ], { delete: deletedQuads, insert: insertedQuads })),
+  createWriteStream('updated.hdt'),
+);
+```
+
+The result is the same as writing the triples of the documents without the deleted ones, and with the inserted ones.
+Deletions are applied before insertions, as in SPARQL, so a quad that is both deleted and inserted is kept.
+Graphs are ignored, deleted quads that do not occur are skipped, and inserted quads are collected in memory.
+Terms that are no longer used are removed, and terms that are no longer both subject and object stop being shared.
+Since the whole file is rewritten, each update takes time linear in the size of the file.
+Both options accept an RDF/JS stream or an (async) iterable of quads,
+and the header can be configured as when writing HDT files.
+
 ### Options
 
 All methods to open HDT files accept the following options:

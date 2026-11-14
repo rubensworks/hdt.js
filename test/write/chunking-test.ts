@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type * as RDF from '@rdfjs/types';
 import { HdtDocument } from '../../lib/HdtDocument';
+import type { QuadSource } from '../../lib/write/buildHdt';
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile, heapSizeLimit } from '../../lib/write/ChunkStorageFile';
 import { defaultMemoryBudget, serializeHdt } from '../../lib/write/serializeHdt';
-import type { ISerializeHdtOptions, QuadSource } from '../../lib/write/serializeHdt';
+import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
 import { readAsset } from '../util';
 
 const issued = new Date('2026-01-01T00:00:00Z');

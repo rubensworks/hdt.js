@@ -5,8 +5,9 @@ import { ArrayIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { parseControlInformation } from '../../lib/format/ControlInformation';
 import { HdtDocument } from '../../lib/HdtDocument';
+import type { QuadSource } from '../../lib/write/buildHdt';
 import { serializeHdt } from '../../lib/write/serializeHdt';
-import type { ISerializeHdtOptions, QuadSource } from '../../lib/write/serializeHdt';
+import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
 import { normalizedSections } from '../normalizeHdt';
 import { readAsset } from '../util';
 
