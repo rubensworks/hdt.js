@@ -18,6 +18,7 @@ export * from './lib/triples/TripleIdBatch';
 export * from './lib/triples/TriplesIndex';
 export * from './lib/triples/TriplesSearcher';
 export * from './lib/HdtDocument';
+export * from './lib/HdtUnion';
 export * from './lib/write/serializeHdt';
 export * from './lib/write/catHdt';
 export * from './lib/write/ChunkStorage';

@@ -300,6 +300,24 @@ Views share the data, caches, and index of their document, and behave like a fil
 including their counts. Merging views with `catHdt` merges the remaining triples.
 Since nodes are read from the dictionary, views with deletions do not advertise the `indexNodes` feature.
 
+### Unions of documents
+
+Documents that contain different triples, such as the segments of an updatable dataset,
+can be queried as one source:
+
+```typescript
+import { HdtUnion } from 'hdt-js';
+
+const union = new HdtUnion([ base, delta ]);
+const bindingsStream = await engine.queryBindings('SELECT * WHERE { ?s ?p ?o }', { sources: [ union ] });
+```
+
+Triples are not deduplicated, so documents must not contain the same triples.
+Bindings that all documents produce in the order of a component are merged in that order,
+so that Comunica can still merge-join them and skip ahead in them.
+Nodes and distinct terms are only available for a single document,
+and counts of distinct terms are the sums of those of the documents.
+
 ### Limitations
 
 Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt crate are supported:

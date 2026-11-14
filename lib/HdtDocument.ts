@@ -17,7 +17,13 @@ import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { WindowReader } from './io/WindowReader';
 import { StepsIterator } from './StepsIterator';
-import type { IKeyedBatch, ISubjectGroup, ISubjectRun, KeyedSteps } from './SubjectOrderedSearch';
+import type {
+  IKeyedBatch,
+  IOrderedBindingsSteps,
+  ISubjectGroup,
+  ISubjectRun,
+  KeyedSteps,
+} from './SubjectOrderedSearch';
 import {
   appendSorted,
   createKeyedBatch,
@@ -634,7 +640,7 @@ export class HdtDocument {
   /**
    * Search bindings as steps, which also binds a graph variable to the default graph.
    */
-  protected bindingsSteps(
+  public bindingsSteps(
     bindingsFactory: RDF.BindingsFactory,
     subject: RDF.Term,
     predicate: RDF.Term,
@@ -1116,12 +1122,24 @@ export class HdtDocument {
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
   ): AsyncIterator<RDF.Quad> {
+    return new StepsIterator(this.matchSteps(subject, predicate, object, graph));
+  }
+
+  /**
+   * Match quads like `match`, as steps that only yield promises when data must be loaded.
+   */
+  public matchSteps(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    graph?: RDF.Term | null,
+  ): ItemSteps<RDF.Quad> {
     if (!matchesDefaultGraph(graph)) {
-      return new StepsIterator<RDF.Quad>(noSteps());
+      return noSteps();
     }
     const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    return new StepsIterator(this.searchItemsSteps(subject, predicate, object, {}, repeated, this
-      .quadsMaterializer(subject, predicate, object, repeated)));
+    return this.searchItemsSteps(subject, predicate, object, {}, repeated, this
+      .quadsMaterializer(subject, predicate, object, repeated));
   }
 
   /**
@@ -1135,21 +1153,40 @@ export class HdtDocument {
     object: RDF.Term,
     graph: RDF.Term,
   ): AsyncIterator<RDF.Bindings> {
+    const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph);
+    if (ordered) {
+      return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
+    }
+    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+  }
+
+  /**
+   * Bindings of a pattern in the term order of one of its components,
+   * if this document orders bindings, and can do so for the pattern.
+   */
+  public orderedBindingsSteps(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ): IOrderedBindingsSteps | undefined {
     if (this.orderedBindings && matchesDefaultGraph(graph) &&
       !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
       // The object index orders the triples of an object on predicate first
       if (subject.termType === 'Variable' &&
         !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
-        return this.matchSubjectOrdered(bindingsFactory, subject, predicate, object, graph);
+        const search = this.subjectOrderedSearch(bindingsFactory, subject, predicate, object, graph);
+        return { steps: search.steps(), order: 'subject', search };
       }
       // Literals may have multiple ids, of which the triples are produced one after the other
       if (predicate.termType === 'Variable' && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
         object.termType !== 'Literal') {
         const steps = this.predicateOrderedSteps(bindingsFactory, subject, predicate, object, graph);
-        return new KeyedStepsIterator(termOrderSteps(steps), 'predicate');
+        return { steps: termOrderSteps(steps), order: 'predicate' };
       }
     }
-    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+    return undefined;
   }
 
   /**
@@ -1195,26 +1232,25 @@ export class HdtDocument {
   }
 
   /**
-   * Match bindings of a pattern with a variable subject, in the term order of their subjects.
+   * Search bindings of a pattern with a variable subject, in the term order of their subjects.
    */
-  protected matchSubjectOrdered(
+  protected subjectOrderedSearch(
     bindingsFactory: RDF.BindingsFactory,
     subject: RDF.Variable,
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
-  ): KeyedStepsIterator {
+  ): SubjectOrderedSearch {
     const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
-    const search = new SubjectOrderedSearch(
+    return new SubjectOrderedSearch(
       () => this.subjectRunsSteps(predicate, object),
       (run, from) => this.subjectRunSteps(run, from, bindingsFactory, variables, graphVariable, options),
       (group, target, pins) => this.subjectLowerBoundSteps(group, target, pins),
       this.batchSize,
       INITIAL_BATCH_SIZE,
     );
-    return new KeyedStepsIterator(search.steps(), 'subject', search);
   }
 
   /**

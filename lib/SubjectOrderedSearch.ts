@@ -83,11 +83,34 @@ interface IRunState {
 }
 
 /**
+ * A search of keyed bindings that can skip ahead.
+ */
+export interface ISeekableSearch {
+  /**
+   * Skip ahead to keys that are not before the given term, from the next produced batch onwards.
+   */
+  seek: (target: RDF.Term) => void;
+  /**
+   * Indicate that produced bindings were skipped, after which batches start small again.
+   */
+  skipped: () => void;
+}
+
+/**
+ * Keyed steps in the term order of the given component, which can skip ahead if they have a search.
+ */
+export interface IOrderedBindingsSteps {
+  steps: KeyedSteps;
+  order: QuadTermName;
+  search?: ISeekableSearch;
+}
+
+/**
  * Searches bindings in the term order of their subjects, by merging runs of subjects whose ids follow that order.
  * Ids follow the order of UTF-8 bytes within the subjects of one term type of one dictionary section,
  * which runs must bring into the term order.
  */
-export class SubjectOrderedSearch {
+export class SubjectOrderedSearch implements ISeekableSearch {
   private readonly runsSteps: () => Steps<ISubjectRun[]>;
   private readonly createSteps: (run: ISubjectRun, from: number) => KeyedSteps;
   private readonly lowerBoundSteps: (group: ISubjectGroup, target: RDF.Term, pins: PinSet) => Steps<number>;
@@ -435,7 +458,7 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
    * @param resultOrder The component that the keys are of.
    * @param search The search of the steps, if they can skip ahead.
    */
-  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, search?: SubjectOrderedSearch) {
+  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, search?: ISeekableSearch) {
     super();
     this.steps = steps;
     this.resultOrder = [ resultOrder ];

@@ -3,6 +3,7 @@ import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { HdtDocument } from '../lib/HdtDocument';
+import { HdtUnion } from '../lib/HdtUnion';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
 import { compareTerms } from '../lib/util/compareTerms';
 import { serializeHdt } from '../lib/write/serializeHdt';
@@ -80,12 +81,21 @@ function createQuads(): RDF.Quad[] {
   return quads;
 }
 
-async function createHdt(): Promise<Uint8Array<ArrayBuffer>> {
+async function createHdt(quads = createQuads()): Promise<Uint8Array<ArrayBuffer>> {
   const chunks: Uint8Array[] = [];
-  for await (const chunk of serializeHdt(createQuads())) {
+  for await (const chunk of serializeHdt(quads)) {
     chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
+}
+
+/**
+ * Disjoint parts of the quads, as separate files.
+ */
+async function createParts(quads: RDF.Quad[]): Promise<Uint8Array<ArrayBuffer>[]> {
+  // A union requires parts that do not contain the same triples
+  const unique = [ ...new Map(quads.map(quad => [ JSON.stringify(quad), quad ])).values() ];
+  return Promise.all([ 0, 1, 2 ].map(part => createHdt(unique.filter((quad, i) => i % 3 === part))));
 }
 
 function bindingsString(bindings: RDF.Bindings): string {
@@ -133,8 +143,9 @@ async function read(iterator: AsyncIterator<RDF.Bindings>, count: number): Promi
 
 describe('ordered bindings', () => {
   let data: Uint8Array<ArrayBuffer>;
+  let parts: Uint8Array<ArrayBuffer>[];
   let plain: HdtDocument;
-  const documents: [string, () => Promise<HdtDocument>][] = [
+  const documents: [string, () => Promise<Pick<HdtDocument, 'matchBindings'>>][] = [
     [ 'in memory', () => HdtDocument.fromBuffer(data) ],
     [ 'without index', () => HdtDocument.fromBuffer(data, { generateIndex: false }) ],
     [ 'lazily loaded', () => HdtDocument.fromBlob(new Blob([ data ]), {
@@ -144,10 +155,21 @@ describe('ordered bindings', () => {
       cacheSize: 4_096,
       batchSize: 7,
     }) ],
+    [ 'a union of parts', async() => new HdtUnion(await Promise.all(parts.map(part => HdtDocument.fromBuffer(part)))) ],
+    [ 'a union of lazily loaded parts', async() => new HdtUnion(await Promise.all(parts
+      .map(part => HdtDocument.fromBlob(new Blob([ part ]), {
+        orderedBindings: true,
+        pageSize: 64,
+        dictionaryPageSize: 64,
+        cacheSize: 4_096,
+        batchSize: 7,
+      })))) ],
   ];
 
   beforeAll(async() => {
-    data = await createHdt();
+    const quads = createQuads();
+    parts = await createParts(quads);
+    data = await createHdt(quads);
     plain = await HdtDocument.fromBuffer(data, { orderedBindings: false });
   });
 
@@ -163,7 +185,7 @@ describe('ordered bindings', () => {
   ];
 
   describe.each(documents)('%s', (_name, open) => {
-    let document: HdtDocument;
+    let document: Pick<HdtDocument, 'matchBindings'>;
 
     beforeAll(async() => {
       document = await open();
