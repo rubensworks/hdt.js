@@ -8,7 +8,7 @@ import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
 import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
-import { runSteps } from '../util/Steps';
+import { allSteps, loadSteps, runSteps } from '../util/Steps';
 import type { QuadSource } from './buildHdt';
 import { addQuad, buildHdt, consumeQuads } from './buildHdt';
 import { DictionaryBuilder } from './DictionaryBuilder';
@@ -192,6 +192,39 @@ export async function findTriplePositions(document: HdtDocument, quad: RDF.Quad)
     pins.release();
   }
   return positions;
+}
+
+/**
+ * Find the position in a target document of the triple at a position in the SPO order of a source document,
+ * via the exact strings of its terms, so that equal literals with different strings stay distinct.
+ * @return The position, or -1 if the triple does not occur in the target document.
+ */
+export async function findTripleOf(source: HdtDocument, position: number, target: HdtDocument): Promise<number> {
+  const pins = new PinSet();
+  try {
+    return await runSteps(findTripleOfSteps(source, position, target, pins));
+  } finally {
+    pins.release();
+  }
+}
+
+function* findTripleOfSteps(source: HdtDocument, position: number, target: HdtDocument, pins: PinSet): Steps<number> {
+  const { triples, dictionary } = source;
+  const y = triples.yOfZ(position);
+  yield* loadSteps(triples.arrayY.ensure(y, y + 1, pins));
+  yield* loadSteps(triples.arrayZ.ensure(position, position + 1, pins));
+  const ids = [ triples.subjectOfY(y), triples.arrayY.get(y), triples.arrayZ.get(position) ];
+  const strings: string[] = [];
+  for (const [ role, id ] of ids.entries()) {
+    yield* loadSteps(dictionary.ensureIds([ id ], 1, role, pins));
+    strings.push(dictionary.idToString(id, role));
+  }
+  const [ subject, predicate, object ] = yield* allSteps(strings
+    .map((value, role) => target.dictionary.stringToIdSteps(value, role, pins)));
+  if (subject === 0 || predicate === 0 || object === 0) {
+    return -1;
+  }
+  return yield* findTripleSteps(target.triples, subject, predicate, object, pins);
 }
 
 /**

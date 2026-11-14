@@ -13,6 +13,22 @@ import { ASSETS, readAsset } from '../util';
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
 
+// Compactions in the background are awaited after each test, so that they do not run into mocks of later tests
+const compacting = new Set<HdtDataset>();
+const compaction = (<any> HdtDataset.prototype).compaction;
+(<any> HdtDataset.prototype).compaction = function(this: HdtDataset, ...args: any[]): Promise<void> {
+  compacting.add(this);
+  return compaction.apply(this, args);
+};
+// eslint-disable-next-line jest/require-top-level-describe
+afterEach(async() => {
+  for (const dataset of compacting) {
+    // Compactions that a failed test paused are not waited for
+    await Promise.race([ dataset.idle().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1_000)) ]);
+  }
+  compacting.clear();
+});
+
 function key(quad: RDF.Quad): string {
   return [ quad.subject, quad.predicate, quad.object ].map(term => TermConverter.termToString(term)).join(' ');
 }
@@ -29,6 +45,40 @@ let seed = 3;
 function random(n: number): number {
   seed = ((seed * 1_103_515_245) + 12_345) % 2_147_483_648;
   return seed % n;
+}
+
+function live(dataset: HdtDataset): number {
+  return dataset.segments.reduce((sum, segment) => sum + segment.triples - segment.deleted, 0);
+}
+
+/**
+ * Pause the compactions of a dataset once they wrote their merged segment.
+ */
+function pauseCompaction(dataset: HdtDataset): { reached: Promise<string>; resume: () => void } {
+  let reach!: (file: string) => void;
+  let resume!: () => void;
+  const reached = new Promise<string>((resolve) => {
+    reach = resolve;
+  });
+  const resumed = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const current = (<any> dataset).mergeInWorker;
+  if (jest.isMockFunction(current)) {
+    current.mockRestore();
+  }
+  const mergeInWorker = (<any> dataset).mergeInWorker.bind(dataset);
+  jest.spyOn(<any> dataset, 'mergeInWorker').mockImplementation(async(task: any) => {
+    const segment = await mergeInWorker(task);
+    reach(segment.file);
+    await resumed;
+    return segment;
+  });
+  return { reached, resume };
+}
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
 function quad(i: number, j: number): RDF.Quad {
@@ -71,9 +121,18 @@ describe('HdtDataset', () => {
     await expect(HdtDataset.create(directory(), [], { mergeFactor: 1 })).rejects.toThrow('at least 2');
   });
 
-  it('updates like a set of triples, durably', async() => {
+  it.each([ true, false ])('updates like a set of triples, durably, compacting in the background: %s', async(
+    backgroundCompaction,
+  ) => {
     const dir = directory();
-    const options = { mergeFactor: 3, minimumMergeSize: 4, compactionRatio: 0.5, maxSegments: 6, indexThreshold: 20 };
+    const options = {
+      mergeFactor: 3,
+      minimumMergeSize: 4,
+      compactionRatio: 0.5,
+      maxSegments: 6,
+      indexThreshold: 20,
+      backgroundCompaction,
+    };
     const initial = Array.from({ length: 40 }, (value, i) => quad(i, i + 1));
     const dataset = await HdtDataset.create(dir, initial, options);
     const model = new Map(initial.map(item => [ key(item), item ]));
@@ -96,11 +155,16 @@ describe('HdtDataset', () => {
       for (const item of inserted) {
         model.set(key(item), item);
       }
+      // Compactions in the background commit in between, and only sometimes before the check
+      if (step % 4 === 0) {
+        await dataset.idle();
+      }
       await expect(contents(dataset)).resolves.toEqual([ ...model.keys() ].sort());
       expect((await dataset.source.countTriples()).count).toBe(model.size);
       // Every live triple is in exactly one segment
-      expect(dataset.segments.reduce((sum, segment) => sum + segment.triples - segment.deleted, 0)).toBe(model.size);
-      expect(dataset.segments.length).toBeLessThanOrEqual(options.maxSegments);
+      expect(live(dataset)).toBe(model.size);
+      // Segments are only merged into one right away without compactions in the background
+      expect(backgroundCompaction || dataset.segments.length <= options.maxSegments).toBe(true);
       if (dataset.segments.length < segments) {
         merges++;
       }
@@ -111,6 +175,7 @@ describe('HdtDataset', () => {
     }
     expect(merges).toBeGreaterThan(0);
     expect(dataset.segments.some(segment => segment.index)).toBe(true);
+    await dataset.idle();
     await dataset.close();
   }, 60_000);
 
@@ -174,9 +239,14 @@ describe('HdtDataset', () => {
     const dataset = await HdtDataset.create(directory(), [ quad(1, 1) ]);
     const error = Object.assign(new Error('disk full'), { code: 'ENOSPC' });
     const fs = require('node:fs/promises');
-    const spy = jest.spyOn(fs, 'link').mockRejectedValueOnce(error);
-    await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('disk full');
-    spy.mockRestore();
+    const { link } = fs;
+    const spy = jest.spyOn(fs, 'link').mockImplementation((from: any, to: any) =>
+      String(to).includes('manifest-') ? Promise.reject(error) : link(from, to));
+    try {
+      await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('disk full');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('compacts all segments into one', async() => {
@@ -200,6 +270,7 @@ describe('HdtDataset', () => {
     writeFileSync(join(dir, 'unrelated.txt'), 'kept');
     await dataset.update({ insert: [ quad(2, 2) ]});
     await dataset.update({ delete: [ quad(1, 1) ]});
+    await dataset.idle();
     const files = readdirSync(dir);
     expect(files.filter(name => name.startsWith('manifest-'))).toEqual([ `manifest-${String(dataset.generation).padStart(10, '0')}.json` ]);
     expect(files).not.toContain('manifest.tmp-0011aabb');
@@ -409,7 +480,10 @@ describe('HdtDataset files and instances', () => {
   });
 
   it('applies the merge policy again after a conflicting merge', async() => {
-    const dataset = await HdtDataset.create(directory(), [ quad(1, 1) ], { maxSegments: 1 });
+    const dataset = await HdtDataset.create(directory(), [ quad(1, 1) ], {
+      maxSegments: 1,
+      backgroundCompaction: false,
+    });
     const merge = jest.spyOn(<any> dataset, 'mergeSegments');
     merge.mockRejectedValueOnce(new ConcurrentCommitError(3));
     await dataset.update({ insert: [ quad(2, 2) ]});
@@ -496,7 +570,7 @@ describe('HdtDataset files and instances', () => {
       throw new Error('merge input failed');
     });
     try {
-      await expect(dataset.compact()).rejects.toThrow('merge input failed');
+      await expect((<any> dataset).mergeSegments([ 0 ])).rejects.toThrow('merge input failed');
     } finally {
       spy.mockRestore();
     }
@@ -525,12 +599,46 @@ describe('HdtDataset files and instances', () => {
       await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('Timed out waiting for the lock');
     });
 
-    it('waits for locks that are being written', async() => {
+    it('waits for locks until they are released', async() => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
-      writeFileSync(join(dir, 'LOCK'), '');
+      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
       setTimeout(() => rmSync(join(dir, 'LOCK')), 300);
       await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+    });
+
+    it('takes over corrupt locks, which writers that stopped while creating them do not leave', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
+      writeFileSync(join(dir, 'LOCK'), '');
+      await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      expect(readdirSync(dir)).not.toContain('LOCK');
+      // A writer that stops while creating a lock leaves a temporary file, which is garbage
+      writeFileSync(join(dir, 'LOCK.tmp-00aa11bb'), '{');
+      const past = new Date(Date.now() - 120_000);
+      utimesSync(join(dir, 'LOCK.tmp-00aa11bb'), past, past);
+      (<any> dataset).lastGarbageCollection = Number.NEGATIVE_INFINITY;
+      await (<any> dataset).collectGarbage();
+      expect(readdirSync(dir)).not.toContain('LOCK.tmp-00aa11bb');
+    });
+
+    it('retries locks that are released while they are read', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
+      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
+      const fs = require('node:fs/promises');
+      const { open } = fs;
+      const spy = jest.spyOn(fs, 'open').mockImplementation(async(path: any, ...args: any[]) => {
+        if (String(path).endsWith('LOCK')) {
+          rmSync(path, { force: true });
+        }
+        return open(path, ...args);
+      });
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('waits for locks of processes that can not be signaled', async() => {
@@ -544,17 +652,404 @@ describe('HdtDataset files and instances', () => {
       kill.mockRestore();
     });
 
-    it('rejects locks that can not be created', async() => {
+    it('rejects locks that can not be created or read', async() => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ]);
       const fs = require('node:fs/promises');
-      const open = fs.open;
-      const spy = jest.spyOn(fs, 'open').mockImplementation((path: any, ...args: any[]) =>
-        String(path).endsWith('LOCK') ?
+      const { link, open } = fs;
+      const linked = jest.spyOn(fs, 'link').mockImplementation((from: any, to: any) =>
+        String(to).endsWith('LOCK') ?
           Promise.reject(Object.assign(new Error('read-only'), { code: 'EROFS' })) :
+          link(from, to));
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('read-only');
+      } finally {
+        linked.mockRestore();
+      }
+      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
+      const opened = jest.spyOn(fs, 'open').mockImplementation((path: any, ...args: any[]) =>
+        String(path).endsWith('LOCK') ?
+          Promise.reject(Object.assign(new Error('not readable'), { code: 'EACCES' })) :
           open(path, ...args));
-      await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('read-only');
-      spy.mockRestore();
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('not readable');
+      } finally {
+        opened.mockRestore();
+      }
+      expect(readdirSync(dir).filter(name => name.startsWith('LOCK.tmp-'))).toEqual([]);
+    });
+  });
+});
+
+describe('HdtDataset compaction', () => {
+  const base = Array.from({ length: 30 }, (value, i) => quad(i, i));
+  const manual = { compactionRatio: 100, maxSegments: 100 };
+
+  async function expectContents(dataset: HdtDataset, model: Map<string, RDF.Quad>): Promise<void> {
+    await expect(contents(dataset)).resolves.toEqual([ ...model.keys() ].sort());
+    expect(live(dataset)).toBe(model.size);
+    const reopened = await HdtDataset.open(dataset.directory);
+    await expect(contents(reopened)).resolves.toEqual([ ...model.keys() ].sort());
+    await reopened.close();
+  }
+
+  function apply(model: Map<string, RDF.Quad>, change: { insert?: RDF.Quad[]; delete?: RDF.Quad[] }): typeof change {
+    for (const item of change.delete ?? []) {
+      model.delete(key(item));
+    }
+    for (const item of change.insert ?? []) {
+      model.set(key(item), item);
+    }
+    return change;
+  }
+
+  it('deletes triples from the merged segment that updates deleted during the compaction', async() => {
+    const dataset = await HdtDataset.create(directory(), base, manual);
+    const model = new Map(base.map(item => [ key(item), item ]));
+    await dataset.update(apply(model, { insert: [ quad(100, 1), quad(101, 2) ]}));
+    await dataset.update(apply(model, { insert: [ quad(102, 3) ], delete: [ quad(100, 1) ]}));
+    await dataset.update(apply(model, { delete: [ quad(0, 0) ]}));
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    const file = await pause.reached;
+    // The large segment loses triples, a small one all its triples, and inserted triples are kept
+    await dataset.update(apply(model, { delete: [ quad(1, 1), quad(2, 2), quad(101, 2) ], insert: [ quad(200, 1) ]}));
+    await dataset.update(apply(model, { delete: [ quad(200, 1), quad(3, 3) ], insert: [ quad(201, 2) ]}));
+    pause.resume();
+    await compaction;
+    expect(dataset.segments).toEqual([
+      expect.objectContaining({ file, triples: 31, deleted: 4 }),
+      expect.objectContaining({ triples: 1, deleted: 0 }),
+    ]);
+    await expectContents(dataset, model);
+  });
+
+  it('keeps equal literals of different ids apart', async() => {
+    const dataset = await HdtDataset.import(directory(), join(ASSETS, 'edge.hdt'), manual);
+    const quads = await dataset.source.match().toArray();
+    await dataset.update({ insert: [ quad(1, 1) ]});
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    await pause.reached;
+    // Deleting a literal deletes all of its ids
+    const literal = quads.find(item => item.object.termType === 'Literal' &&
+      quads.filter(other => other.equals(item)).length > 1)!;
+    await dataset.update({ delete: [ literal ]});
+    pause.resume();
+    await compaction;
+    expect(dataset.segments).toHaveLength(1);
+    expect(dataset.segments[0].deleted).toBe(quads.filter(other => other.equals(literal)).length);
+    await expect(dataset.source.match().toArray()).resolves.toHaveLength(live(dataset));
+    await expect(dataset.source.match(literal.subject, literal.predicate, literal.object).toArray())
+      .resolves.toEqual([]);
+  });
+
+  it('deletes triples of segments that other writers merged during the compaction', async() => {
+    const dir = directory();
+    const dataset = await HdtDataset.create(dir, base, manual);
+    const model = new Map(base.map(item => [ key(item), item ]));
+    for (const i of [ 100, 101, 102 ]) {
+      await dataset.update(apply(model, { insert: [ quad(i, 1) ]}));
+    }
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    await pause.reached;
+    const other = await HdtDataset.open(dir, manual);
+    await (<any> other).mergeSegments([ 1, 2 ]);
+    await other.update(apply(model, { delete: [ quad(5, 5) ]}));
+    pause.resume();
+    await compaction;
+    // The segment of the other writer is kept, and the merged segment replaces the others
+    expect(dataset.segments).toEqual([
+      expect.objectContaining({ triples: 33, deleted: 3 }),
+      expect.objectContaining({ triples: 2, deleted: 0 }),
+    ]);
+    await expectContents(dataset, model);
+  });
+
+  it('discards compactions that do not reduce the number of segments or deleted triples', async() => {
+    const dir = directory();
+    const dataset = await HdtDataset.create(dir, base, manual);
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    let pause = pauseCompaction(dataset);
+    let compaction = dataset.compact();
+    let file = await pause.reached;
+    await dataset.update({ delete: [ quad(100, 1) ]});
+    let generation = dataset.generation;
+    pause.resume();
+    await compaction;
+    expect(dataset.generation).toBe(generation);
+    expect(readdirSync(dir).filter(name => name.startsWith(file))).toEqual([]);
+
+    // Neither are compactions of which all segments are gone
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    pause = pauseCompaction(dataset);
+    compaction = dataset.compact();
+    file = await pause.reached;
+    await dataset.clear();
+    generation = dataset.generation;
+    pause.resume();
+    await compaction;
+    expect(dataset.generation).toBe(generation);
+    expect(dataset.segments).toEqual([]);
+    expect(readdirSync(dir).filter(name => name.startsWith(file))).toEqual([]);
+  });
+
+  it('merges other segments while compacting', async() => {
+    const dir = directory();
+    const options = { mergeFactor: 2, minimumMergeSize: 1, compactionRatio: 0, maxSegments: 100 };
+    const dataset = await HdtDataset.create(dir, base, { ...options, compactionRatio: 100 });
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    const file = await pause.reached;
+    const inputs = new Set(dataset.segments.map(segment => segment.file));
+    await expect((<any> dataset).mergingSegments()).resolves.toEqual(inputs);
+    // Another writer reads the segments of the compaction from its lock, and leaves them and the compaction alone
+    const other = await HdtDataset.open(dir, options);
+    await expect((<any> other).mergingSegments()).resolves.toEqual(inputs);
+    const merged: string[][] = [];
+    for (const writer of [ dataset, other ]) {
+      const mergeSegments = (<any> writer).mergeSegments.bind(writer);
+      jest.spyOn(<any> writer, 'mergeSegments').mockImplementation((indexes: any) => {
+        merged.push((<number[]> indexes).map(i => writer.segments[i].file));
+        return mergeSegments(indexes);
+      });
+    }
+    const compact = jest.spyOn(<any> other, 'compaction');
+    for (let i = 0; i < 4; i++) {
+      await other.update({ insert: [ quad(200 + i, 1) ]});
+      await dataset.update({ insert: [ quad(300 + i, 1) ]});
+    }
+    expect(merged.length).toBeGreaterThan(0);
+    expect(merged.flat().filter(name => inputs.has(name))).toEqual([]);
+    expect(compact).not.toHaveBeenCalled();
+    pause.resume();
+    await compaction;
+    expect(dataset.segments[0].file).toBe(file);
+    await expect(contents(dataset)).resolves.toHaveLength(39);
+    expect(live(dataset)).toBe(39);
+  });
+
+  it('knows which segments it merges before it read them', async() => {
+    const dataset = await HdtDataset.create(directory(), base, manual);
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    const compaction = dataset.compact();
+    await expect((<any> dataset).mergingSegments())
+      .resolves.toEqual(new Set(dataset.segments.map(segment => segment.file)));
+    await compaction;
+    await expect((<any> dataset).mergingSegments()).resolves.toBeUndefined();
+  });
+
+  it('compacts in the background once the merge policy requires it', async() => {
+    const dir = directory();
+    const dataset = await HdtDataset.create(dir, base, { compactionRatio: 0.2 });
+    await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
+    await dataset.idle();
+    expect(dataset.segments).toEqual([ expect.objectContaining({ triples: 37, deleted: 0 }) ]);
+    // Closing waits for compactions
+    await dataset.update({ delete: base.slice(0, 7) });
+    await dataset.close();
+    const reopened = await HdtDataset.open(dir);
+    expect(reopened.segments).toEqual([ expect.objectContaining({ triples: 30, deleted: 0 }) ]);
+  });
+
+  it('reports failed compactions in the background when idle', async() => {
+    const dataset = await HdtDataset.create(directory(), base, { compactionRatio: 0.2 });
+    const spy = jest.spyOn(<any> dataset, 'mergeInWorker').mockRejectedValueOnce(new Error('merge input failed'));
+    await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
+    await expect(dataset.idle()).rejects.toThrow('merge input failed');
+    await expect(dataset.idle()).resolves.toBeUndefined();
+    expect(dataset.segments).toHaveLength(2);
+    // The next update that requires it compacts again
+    await dataset.update({ insert: [ quad(200, 1) ]});
+    await dataset.idle();
+    expect(dataset.segments).toHaveLength(1);
+    spy.mockRestore();
+  });
+
+  it('fails compactions of which deleted triples are missing from the merged segment', async() => {
+    const dataset = await HdtDataset.create(directory(), base, manual);
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    await pause.reached;
+    await dataset.update({ delete: [ quad(1, 1) ]});
+    const cat = require('../../lib/write/catHdt');
+    const spy = jest.spyOn(cat, 'findTripleOf').mockResolvedValue(-1);
+    pause.resume();
+    await expect(compaction).rejects.toThrow('is missing from');
+    spy.mockRestore();
+    expect(dataset.segments).toHaveLength(2);
+  });
+
+  it('keeps the files of compactions until they are committed', async() => {
+    const dir = directory();
+    const options = { ...manual, garbageDelay: 400, keepGenerations: 1 };
+    const dataset = await HdtDataset.create(dir, base, options);
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    const other = await HdtDataset.open(dir, options);
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    const file = await pause.reached;
+    // A file of the same generation that no writer keeps recent is removed meanwhile
+    const orphan = file.replace(/-[\da-f]+\.hdt$/u, '-0badf00d.hdt');
+    writeFileSync(join(dir, orphan), 'orphan');
+    for (let i = 0; i < 8; i++) {
+      await sleep(100);
+      await other.update({ insert: [ quad(200 + i, 1) ]});
+      await dataset.update({ insert: [ quad(300 + i, 1) ]});
+      expect(readdirSync(dir)).toContain(file);
+    }
+    expect(readdirSync(dir)).not.toContain(orphan);
+    pause.resume();
+    await compaction;
+    expect(dataset.segments[0].file).toBe(file);
+    await expect(contents(dataset)).resolves.toHaveLength(47);
+  });
+
+  it('keeps the segments of compactions of other writers', async() => {
+    const dir = directory();
+    const dataset = await HdtDataset.create(dir, base, manual);
+    await dataset.update({ insert: [ quad(100, 1) ]});
+    const small = dataset.segments[1].file;
+    const pause = pauseCompaction(dataset);
+    const compaction = dataset.compact();
+    await pause.reached;
+    // The segment is old enough to be removed once it is garbage
+    const past = new Date(Date.now() - 10_000);
+    utimesSync(join(dir, small), past, past);
+    const other = await HdtDataset.open(dir, { ...manual, garbageDelay: 1_000, keepGenerations: 1 });
+    await other.update({ delete: [ quad(100, 1) ]});
+    await other.update({ insert: [ quad(101, 1) ]});
+    expect(readdirSync(dir)).toContain(small);
+    pause.resume();
+    await compaction;
+    (<any> other).lastGarbageCollection = Number.NEGATIVE_INFINITY;
+    await (<any> other).collectGarbage();
+    expect(readdirSync(dir)).not.toContain(small);
+  });
+
+  describe('in worker threads', () => {
+    const threads = require('node:worker_threads');
+    const { Worker } = threads;
+
+    async function task(dataset: HdtDataset): Promise<any> {
+      return {
+        directory: dataset.directory,
+        inputs: dataset.segments.map(segment => ({ file: segment.file, deletions: new Float64Array() })),
+        output: 'seg-0000000009-0000aaaa.hdt',
+        triples: live(dataset),
+        indexThreshold: 100,
+      };
+    }
+
+    it('reports errors of merges', async() => {
+      const dataset = await HdtDataset.create(directory(), base, manual);
+      const failing = { ...await task(dataset), inputs: [{ file: 'missing.hdt', deletions: new Float64Array() }]};
+      await expect((<any> dataset).mergeInWorker(failing)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it.each([
+      [ 'fail to start', join(__dirname, 'missing-worker.js') ],
+      [ 'stop without a result', join(__dirname, 'silent-worker.cjs') ],
+    ])('fails if workers %s', async(_name, script) => {
+      const dataset = await HdtDataset.create(directory(), base, manual);
+      const spy = jest.spyOn(threads, 'Worker').mockImplementation((path: any, options: any) =>
+        new Worker(script, options));
+      try {
+        await expect((<any> dataset).mergeInWorker(await task(dataset))).rejects.toThrow(/Cannot find module|without/u);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  describe('locks', () => {
+    function lock(dir: string, holder: object | undefined, modified = new Date()): void {
+      writeFileSync(join(dir, 'COMPACTION'), holder ? JSON.stringify({ inputs: [], ...holder }) : '{');
+      utimesSync(join(dir, 'COMPACTION'), modified, modified);
+    }
+
+    it('waits for compactions of other writers', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, base, { ...manual, lockTimeout: 50 });
+      await dataset.update({ insert: [ quad(100, 1) ]});
+      lock(dir, { pid: process.pid, host: hostname() });
+      await expect(dataset.compact()).rejects.toThrow('Timed out waiting for the compaction');
+      const waiting = HdtDataset.open(dir, { ...manual, lockTimeout: 2_000 }).then(async(other) => {
+        await other.compact();
+        return other;
+      });
+      setTimeout(() => rmSync(join(dir, 'COMPACTION')), 200);
+      await expect(waiting.then(other => other.segments.length)).resolves.toBe(1);
+    });
+
+    it('leaves compactions in the background to other writers', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, base, { compactionRatio: 0.2 });
+      lock(dir, { pid: process.pid, host: hostname() });
+      const compact = jest.spyOn(<any> dataset, 'compaction');
+      await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
+      expect(compact).not.toHaveBeenCalled();
+      // A compaction that starts while another writer holds the lock gives up
+      const generation = dataset.generation;
+      await (<any> dataset).compaction(false);
+      await dataset.idle();
+      expect(dataset.generation).toBe(generation);
+    });
+
+    it.each([
+      [ 'processes that no longer exist', async() => {
+        const exited = spawn(process.execPath, [ '-e', '0' ]);
+        await new Promise(resolve => exited.on('exit', resolve));
+        return { holder: { pid: exited.pid, host: hostname() }, modified: new Date() };
+      } ],
+      [ 'writers that did not keep them recent', async() => ({
+        holder: { pid: 1, host: `${hostname()}-other` },
+        modified: new Date(Date.now() - 120_000),
+      }) ],
+      [ 'writers that left them corrupt', async() => ({ holder: undefined, modified: new Date() }) ],
+    ])('takes over compactions of %s', async(_name, holder) => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, base, { ...manual, lockTimeout: 50 });
+      await dataset.update({ insert: [ quad(100, 1) ]});
+      const { holder: contents, modified } = await holder();
+      lock(dir, contents, modified);
+      await expect((<any> dataset).mergingSegments()).resolves.toBeUndefined();
+      await dataset.compact();
+      expect(dataset.segments).toHaveLength(1);
+      expect(readdirSync(dir)).not.toContain('COMPACTION');
+    });
+
+    it('rejects compaction locks that can not be read or created', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, base, manual);
+      await dataset.update({ insert: [ quad(100, 1) ]});
+      // A lock of another writer, which is read
+      lock(dir, { pid: process.pid, host: hostname() });
+      const fs = require('node:fs/promises');
+      const { link, open } = fs;
+      const read = jest.spyOn(fs, 'open').mockImplementation((path: any, ...args: any[]) =>
+        String(path).endsWith('COMPACTION') ?
+          Promise.reject(Object.assign(new Error('not readable'), { code: 'EACCES' })) :
+          open(path, ...args));
+      try {
+        await expect(dataset.update({ insert: [ quad(101, 1) ]})).rejects.toThrow('not readable');
+      } finally {
+        read.mockRestore();
+      }
+      rmSync(join(dir, 'COMPACTION'));
+      const linked = jest.spyOn(fs, 'link').mockImplementation((from: any, to: any) =>
+        String(to).endsWith('COMPACTION') ?
+          Promise.reject(Object.assign(new Error('read-only'), { code: 'EROFS' })) :
+          link(from, to));
+      try {
+        await expect(dataset.compact()).rejects.toThrow('read-only');
+      } finally {
+        linked.mockRestore();
+      }
+      expect(readdirSync(dir).filter(name => name.startsWith('COMPACTION.tmp-'))).toEqual([]);
     });
   });
 });

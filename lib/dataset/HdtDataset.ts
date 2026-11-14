@@ -2,9 +2,11 @@
 /* eslint-disable import/no-nodejs-modules */
 import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { copyFile, link, mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
+import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
+import { Worker } from 'node:worker_threads';
 
 /* eslint-enable import/no-nodejs-modules */
 import type * as RDF from '@rdfjs/types';
@@ -15,15 +17,19 @@ import { HdtUnion } from '../HdtUnion';
 import { TripleDeletions } from '../triples/TripleDeletions';
 import type { QuadSource } from '../write/buildHdt';
 import { consumeQuads } from '../write/buildHdt';
-import { catHdt, findTriplePositions } from '../write/catHdt';
+import { catHdt, findTripleOf, findTriplePositions } from '../write/catHdt';
 import { serializeHdt } from '../write/serializeHdt';
 import { parseDeletions, serializeDeletions } from './DeletionFile';
+import { writeDurably } from './files';
+import type { IMergeTask } from './mergeSegmentFiles';
 
 const MANIFEST = /^manifest-(\d+)\.json$/u;
 // Files of the dataset, with the generation in which they were written
 const DATA_FILE = /^seg-(\d+)-[\da-f]+\.hdt(?:\.index\.v1-1|\.del-(\d+)-[\da-f]+)?$/u;
-const TEMPORARY_FILE = /^manifest\.tmp-[\da-f]+$/u;
+const TEMPORARY_FILE = /^(?:manifest|LOCK|COMPACTION)\.tmp-[\da-f]+$/u;
 const LOCK_FILE = 'LOCK';
+// Held by the writer that merges all segments, with the files of the segments that it merges
+const COMPACTION_FILE = 'COMPACTION';
 
 /**
  * A generation of a dataset, which lists its segments.
@@ -117,6 +123,20 @@ export interface IHdtDatasetOptions {
    * The maximum number of times that a commit is retried after another writer committed first.
    */
   maxRetries?: number;
+  /**
+   * If all segments are merged in the background, while updates continue, instead of during the update
+   * that requires it. Triples that updates delete in the meantime are deleted from the merged segment as well.
+   */
+  backgroundCompaction?: boolean;
+}
+
+/**
+ * A segment that is being merged, as it was when the merge started.
+ */
+interface ICompactionInput {
+  segment: IDatasetSegment;
+  document: HdtDocument;
+  deletions: TripleDeletions;
 }
 
 /**
@@ -156,6 +176,13 @@ export class HdtDataset {
   // Small segments that this instance wrote, which are opened from memory instead of their files
   private readonly written = new Map<string, Uint8Array>();
   private lastGarbageCollection = Number.NEGATIVE_INFINITY;
+  // Compactions run one after another, outside of other writes
+  private compacting: Promise<unknown> = Promise.resolve();
+  private pendingCompactions = 0;
+  private compactionInputs: Set<string> | undefined;
+  // Files that a compaction of this instance reads or writes, which may not be used by any generation
+  private readonly compactionFiles = new Set<string>();
+  private compactionError: Error | undefined;
 
   protected constructor(directory: string, options: IHdtDatasetOptions) {
     this.directory = directory;
@@ -171,6 +198,7 @@ export class HdtDataset {
       isolation: options.isolation ?? 'serializable',
       lockTimeout: options.lockTimeout ?? 60_000,
       maxRetries: options.maxRetries ?? 50,
+      backgroundCompaction: options.backgroundCompaction ?? true,
     };
     if (this.options.mergeFactor < 2) {
       throw new Error('The merge factor must be at least 2');
@@ -193,7 +221,7 @@ export class HdtDataset {
       throw new Error(`A dataset already exists in ${directory}`);
     }
     const dataset = new HdtDataset(directory, options);
-    const segment = await dataset.writeSegment(1, serializeHdt(quads));
+    const segment = await dataset.writeSegment(segmentName(1), serializeHdt(quads));
     await dataset.commit({ version: 1, generation: 1, segments: segment ? [ segment ] : []});
     await dataset.refresh();
     return dataset;
@@ -213,7 +241,7 @@ export class HdtDataset {
       throw new Error(`A dataset already exists in ${directory}`);
     }
     const dataset = new HdtDataset(directory, options);
-    const name = `seg-${pad(1)}-${token()}.hdt`;
+    const name = segmentName(1);
     const document = await HdtDocument.fromFile(file, { index: false });
     const triples = document.triples.numTriples;
     await document.close();
@@ -319,7 +347,7 @@ export class HdtDataset {
    * Quads that are not in the dataset are not deleted, quads that are in it are not inserted again,
    * and graphs are ignored.
    * The update is durable once the returned promise resolves.
-   * Afterwards, segments may be merged.
+   * Afterwards, segments may be merged, of which the merge of all segments may continue in the background.
    * @param quads The quads to delete and insert.
    * @param quads.insert The quads to insert.
    * @param quads.delete The quads to delete.
@@ -363,24 +391,38 @@ export class HdtDataset {
 
   /**
    * Merge all segments into one, leaving out deleted triples.
+   * Updates continue meanwhile, of which inserted segments are kept,
+   * and of which deleted triples are deleted from the merged segment.
+   * If another writer is merging all segments, this waits until it is done, and then merges them if needed.
    */
-  public compact(): Promise<void> {
-    return this.write(() => this.locked(this.options.isolation, async() => {
-      await this.retrying(async() => {
-        await this.refresh();
-        if (this.manifest.segments.length > 1 || this.manifest.segments.some(segment => segment.deleted > 0)) {
-          await this.mergeSegments(this.manifest.segments.map((segment, i) => i));
-        }
-      });
-      await this.collectGarbage();
-    }));
+  public async compact(): Promise<void> {
+    await this.compaction(true);
   }
 
   /**
-   * Close the files of the dataset.
+   * Wait until the merges of all segments by this instance are done, including those in the background.
+   * @throws The error of a merge in the background that failed since the previous call, if any,
+   *   after which the merge is started again by the next update that requires it.
+   */
+  public async idle(): Promise<void> {
+    while (this.pendingCompactions > 0) {
+      await this.compacting;
+    }
+    const error = this.compactionError;
+    this.compactionError = undefined;
+    if (error) {
+      throw error;
+    }
+  }
+
+  /**
+   * Close the files of the dataset, after pending writes, including merges in the background.
    */
   public async close(): Promise<void> {
     await this.writing;
+    while (this.pendingCompactions > 0) {
+      await this.compacting;
+    }
     await Promise.all([ ...this.documents.values() ].map(document => document.close()));
     this.documents.clear();
   }
@@ -478,7 +520,7 @@ export class HdtDataset {
       // Segments of which all triples are deleted are left out
     }
     // Inserted triples are distinct, since their terms are
-    const segment = await this.writeSegment(generation, serializeHdt(inserted.values()), inserted.size);
+    const segment = await this.writeSegment(segmentName(generation), serializeHdt(inserted.values()), inserted.size);
     if (segment) {
       next.push(segment);
     }
@@ -547,14 +589,23 @@ export class HdtDataset {
     const largest = live.indexOf(Math.max(...live));
     const changes = live.reduce((sum, count, i) => i === largest ? sum : sum + count, 0) +
       segments[largest].deleted;
+    // Segments that are being merged into one are not merged otherwise
+    const merging = await this.mergingSegments();
     if (segments.length > this.options.maxSegments || changes > this.options.compactionRatio * live[largest]) {
-      await this.mergeSegments(segments.map((segment, i) => i));
-      return true;
+      if (!this.options.backgroundCompaction) {
+        await this.mergeSegments(segments.map((segment, i) => i));
+        return true;
+      }
+      if (!merging) {
+        // eslint-disable-next-line ts/no-floating-promises
+        this.compaction(false);
+        return false;
+      }
     }
     // Other segments of a similar size are merged with each other
     const tiers = new Map<number, number[]>();
     for (const [ i, count ] of live.entries()) {
-      if (i !== largest) {
+      if (i !== largest && !merging?.has(segments[i].file)) {
         const tier = count < this.options.minimumMergeSize ?
           0 :
           Math.floor(Math.log(count / this.options.minimumMergeSize) / Math.log(this.options.mergeFactor)) + 1;
@@ -579,31 +630,264 @@ export class HdtDataset {
     // Segments of which all triples are deleted are left out by updates, so merged segments contain triples
     // Segments contain different triples, so the merged segment contains all their live triples
     const triples = inputs.reduce((sum, input) => sum + segments[input].triples - segments[input].deleted, 0);
-    const merged = (await this.writeSegment(generation, catHdt(views), triples))!;
+    const merged = (await this.writeSegment(segmentName(generation), catHdt(views), triples))!;
     const next = [ ...segments.filter((segment, i) => !inputs.includes(i)), merged ];
-    // The largest segment comes first
-    next.sort((left, right) => (right.triples - right.deleted) - (left.triples - left.deleted));
+    next.sort(bySize);
     await this.commit({ version: 1, generation, segments: next });
     await this.refresh();
   }
 
   /**
-   * Write an HDT file as a segment of the given generation, with an index if it is large enough.
+   * The files of the segments that this instance or another writer is merging into one, if any.
+   * While this instance has not read the segments that it merges yet, all segments are.
+   */
+  protected async mergingSegments(): Promise<Set<string> | undefined> {
+    if (this.pendingCompactions > 0) {
+      return this.compactionInputs ?? new Set(this.manifest.segments.map(segment => segment.file));
+    }
+    const holder = await readCompactionLock(join(this.directory, COMPACTION_FILE), this.options.garbageDelay);
+    return holder ? new Set(holder.inputs) : undefined;
+  }
+
+  /**
+   * Merge all segments into one, after earlier merges of this instance.
+   * @param wait If this waits for merges of other writers, and fails if it fails,
+   *   instead of leaving it to other writers, and reporting failures via `idle`.
+   */
+  protected compaction(wait: boolean): Promise<void> {
+    this.pendingCompactions++;
+    const result = this.compacting.then(() => this.compactConcurrently(wait)).finally(() => {
+      this.pendingCompactions--;
+    });
+    const settled = result.catch((error: unknown) => {
+      if (!wait) {
+        this.compactionError = <Error> error;
+      }
+    });
+    this.compacting = settled;
+    return wait ? result : settled;
+  }
+
+  /**
+   * Merge all segments of the newest generation into one, while other writes continue,
+   * and commit it instead of them, without the triples that were deleted from them meanwhile.
+   * @param wait If this waits for merges of other writers, instead of leaving it to them.
+   */
+  protected async compactConcurrently(wait: boolean): Promise<void> {
+    const locked = await this.lockSegments(wait);
+    if (!locked) {
+      return;
+    }
+    const { generation, inputs, release } = locked;
+    const file = segmentName(generation + 1);
+    const index = `${file}.index.v1-1`;
+    this.compactionInputs = new Set(inputs.map(input => input.segment.file));
+    // Its segments are read by the worker by name, after their files may have become garbage
+    for (const name of [ file, index, ...this.compactionInputs ]) {
+      this.compactionFiles.add(name);
+    }
+    // Files that no generation uses are removed by other writers once they are old, so they are kept recent
+    const keepAlive = setInterval(() => {
+      touch([ file, index, COMPACTION_FILE ].map(name => join(this.directory, name))).catch(() => {});
+    }, Math.min(Math.max(this.options.garbageDelay / 4, 10), 2_147_483_647));
+    keepAlive.unref();
+    let document: HdtDocument | undefined;
+    let adopted = false;
+    let committed: boolean | undefined;
+    try {
+      const merged = await this.mergeInWorker({
+        directory: this.directory,
+        inputs: inputs.map(input => ({
+          file: input.segment.file,
+          deletions: Float64Array.from(input.deletions.positions()),
+        })),
+        output: file,
+        // Segments contain different triples, so the merged segment contains all their live triples
+        triples: inputs.reduce((sum, input) => sum + input.segment.triples - input.segment.deleted, 0),
+        indexThreshold: this.options.indexThreshold,
+      });
+      document = await this.openSegment(merged);
+      committed = await this.write(() => this.locked(this.options.isolation, async() => {
+        const done = await this.retrying(() => this.commitCompaction(inputs, merged, document!));
+        if (done) {
+          adopted = true;
+          this.documents.set(file, document!);
+          await this.refresh();
+        }
+        this.compactionFiles.clear();
+        await this.collectGarbage();
+        return done;
+      }));
+    } finally {
+      clearInterval(keepAlive);
+      this.compactionInputs = undefined;
+      this.compactionFiles.clear();
+      if (!adopted) {
+        await document?.close();
+      }
+      // Files that were not committed are removed, unless it is unknown if they were
+      if (committed === false) {
+        await Promise.all([ file, index ].map(name => rm(join(this.directory, name), { force: true })));
+      }
+      await release();
+    }
+  }
+
+  /**
+   * Merge segments in a worker thread, since merging takes long without waiting for anything,
+   * so that this thread can continue meanwhile.
+   */
+  protected async mergeInWorker(task: IMergeTask): Promise<IDatasetSegment> {
+    const worker = new Worker(join(__dirname, 'compactionWorker.js'), { workerData: task });
+    try {
+      return await new Promise<IDatasetSegment>((resolve, reject) => {
+        worker.once('message', (message: { segment?: IDatasetSegment; error?: { message: string; code?: string }}) => {
+          if (message.error) {
+            reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
+          } else {
+            resolve(message.segment!);
+          }
+        });
+        worker.once('error', reject);
+        worker.once('exit', () => reject(new Error('The compaction worker stopped without a result')));
+      });
+    } finally {
+      await worker.terminate();
+    }
+  }
+
+  /**
+   * Read the segments of the newest generation, and take the lock of merging them into one.
+   * @param wait If this waits while another writer holds the lock, instead of giving up.
+   * @return The generation, its segments, and a function that releases the lock,
+   *   or undefined if there is nothing to merge, or if another writer holds the lock and this does not wait.
+   */
+  protected async lockSegments(
+    wait: boolean,
+  ): Promise<{ generation: number; inputs: ICompactionInput[]; release: () => Promise<void> } | undefined> {
+    const deadline = Date.now() + this.options.lockTimeout;
+    for (let delay = 1; ; delay = Math.min(delay * 2, 50)) {
+      await this.refresh();
+      const { generation, segments } = this.manifest;
+      if (segments.length < 2 && !segments.some(segment => segment.deleted > 0)) {
+        return undefined;
+      }
+      // The segments are read before anything else can change them
+      const inputs = segments.map((segment) => {
+        const document = this.documents.get(segment.file)!;
+        const deletions = this.deletions.get(segment.file)!.deletions ?? TripleDeletions.empty(document.triples);
+        return { segment, document, deletions };
+      });
+      const release = await lockCompaction(
+        this.directory,
+        segments.map(segment => segment.file),
+        this.options.garbageDelay,
+      );
+      if (release) {
+        return { generation, inputs, release };
+      }
+      if (!wait) {
+        return undefined;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for the compaction of the dataset in ${this.directory}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+
+  /**
+   * Commit a merged segment instead of the segments that it was merged from, in the next generation,
+   * without the triples that were deleted from those segments since the merge started.
+   * @return If it was committed, which it is not if all triples of those segments are gone,
+   *   or if it would replace a single segment without having fewer deleted triples.
+   */
+  protected async commitCompaction(
+    inputs: ICompactionInput[],
+    merged: IDatasetSegment,
+    document: HdtDocument,
+  ): Promise<boolean> {
+    await this.refresh();
+    const { segments } = this.manifest;
+    const current = new Map(segments.map(segment => [ segment.file, segment ]));
+    // Segments only disappear once their triples are deleted or merged by another writer
+    const remaining = segments.filter(segment => inputs.some(input => input.segment.file === segment.file));
+    if (remaining.length === 0) {
+      return false;
+    }
+    const removed = await Promise.all(inputs.map(input => this.deletedSince(input, current.get(input.segment.file))));
+    // Replacing a single segment is only worth it with fewer deleted triples
+    const count = removed.reduce((sum, positions) => sum + positions.length, 0);
+    if (remaining.length === 1 && count >= remaining[0].deleted) {
+      return false;
+    }
+    const deleted: number[] = [];
+    for (const [ i, input ] of inputs.entries()) {
+      for (const position of removed[i]) {
+        const target = await findTripleOf(input.document, position, document);
+        if (target < 0) {
+          throw new Error(`Triple ${position} of ${input.segment.file} is missing from ${merged.file}`);
+        }
+        deleted.push(target);
+      }
+    }
+    const generation = this.manifest.generation + 1;
+    const segment: IDatasetSegment = { ...merged, deletions: [], deleted: deleted.length };
+    if (deleted.length > 0) {
+      const name = `${merged.file}.del-${pad(generation)}-${token()}`;
+      deleted.sort((left, right) => left - right);
+      await writeDurably(join(this.directory, name), [ serializeDeletions(deleted) ]);
+      segment.deletions.push(name);
+    }
+    const next = [ ...segments.filter(other => !inputs.some(input => input.segment.file === other.file)), segment ];
+    next.sort(bySize);
+    // This fails if the merged files were removed, which other writers only do if they were not kept recent
+    await touch([ merged.file, ...merged.index ? [ merged.index ] : [] ].map(name => join(this.directory, name)));
+    await this.commit({ version: 1, generation, segments: next });
+    return true;
+  }
+
+  /**
+   * The positions of triples that were deleted from a segment since a merge of it started.
+   * @param input The segment when the merge started.
+   * @param current The segment now, or undefined if it is gone,
+   *   in which case all its triples are gone from it, by deletions or a merge of another writer.
+   */
+  protected async deletedSince(input: ICompactionInput, current: IDatasetSegment | undefined): Promise<number[]> {
+    const positions: number[] = [];
+    if (current) {
+      // Generations only add deletion files to segments
+      for (const file of current.deletions.slice(input.segment.deletions.length)) {
+        for (const position of parseDeletions(await readFile(join(this.directory, file)), file)) {
+          positions.push(position);
+        }
+      }
+    } else {
+      for (let position = 0; position < input.segment.triples; position++) {
+        if (!input.deletions.has(position)) {
+          positions.push(position);
+        }
+      }
+    }
+    return positions;
+  }
+
+  /**
+   * Write an HDT file as a segment, with an index if it is large enough.
    * Small segments are kept in memory as well, so that they can be opened without reading them.
-   * @param generation The generation.
+   * @param file The name of the file.
    * @param chunks The bytes of the HDT file.
    * @param known The number of triples of the file, if it is known.
    * @return The segment, or undefined if it contains no triples, in which case nothing is written.
    */
   protected async writeSegment(
-    generation: number,
+    file: string,
     chunks: AsyncIterable<Uint8Array>,
     known?: number,
   ): Promise<IDatasetSegment | undefined> {
     if (known === 0) {
       return undefined;
     }
-    const file = `seg-${pad(generation)}-${token()}.hdt`;
     const path = join(this.directory, file);
     const parts: Uint8Array[] = [];
     const small = known !== undefined && known < this.options.indexThreshold;
@@ -695,15 +979,7 @@ export class HdtDataset {
     const documents = await Promise.all(manifest.segments.map(async(segment) => {
       let document = this.documents.get(segment.file);
       if (!document) {
-        const bytes = this.written.get(segment.file);
-        this.written.delete(segment.file);
-        // Indexes are loaded upfront, so that they can not be removed before they are needed
-        document = bytes ?
-          await HdtDocument.fromBuffer(bytes, this.options.document) :
-          await HdtDocument.fromFile(join(this.directory, segment.file), {
-            ...this.options.document,
-            eagerIndex: Boolean(segment.index),
-          });
+        document = await this.openSegment(segment);
         this.documents.set(segment.file, document);
       }
       return document;
@@ -735,6 +1011,21 @@ export class HdtDataset {
   }
 
   /**
+   * Open the HDT file of a segment, from memory if this instance wrote it and it is small.
+   */
+  protected async openSegment(segment: IDatasetSegment): Promise<HdtDocument> {
+    const bytes = this.written.get(segment.file);
+    this.written.delete(segment.file);
+    // Indexes are loaded upfront, so that they can not be removed before they are needed
+    return bytes ?
+      HdtDocument.fromBuffer(bytes, this.options.document) :
+      HdtDocument.fromFile(join(this.directory, segment.file), {
+        ...this.options.document,
+        eagerIndex: Boolean(segment.index),
+      });
+  }
+
+  /**
    * The view of a segment without its deleted triples.
    */
   protected viewOf(segment: IDatasetSegment): HdtDocument {
@@ -756,7 +1047,9 @@ export class HdtDataset {
     const generations = names.map(name => MANIFEST.exec(name)).filter(Boolean).map(match => Number(match![1]))
       .sort((left, right) => right - left);
     const kept = generations.slice(0, this.options.keepGenerations);
-    const used = new Set<string>();
+    // Segments that a writer is merging are read by name, and files that it writes are not used yet
+    const merging = await readCompactionLock(join(this.directory, COMPACTION_FILE), this.options.garbageDelay);
+    const used = new Set<string>([ ...this.compactionFiles, ...merging?.inputs ?? [] ]);
     for (const generation of kept) {
       const contents = await readIfExists(join(this.directory, manifestName(generation)));
       if (contents === undefined) {
@@ -804,24 +1097,23 @@ function manifestName(generation: number): string {
   return `manifest-${pad(generation)}.json`;
 }
 
+function segmentName(generation: number): string {
+  return `seg-${pad(generation)}-${token()}.hdt`;
+}
+
 /**
- * Write a new file, and synchronize it to disk.
+ * Order segments by decreasing number of live triples, so that the largest one comes first.
  */
-async function writeDurably(path: string, chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<void> {
-  const handle = await open(path, 'wx');
-  try {
-    for await (const chunk of chunks) {
-      for (let written = 0; written < chunk.length;) {
-        written += (await handle.write(chunk, written)).bytesWritten;
-      }
-    }
-    await handle.sync();
-  } catch (error: unknown) {
-    await handle.close();
-    await rm(path, { force: true });
-    throw error;
-  }
-  await handle.close();
+function bySize(left: IDatasetSegment, right: IDatasetSegment): number {
+  return (right.triples - right.deleted) - (left.triples - left.deleted);
+}
+
+/**
+ * Set the modification time of files to now.
+ */
+async function touch(paths: string[]): Promise<void> {
+  const now = new Date();
+  await Promise.all(paths.map(path => utimes(path, now, now)));
 }
 
 /**
@@ -878,18 +1170,8 @@ async function acquireLock(directory: string, timeout: number): Promise<() => Pr
   const path = join(directory, LOCK_FILE);
   const deadline = Date.now() + timeout;
   for (let wait = 1; ; wait = Math.min(wait * 2, 50)) {
-    try {
-      const handle = await open(path, 'wx');
-      try {
-        await handle.writeFile(JSON.stringify({ pid: process.pid, host: hostname() }));
-      } finally {
-        await handle.close();
-      }
+    if (await createLock(path, { pid: process.pid, host: hostname() })) {
       return () => rm(path, { force: true });
-    } catch (error: unknown) {
-      if ((<NodeJS.ErrnoException> error).code !== 'EEXIST') {
-        throw error;
-      }
     }
     if (await isAbandonedLock(path)) {
       await rm(path, { force: true });
@@ -903,25 +1185,114 @@ async function acquireLock(directory: string, timeout: number): Promise<() => Pr
 }
 
 /**
- * If the process that holds a lock on this host no longer exists.
+ * Create a lock file together with its contents, so that it is never read partially,
+ * and so that it is complete or does not exist if the process stops.
+ * @return If it was created, which it is not if it exists.
+ */
+async function createLock(path: string, contents: object): Promise<boolean> {
+  const temporary = `${path}.tmp-${token()}`;
+  await writeFile(temporary, JSON.stringify(contents));
+  try {
+    await link(temporary, path);
+    return true;
+  } catch (error: unknown) {
+    if ((<NodeJS.ErrnoException> error).code !== 'EEXIST') {
+      throw error;
+    }
+    return false;
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/**
+ * Read a lock and the time at which it was modified, from the same file.
+ * @return If it exists, and its holder, which is undefined if the lock is corrupt,
+ *   which locks are only if they were not created by `createLock`.
+ */
+async function readLock<T>(path: string): Promise<{ exists: boolean; holder?: T; modified: number }> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch (error: unknown) {
+    if ((<NodeJS.ErrnoException> error).code === 'ENOENT') {
+      return { exists: false, modified: 0 };
+    }
+    throw error;
+  }
+  try {
+    const [ contents, stats ] = await Promise.all([ handle.readFile('utf8'), handle.stat() ]);
+    try {
+      return { exists: true, holder: <T> JSON.parse(contents), modified: stats.mtimeMs };
+    } catch {
+      return { exists: true, modified: stats.mtimeMs };
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * If a lock is corrupt, or if the process that holds it on this host no longer exists.
  */
 async function isAbandonedLock(path: string): Promise<boolean> {
-  let holder: { pid: number; host: string };
+  const { exists, holder } = await readLock<{ pid: number; host: string }>(path);
+  return exists && (!holder || (holder.host === hostname() && !processExists(holder.pid)));
+}
+
+/**
+ * If a process exists on this host.
+ */
+function processExists(pid: number): boolean {
   try {
-    holder = <typeof holder> JSON.parse(await readFile(path, 'utf8'));
-  } catch {
-    // The lock is being written, or was released
-    return false;
-  }
-  if (holder.host !== hostname()) {
-    return false;
-  }
-  try {
-    process.kill(holder.pid, 0);
-    return false;
+    process.kill(pid, 0);
+    return true;
   } catch (error: unknown) {
-    return (<NodeJS.ErrnoException> error).code === 'ESRCH';
+    return (<NodeJS.ErrnoException> error).code !== 'ESRCH';
   }
+}
+
+/**
+ * Take the lock of merging all segments into one, unless another writer holds it.
+ * Locks of processes on this host that no longer exist, and locks that their holder did not keep recent,
+ * are taken over. If two writers take over a lock at the same time, which is rare, both merge,
+ * after which the merge that is committed last finds its segments gone, and is discarded.
+ * @param directory The directory of the dataset.
+ * @param inputs The files of the segments that are merged.
+ * @param delay The time after which a lock that was not kept recent is taken over, in milliseconds.
+ * @return A function that releases the lock, or undefined if another writer holds it.
+ */
+async function lockCompaction(
+  directory: string,
+  inputs: string[],
+  delay: number,
+): Promise<(() => Promise<void>) | undefined> {
+  const path = join(directory, COMPACTION_FILE);
+  for (;;) {
+    if (await createLock(path, { pid: process.pid, host: hostname(), inputs })) {
+      return () => rm(path, { force: true });
+    }
+    if (await readCompactionLock(path, delay)) {
+      return undefined;
+    }
+    await rm(path, { force: true });
+  }
+}
+
+/**
+ * The holder of the lock of merging all segments into one, or undefined if no writer holds it that is active.
+ * @param path The path of the lock.
+ * @param delay The time after which a lock that was not kept recent is abandoned, in milliseconds.
+ */
+async function readCompactionLock(
+  path: string,
+  delay: number,
+): Promise<{ pid: number; host: string; inputs: string[] } | undefined> {
+  const { holder, modified } = await readLock<{ pid: number; host: string; inputs: string[] }>(path);
+  if (!holder || Date.now() - modified >= delay || (holder.host === hostname() && !processExists(holder.pid))) {
+    return undefined;
+  }
+  return holder;
 }
 
 /**

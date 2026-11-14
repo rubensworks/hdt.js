@@ -36,6 +36,8 @@ const value = DF.namedNode(`${EX}value`);
       }, { isolation });
     }
   }
+  // Compactions in the background fail here
+  await dataset.idle();
   await dataset.close();
 })().catch((error) => {
   process.stderr.write(`${error.stack}\n`);

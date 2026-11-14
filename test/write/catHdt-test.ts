@@ -6,7 +6,7 @@ import { HdtDocument } from '../../lib/HdtDocument';
 import { PageCache } from '../../lib/io/PageCache';
 import { Bitmap } from '../../lib/structure/Bitmap';
 import { LogArray } from '../../lib/structure/LogArray';
-import { BitmapWriter, catHdt, createIdMap, LogArrayWriter, TriplesOutput } from '../../lib/write/catHdt';
+import { BitmapWriter, catHdt, createIdMap, findTripleOf, LogArrayWriter, TriplesOutput } from '../../lib/write/catHdt';
 import { serializeHdt } from '../../lib/write/serializeHdt';
 import { readAsset } from '../util';
 
@@ -205,6 +205,42 @@ describe('catHdt', () => {
   it('merges no documents', async() => {
     const merged = await HdtDocument.fromBuffer(await collect(catHdt([], { issued })));
     expect(merged.triples.numTriples).toBe(0);
+  });
+});
+
+describe('findTripleOf', () => {
+  it('finds triples of a document in another by the exact strings of their terms', async() => {
+    // Equal literals of different ids, such as "x" and "x"^^xsd:string, are different triples
+    const bytes = readAsset('edge.hdt');
+    const source = await HdtDocument.fromBlob(new Blob([ bytes ]), { pageSize: 64, dictionaryPageSize: 64 });
+    const other = await HdtDocument.fromBuffer(await collect(serializeHdt([
+      DF.quad(DF.namedNode('http://ex.org/a'), DF.namedNode('http://ex.org/b'), DF.literal('c')),
+    ], { issued })));
+    const target = await HdtDocument.fromBuffer(await collect(catHdt([ source, other ], { issued })));
+    const { numTriples } = source.triples;
+    const positions = await Promise.all(Array.from({ length: numTriples }, (value, i) =>
+      findTripleOf(source, i, target)));
+    expect(new Set(positions).size).toBe(numTriples);
+    for (const [ i, position ] of positions.entries()) {
+      await expect(findTripleOf(target, position, source)).resolves.toBe(i);
+    }
+  });
+
+  it('finds no triples of which a term or the triple itself is missing', async() => {
+    const [ s, p, o, x, q, r ] = [ 's', 'p', 'o', 'x', 'q', 'r' ].map(name => DF.namedNode(`http://ex.org/${name}`));
+    const target = await HdtDocument.fromBuffer(await collect(serializeHdt([
+      DF.quad(s, p, o),
+      DF.quad(o, q, s),
+    ], { issued })));
+    const source = await HdtDocument.fromBuffer(await collect(serializeHdt([
+      DF.quad(s, p, o),
+      DF.quad(x, p, o),
+      DF.quad(s, r, o),
+      DF.quad(s, p, x),
+      DF.quad(s, q, o),
+    ], { issued })));
+    const positions = await Promise.all(Array.from({ length: 5 }, (value, i) => findTripleOf(source, i, target)));
+    expect(positions.filter(position => position >= 0)).toHaveLength(1);
   });
 });
 

@@ -35,6 +35,9 @@
   "browser": {
     "./lib/io/ByteSourceFile.js": false,
     "./lib/dataset/HdtDataset.js": false,
+    "./lib/dataset/compactionWorker.js": false,
+    "./lib/dataset/files.js": false,
+    "./lib/dataset/mergeSegmentFiles.js": false,
     "./lib/write/ChunkStorageFile.js": false
   },
   "scripts": {
