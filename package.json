@@ -34,6 +34,7 @@
   ],
   "browser": {
     "./lib/io/ByteSourceFile.js": false,
+    "./lib/dataset/HdtDataset.js": false,
     "./lib/write/ChunkStorageFile.js": false
   },
   "scripts": {

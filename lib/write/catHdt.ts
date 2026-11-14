@@ -148,7 +148,11 @@ async function findDeletions(
 ): Promise<void> {
   await consumeQuads(quads, async(quad) => {
     for (const [ input, document ] of documents.entries()) {
-      for (const position of await findTriples(document, quad)) {
+      const positions = await findTriplePositions(document, quad);
+      if (!positions) {
+        throw new Error('Deleted quads cannot contain variables');
+      }
+      for (const position of positions) {
         deletions[input] ??= new Uint32Array(Math.ceil(document.triples.numTriples / 32));
         deletions[input][position >>> 5] |= 1 << (position & 31);
       }
@@ -157,16 +161,19 @@ async function findDeletions(
 }
 
 /**
- * Find the positions of the triples of a document that are equal to a quad, of which literals can have multiple ids.
+ * Find the positions in the SPO order of the triples of a file that are equal to a quad,
+ * of which there can be multiple, since equal literals can have multiple ids.
+ * Deleted triples of views are found as well.
+ * @return The positions, or undefined if the quad contains variables.
  */
-async function findTriples(document: HdtDocument, quad: RDF.Quad): Promise<number[]> {
+export async function findTriplePositions(document: HdtDocument, quad: RDF.Quad): Promise<number[] | undefined> {
   const [ subjects, predicates, objects ] = await Promise.all([
     document.termToIds(quad.subject, TripleComponentRole.subject),
     document.termToIds(quad.predicate, TripleComponentRole.predicate),
     document.termToIds(quad.object, TripleComponentRole.object),
   ]);
   if (!subjects || !predicates || !objects) {
-    throw new Error('Deleted quads cannot contain variables');
+    return undefined;
   }
   const positions: number[] = [];
   const pins = new PinSet();

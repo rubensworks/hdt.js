@@ -284,6 +284,53 @@ for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
 }
 ```
 
+### Updatable datasets
+
+HDT files can not be changed, so updating one means rewriting it, which takes time linear in its size.
+An updatable dataset avoids that, by keeping a directory of HDT files, of which updates only write the changes:
+
+```typescript
+import { HdtDataset, HdtDatasetSource } from 'hdt-js';
+
+// Create a dataset from quads, or from an existing HDT file with HdtDataset.import
+const dataset = await HdtDataset.create('my-dataset', quads);
+await dataset.update({ delete: deletedQuads, insert: insertedQuads });
+
+// Query the current generation, or follow generations that other processes commit
+const bindingsStream = await engine.queryBindings('SELECT * WHERE { ?s ?p ?o }', {
+  sources: [ new HdtDatasetSource(dataset) ],
+});
+```
+
+Each generation of a dataset is a manifest that lists its segments: HDT files, of which some triples may be deleted.
+Every live triple is in exactly one segment, so the dataset is their union without their deleted triples.
+An update writes the positions of deleted triples, and inserts triples into a small new segment.
+Quads that are not in the dataset are not deleted, quads that are in it are not inserted again, and graphs are ignored.
+Segments of a similar size are merged once there are `mergeFactor` of them,
+and all segments are merged into one once the changes exceed `compactionRatio` of the largest segment,
+or if there are more than `maxSegments`.
+Queries over a few segments are about as fast as over a single file,
+but each additional segment makes patterns of terms in all segments slower to merge.
+
+Updates are durable once their promise resolves: files are synchronized to disk
+before the manifest that uses them is published, by creating it exclusively.
+Multiple writers, such as processes, can update a dataset at the same time.
+With the default `serializable` isolation, an update holds a lock file while it reads and commits its quads,
+so updates with WHERE clauses behave as if they ran one after another.
+With `snapshot` isolation, updates run in parallel, and retry their commit if another writer committed first.
+Locks and exclusive creation of files are only reliable on local file systems.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `mergeFactor` | 4 | The number of segments of similar size that are merged into one. |
+| `minimumMergeSize` | 1000 | Segments with fewer live triples than this are of the smallest size. |
+| `compactionRatio` | 0.1 | All segments are merged once the changes since the largest segment exceed this ratio of it. |
+| `maxSegments` | 10 | All segments are merged if there are more than this many. |
+| `indexThreshold` | 100000 | Segments of at least this many triples get an index file. |
+| `isolation` | `serializable` | `serializable` or `snapshot`, see above. |
+| `keepGenerations` | 2 | The number of recent generations whose files are kept for readers that have not caught up. |
+| `garbageDelay` | 60000 | Unused files are only removed once they are at least this many milliseconds old. |
+
 ### Deleted triples
 
 A view of a document can leave out triples by their positions in the SPO order of the file,
