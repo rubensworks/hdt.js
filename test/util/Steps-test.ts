@@ -4,6 +4,7 @@ import {
   noSteps,
   runItemStepsSynchronously,
   runSteps,
+  loadedSynchronously,
   runStepsSynchronously,
   valueSteps,
 } from '../../lib/util/Steps';
@@ -43,6 +44,11 @@ describe('Steps', () => {
     }
     expect(runStepsSynchronously(loaded())).toBe(1);
     expect(() => runStepsSynchronously(loading())).toThrow('Data could not be loaded synchronously');
+  });
+
+  it('checks that data was loaded synchronously', () => {
+    expect(() => loadedSynchronously(undefined)).not.toThrow();
+    expect(() => loadedSynchronously(Promise.resolve())).toThrow('Data could not be loaded synchronously');
   });
 
   it('collects items synchronously if nothing must be loaded', () => {

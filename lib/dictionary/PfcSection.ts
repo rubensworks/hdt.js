@@ -1,12 +1,12 @@
 import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
-import { PagedRegion } from '../io/PagedRegion';
+import { PAGE_OVERLAP, PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { LogArray, parseLogArrayHeader } from '../structure/LogArray';
 import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
-import { runSteps } from '../util/Steps';
+import { loadedSynchronously, runSteps } from '../util/Steps';
 import type { IVByteResult } from '../util/VByte';
 import { decodeVByte } from '../util/VByte';
 
@@ -102,6 +102,13 @@ export class PfcSection {
     this.numBlocks = Math.max(0, blocks.length - 1);
     this.blocks = blocks;
     this.text = text;
+  }
+
+  /**
+   * If missing data is loaded synchronously, such as from local files, so that searches never wait.
+   */
+  public get synchronous(): boolean {
+    return this.text.source.readInto !== undefined;
   }
 
   /**
@@ -321,6 +328,9 @@ export class PfcSection {
     if (this.isResident()) {
       return this.candidateBlockLoaded(key);
     }
+    if (this.synchronous) {
+      return this.candidateBlockSynchronously(key, pins);
+    }
     let low = 0;
     let high = this.numBlocks - 1;
     let candidate = -1;
@@ -404,6 +414,58 @@ export class PfcSection {
       }
     }
     return false;
+  }
+
+  /**
+   * Variant of `candidateBlockSteps` for data that is loaded synchronously,
+   * which compares the key within loaded pages, without pinning every compared block.
+   */
+  protected candidateBlockSynchronously(key: Uint8Array, pins: PinSet): [ number, boolean ] {
+    let low = 0;
+    let high = this.numBlocks - 1;
+    let candidate = -1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const cmp = this.compareBlockSynchronously(mid, key);
+      if (cmp === 0) {
+        return [ mid, true ];
+      }
+      if (cmp < 0) {
+        candidate = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    if (candidate >= 0) {
+      // The candidate is searched next
+      loadedSynchronously(this.ensureBlocks([ candidate ], pins));
+    }
+    return [ candidate, false ];
+  }
+
+  /**
+   * Compare the first string of a block with the given key, loading its data synchronously if needed.
+   */
+  private compareBlockSynchronously(block: number, key: Uint8Array): number {
+    const { blocks, text } = this;
+    if (!blocks.region.resident) {
+      loadedSynchronously(blocks.ensure(block, block + 2));
+    }
+    const start = blocks.get(block);
+    const end = blocks.get(block + 1);
+    const pageIndex = Math.floor(start / text.pageSize);
+    if (!text.pages[pageIndex]) {
+      loadedSynchronously(text.ensure(start, start + 1));
+    }
+    const offset = start - (pageIndex * text.pageSize);
+    // At most the length of the key and a terminator are compared, which must be in the data of the page,
+    // which can be followed by padding
+    if (offset + key.length < text.pageSize + PAGE_OVERLAP) {
+      return compareNullTerminated(text.pages[pageIndex]!.bytes, offset, key);
+    }
+    loadedSynchronously(text.ensure(start, end));
+    return compareNullTerminated(text.bytes(start, end), 0, key);
   }
 
   /**

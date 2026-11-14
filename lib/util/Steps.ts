@@ -85,6 +85,15 @@ export function* loadSteps(loading: Promise<void> | undefined): Steps<void> {
 }
 
 /**
+ * Check that data was loaded synchronously, as sources with `readInto` do.
+ */
+export function loadedSynchronously(loading: Promise<void> | undefined): void {
+  if (loading) {
+    throw new Error('Data could not be loaded synchronously');
+  }
+}
+
+/**
  * Run steps that must not load data asynchronously.
  */
 export function runStepsSynchronously<T>(steps: Steps<T>): T {

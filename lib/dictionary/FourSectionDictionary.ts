@@ -222,7 +222,7 @@ export class FourSectionDictionary {
       return yield* this.predicates.locateSteps(key, pins);
     }
     const section = role === TripleComponentRole.subject ? this.subjects : this.objects;
-    if (!this.isResident(role)) {
+    if (!this.isResident(role) && !this.shared.synchronous) {
       // Both sections are searched at once, so that their data is loaded in parallel
       const [ shared, local ] = yield* allSteps([ this.shared.locateSteps(key, pins), section.locateSteps(key, pins) ]);
       return shared > 0 ? shared : (local > 0 ? local + this.numShared : 0);
