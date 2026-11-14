@@ -5,6 +5,7 @@ import { matchesDefaultGraph } from './dictionary/TermConverter';
 import type { HdtDocument } from './HdtDocument';
 import { PinSet } from './io/PageCache';
 import { StepsIterator } from './StepsIterator';
+import { LargeSet } from './util/LargeSet';
 import type { ItemSteps } from './util/Steps';
 import { noSteps, runStepsSynchronously } from './util/Steps';
 
@@ -119,7 +120,11 @@ export class DistinctTerms {
     const { numSubjects, numPredicates, numObjects } = this.document.dictionary;
     const sizes = [ numSubjects + 1, numPredicates + 1, numObjects + 1 ];
     const numeric = positions.reduce((product, position) => product * sizes[position], 1) <= Number.MAX_SAFE_INTEGER;
-    const seen = new Set<number | string>();
+    // Ids of a single position are deduplicated in a bitmap, which is faster than a set
+    const bitmap = !distinct && positions.length === 1 ?
+      new Uint32Array(Math.ceil(sizes[positions[0]] / 32)) :
+      undefined;
+    const seen = new LargeSet<number | string>();
     for (const [ s, p, o ] of query.patterns) {
       for (const step of this.document.searcher.searchSteps(s, p, o, {
         offset: 0,
@@ -130,7 +135,15 @@ export class DistinctTerms {
         const ids = [ batch.subjects, batch.predicates, batch.objects ];
         const tuples: number[][] = [];
         for (let i = 0; i < batch.length; i++) {
-          if (!distinct) {
+          if (bitmap) {
+            const id = ids[positions[0]][i];
+            const word = Math.floor(id / 32);
+            const bit = 1 << (id % 32);
+            if ((bitmap[word] & bit) !== 0) {
+              continue;
+            }
+            bitmap[word] |= bit;
+          } else if (!distinct) {
             let key: number | string = 0;
             if (numeric) {
               for (const position of positions) {
@@ -168,7 +181,7 @@ export class DistinctTerms {
     }
     // Equal literals can have different ids, so tuples with those are deduplicated
     const objectIndex = idPositions.indexOf(2);
-    const seenTwins = new Set<string>();
+    const seenTwins = new LargeSet<string>();
     for (const step of this.distinctIdSteps(query)) {
       const tuples = <number[][]> step;
       const pins = new PinSet();
