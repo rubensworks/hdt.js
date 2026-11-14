@@ -57,8 +57,10 @@ import {
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
-// Page size of parts of files that are too large to stay cached
-const LARGE_REGION_PAGE_SIZE = 16_384;
+// Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
+const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
+// Default cache size of local files, which are often queried repeatedly, so that their pages are not read again
+const FILE_CACHE_SIZE = 536_870_912;
 const ENCODER = new TextEncoder();
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
@@ -309,15 +311,15 @@ export class HdtDocument {
         throw new Error(`The page size must be a positive multiple of 8, got ${size}`);
       }
     }
-    // Parts that can not stay cached are mostly read at random, for which large pages read much more than needed
-    const largeRegionPageSize = options.pageSize === undefined && options.dictionaryPageSize === undefined &&
-      preferredPageSize > LARGE_REGION_PAGE_SIZE ?
-      LARGE_REGION_PAGE_SIZE :
+    // Large parts are mostly read at random, for which large pages read much more than needed
+    const largeRegions = options.pageSize === undefined && options.dictionaryPageSize === undefined &&
+      preferredPageSize > LARGE_REGIONS.pageSize ?
+      LARGE_REGIONS :
       undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
-      new PageCache(options.cacheSize ?? 134_217_728, largeRegionPageSize);
+      new PageCache(options.cacheSize ?? 134_217_728, largeRegions);
     const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
     const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize));
 
@@ -445,7 +447,13 @@ export class HdtDocument {
       new ByteSourceBuffer(await readFileToBuffer(path)) :
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
     const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
-    return HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks });
+    return HdtDocument.fromSource(source, {
+      ...options,
+      cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
+      index,
+      ranks,
+      indexRanks,
+    });
   }
 
   /**

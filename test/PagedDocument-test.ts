@@ -6,6 +6,8 @@ import { DataFactory } from 'rdf-data-factory';
 import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import type { IHdtDocumentOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
+import { ByteSourceFile } from '../lib/io/ByteSourceFile';
+import type { PageCache } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
@@ -159,16 +161,26 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
   }, 60_000);
 
-  it('reads parts of files that can not stay cached in smaller pages', async() => {
-    const { arrayZ } = (await HdtDocument.fromFile(path)).triples;
-    expect(arrayZ.region.length).toBeGreaterThan(20_000);
-    expect(arrayZ.region.pageSize).toBe(Math.min(262_144, Math.ceil(arrayZ.region.length / 8) * 8));
-    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000 })).triples.arrayZ.region.pageSize).toBe(16_384);
+  it('reads large parts of files in smaller pages, and caches more of files', async() => {
+    const cache = (document: HdtDocument): PageCache => (<any> document).cache;
+    const defaults = cache(await HdtDocument.fromFile(path));
+    expect(defaults.maxBytes).toBe(536_870_912);
+    expect(defaults.largeRegions).toEqual({ length: 67_108_864, pageSize: 16_384 });
+    expect(cache(await HdtDocument.fromFile(path, { cacheSize: 1_000 })).maxBytes).toBe(1_000);
     // Unless page sizes are configured
-    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000, pageSize: 32_768 })).triples.arrayZ.region.pageSize)
-      .toBe(32_768);
-    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000, dictionaryPageSize: 32_768 }))
-      .dictionary.objects.text.pageSize).toBe(32_768);
+    expect(cache(await HdtDocument.fromFile(path, { pageSize: 32_768 })).largeRegions).toBeUndefined();
+    expect(cache(await HdtDocument.fromFile(path, { dictionaryPageSize: 32_768 })).largeRegions).toBeUndefined();
+    // Sources that prefer small pages already use them
+    const file = new ByteSourceFile(path);
+    const smallPages = await HdtDocument.fromSource({
+      inMemory: false,
+      preferredPageSize: 16_384,
+      getSize: () => file.getSize(),
+      read: (offset, length) => file.read(offset, length),
+      close: () => file.close(),
+    });
+    expect(cache(smallPages).largeRegions).toBeUndefined();
+    expect(cache(smallPages).maxBytes).toBe(134_217_728);
   }, 60_000);
 
   it('only serializes rank directories of indexes that were read', async() => {
