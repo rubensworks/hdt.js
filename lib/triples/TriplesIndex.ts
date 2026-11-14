@@ -16,6 +16,10 @@ import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 
 const INDEX_FORMAT = '<http://purl.org/HDT/hdt#indexFoQ>';
+// Number of values of the triples that are loaded at once while generating an index
+const INDEX_CHUNK = 4_194_304;
+// Number of Y positions of objects that are sorted in memory at once while generating an index, using 1 GiB
+const INDEX_STAGING = 134_217_728;
 
 /**
  * Additional indexes for triple patterns with unbound subjects, compatible with hdt-cpp's `.hdt.index.v1-1` files.
@@ -108,81 +112,90 @@ export class TriplesIndex {
   }
 
   /**
-   * Generate an index in memory, which requires loading all triples,
-   * as steps that only yield if data must be loaded.
+   * Generate an index in memory, as steps that only yield if data must be loaded.
+   * The index is written directly into its final arrays, and objects are read in chunks,
+   * so that memory use is about the size of the index plus the predicates of the triples.
    * @param triples The triples.
    * @param residentCache A non-evicting page cache.
+   * @param staging The number of Y positions of objects to sort in memory at once, at 8 bytes each.
    */
-  public static* generateSteps(triples: BitmapTriples, residentCache: PageCache): Steps<TriplesIndex> {
+  public static* generateSteps(
+    triples: BitmapTriples,
+    residentCache: PageCache,
+    staging = INDEX_STAGING,
+  ): Steps<TriplesIndex> {
     const { arrayY, arrayZ, bitmapZ } = triples;
-    const numY = arrayY.length;
     const numZ = arrayZ.length;
     const pins = new PinSet();
     try {
-      for (const array of [ arrayY, arrayZ ]) {
-        const loading = array.ensure(0, array.length, pins);
-        if (loading) {
-          yield loading;
-        }
+      const loadingY = arrayY.ensure(0, arrayY.length, pins);
+      if (loadingY) {
+        yield loadingY;
       }
       const loadingZ = bitmapZ.ensureBits(0, bitmapZ.bits, pins);
       if (loadingZ) {
         yield loadingZ;
       }
+      const predicates = TriplesIndex.groupPredicates(arrayY, bitmapZ, residentCache);
 
-      // Group Y positions by predicate
-      let numPredicates = 0;
-      for (let y = 0; y < numY; y++) {
-        numPredicates = Math.max(numPredicates, arrayY.get(y));
-      }
-      const predicateStarts = new Float64Array(numPredicates + 1);
-      for (let y = 0; y < numY; y++) {
-        predicateStarts[arrayY.get(y)]++;
-      }
-      const predicateEnds = TriplesIndex.toStarts(predicateStarts);
-      const predicatePositions = TriplesIndex.createIdArray(numY, numY);
-      const predicateCounts = new Float64Array(numPredicates);
-      let zEnd = 0;
-      for (let y = 0; y < numY; y++) {
-        const predicate = arrayY.get(y);
-        predicatePositions[predicateStarts[predicate]++] = y;
-        const zStart = zEnd;
-        zEnd = bitmapZ.nextOne(zStart) + 1;
-        predicateCounts[predicate - 1] += zEnd - zStart;
-      }
-      let maxCount = 0;
-      for (const count of predicateCounts) {
-        maxCount = Math.max(maxCount, count);
-      }
-
-      // Group Y positions by object, inserted in order of predicate and Y position
-      let numObjects = 0;
-      for (let z = 0; z < numZ; z++) {
-        numObjects = Math.max(numObjects, arrayZ.get(z));
-      }
-      const objectStarts = new Float64Array(numObjects + 1);
-      for (let z = 0; z < numZ; z++) {
-        objectStarts[arrayZ.get(z)]++;
-      }
-      const objectEnds = TriplesIndex.toStarts(objectStarts);
-      const objectPositions = TriplesIndex.createIdArray(numZ, numY);
-      for (let i = 0; i < numY; i++) {
-        const y = predicatePositions[i];
-        const start = triples.zStart(y);
-        const end = triples.zEndFrom(start);
-        for (let z = start; z < end; z++) {
-          objectPositions[objectStarts[arrayZ.get(z)]++] = y;
+      // Hot loops are kept out of this generator, as V8 optimizes them better in plain functions
+      let objectCounts = TriplesIndex.createIdArray(1_024, numZ);
+      for (let from = 0; from < numZ; from += INDEX_CHUNK) {
+        const to = Math.min(from + INDEX_CHUNK, numZ);
+        const chunkPins = new PinSet();
+        try {
+          const loading = arrayZ.ensure(from, to, chunkPins);
+          if (loading) {
+            yield loading;
+          }
+          objectCounts = TriplesIndex.countObjects(arrayZ, from, to, objectCounts);
+        } finally {
+          chunkPins.release();
         }
       }
+      let numObjects = objectCounts.length - 1;
+      while (numObjects > 0 && objectCounts[numObjects] === 0) {
+        numObjects--;
+      }
+      const objectCursors = TriplesIndex.createIdArray(numObjects + 1, numZ);
+      objectCursors.set(objectCounts.subarray(0, numObjects + 1));
+      objectCounts = objectCursors;
+      const maxObjectCount = TriplesIndex.countsToStarts(objectCursors);
 
-      const yBits = bitsFor(numY);
+      // Group Y positions by object, sorted by predicate and Y position, for ranges of objects at once
+      const objectArray = LogArray.allocate(numZ, predicates.array.bits, residentCache);
+      const keys = new Float64Array(Math.max(Math.min(numZ, staging), maxObjectCount));
+      for (let objectFrom = 1; objectFrom <= numObjects;) {
+        const base = objectCursors[objectFrom];
+        // Take as many objects as fit, which is at least one
+        let objectTo = objectFrom + 1;
+        while (objectTo <= numObjects && TriplesIndex.end(objectCursors, objectTo, numZ) - base <= keys.length) {
+          objectTo++;
+        }
+        const state = { y: 0, zEnd: bitmapZ.nextOne(0) + 1 };
+        for (let from = 0; from < numZ; from += INDEX_CHUNK) {
+          const to = Math.min(from + INDEX_CHUNK, numZ);
+          const chunkPins = new PinSet();
+          try {
+            const loading = arrayZ.ensure(from, to, chunkPins);
+            if (loading) {
+              yield loading;
+            }
+            TriplesIndex.stageObjects(triples, from, to, objectCursors, objectFrom, objectTo, keys, base, state);
+          } finally {
+            chunkPins.release();
+          }
+        }
+        TriplesIndex.packObjects(objectArray, objectCursors, objectFrom, objectTo, keys, base);
+        objectFrom = objectTo;
+      }
+
       return new TriplesIndex(
-        TriplesIndex.boundariesToBitmap(objectEnds, numZ),
-        LogArray.fromValues(objectPositions, yBits, residentCache),
-        TriplesIndex.boundariesToBitmap(predicateEnds, numY),
-        LogArray.fromValues(predicatePositions, yBits, residentCache),
-        // Like hdt-cpp, counts use the bits of the largest count
-        LogArray.fromValues(predicateCounts, bitsFor(maxCount), residentCache),
+        TriplesIndex.endsToBitmap(objectCursors, numZ),
+        objectArray,
+        TriplesIndex.endsToBitmap(predicates.ends, arrayY.length),
+        predicates.array,
+        predicates.counts,
       );
     } finally {
       pins.release();
@@ -190,19 +203,176 @@ export class TriplesIndex {
   }
 
   /**
-   * Convert counts per 1-based id into start positions per id, in place.
-   * @return The end positions (exclusive) per id.
+   * Group Y positions by predicate, in ascending order, and count the triples per predicate.
    */
-  private static toStarts(counts: Float64Array): Float64Array {
-    const ends = new Float64Array(counts.length);
+  private static groupPredicates(
+    arrayY: LogArray,
+    bitmapZ: IBitmap,
+    residentCache: PageCache,
+  ): { array: LogArray; ends: Float64Array; counts: LogArray } {
+    const numY = arrayY.length;
+    let numPredicates = 0;
+    for (let y = 0; y < numY; y++) {
+      numPredicates = Math.max(numPredicates, arrayY.get(y));
+    }
+    const cursors = new Float64Array(numPredicates + 1);
+    for (let y = 0; y < numY; y++) {
+      cursors[arrayY.get(y)]++;
+    }
+    TriplesIndex.countsToStarts(cursors);
+    const array = LogArray.allocate(numY, bitsFor(numY), residentCache);
+    const counts = new Float64Array(numPredicates);
+    let zEnd = 0;
+    for (let y = 0; y < numY; y++) {
+      const predicate = arrayY.get(y);
+      array.set(cursors[predicate]++, y);
+      const zStart = zEnd;
+      zEnd = bitmapZ.nextOne(zStart) + 1;
+      counts[predicate - 1] += zEnd - zStart;
+    }
+    let maxCount = 0;
+    for (const count of counts) {
+      maxCount = Math.max(maxCount, count);
+    }
+    // Like hdt-cpp, counts use the bits of the largest count
+    return { array, ends: cursors, counts: LogArray.fromValues(counts, bitsFor(maxCount), residentCache) };
+  }
+
+  /**
+   * Count the objects in a range of Z positions.
+   * @return The counts per object, in a larger array if needed.
+   */
+  private static countObjects(
+    arrayZ: LogArray,
+    from: number,
+    to: number,
+    counts: Uint32Array | Float64Array,
+  ): Uint32Array | Float64Array {
+    for (let z = from; z < to; z++) {
+      const object = arrayZ.get(z);
+      if (object >= counts.length) {
+        counts = TriplesIndex.grow(counts, object);
+      }
+      counts[object]++;
+    }
+    return counts;
+  }
+
+  /**
+   * The end of the list of an id, given the start positions of the lists.
+   */
+  private static end(starts: Uint32Array | Float64Array, id: number, total: number): number {
+    return id + 1 < starts.length ? starts[id + 1] : total;
+  }
+
+  /**
+   * Store the sort keys of the Y positions in a range of Z positions in the lists of their objects,
+   * for the objects in a given range.
+   * @param triples The triples.
+   * @param from The first Z position.
+   * @param to The Z position after the last.
+   * @param cursors The next position in the lists per object, which are updated.
+   * @param objectFrom The first object.
+   * @param objectTo The object after the last.
+   * @param keys The keys of the lists of the objects.
+   * @param base The position of the first key in the lists.
+   * @param state The state at `from`, which is updated.
+   * @param state.y The Y position.
+   * @param state.zEnd The end of the Z range of the Y position.
+   */
+  private static stageObjects(
+    triples: BitmapTriples,
+    from: number,
+    to: number,
+    cursors: Uint32Array | Float64Array,
+    objectFrom: number,
+    objectTo: number,
+    keys: Float64Array,
+    base: number,
+    state: { y: number; zEnd: number },
+  ): void {
+    const { arrayY, arrayZ, bitmapZ } = triples;
+    const yFactor = 2 ** bitsFor(arrayY.length);
+    let { y, zEnd } = state;
+    let key = (arrayY.get(y) * yFactor) + y;
+    for (let z = from; z < to; z++) {
+      if (z === zEnd) {
+        y++;
+        zEnd = bitmapZ.nextOne(z) + 1;
+        key = (arrayY.get(y) * yFactor) + y;
+      }
+      const object = arrayZ.get(z);
+      if (object >= objectFrom && object < objectTo) {
+        keys[cursors[object]++ - base] = key;
+      }
+    }
+    state.y = y;
+    state.zEnd = zEnd;
+  }
+
+  /**
+   * Sort the staged keys of the given objects, and write their Y positions.
+   */
+  private static packObjects(
+    objectArray: LogArray,
+    ends: Uint32Array | Float64Array,
+    objectFrom: number,
+    objectTo: number,
+    keys: Float64Array,
+    base: number,
+  ): void {
+    const yFactor = 2 ** objectArray.bits;
+    let start = base;
+    for (let object = objectFrom; object < objectTo; object++) {
+      const end = ends[object];
+      // Keys of an object are staged by ascending Y position, so they are sorted if their predicates are
+      for (let i = start + 1; i < end; i++) {
+        if (keys[i - base] < keys[i - base - 1]) {
+          TriplesIndex.sortKeys(keys, start - base, end - base);
+          break;
+        }
+      }
+      for (let i = start; i < end; i++) {
+        objectArray.set(i, keys[i - base] % yFactor);
+      }
+      start = end;
+    }
+  }
+
+  /**
+   * Sort a range of the given array.
+   */
+  private static sortKeys(keys: Float64Array, from: number, to: number): void {
+    if (to - from > 32) {
+      keys.subarray(from, to).sort();
+      return;
+    }
+    // Insertion sort avoids the overhead of sorting natively for short lists
+    for (let i = from + 1; i < to; i++) {
+      const key = keys[i];
+      let j = i - 1;
+      while (j >= from && keys[j] > key) {
+        keys[j + 1] = keys[j];
+        j--;
+      }
+      keys[j + 1] = key;
+    }
+  }
+
+  /**
+   * Convert counts per 1-based id into start positions per id, in place.
+   * @return The largest count.
+   */
+  private static countsToStarts(counts: Uint32Array | Float64Array): number {
     let total = 0;
+    let max = 0;
     for (let id = 1; id < counts.length; id++) {
       const count = counts[id];
       counts[id] = total;
       total += count;
-      ends[id] = total;
+      max = Math.max(max, count);
     }
-    return ends;
+    return max;
   }
 
   private static createIdArray(length: number, maxValue: number): Uint32Array | Float64Array {
@@ -210,13 +380,26 @@ export class TriplesIndex {
   }
 
   /**
-   * Create a bitmap that marks the last position of each 1-based id's list.
+   * Copy the given array into a larger one of the same type, which can hold the given index.
    */
-  private static boundariesToBitmap(ends: Float64Array, bits: number): Bitmap {
-    const ones: number[] = [];
+  private static grow(array: Uint32Array | Float64Array, index: number): Uint32Array | Float64Array {
+    const grown = new (<Uint32ArrayConstructor> array.constructor)(Math.max(array.length * 2, index + 1));
+    grown.set(array);
+    return grown;
+  }
+
+  /**
+   * Create a bitmap that marks the last position of each 1-based id's list, given the end positions (exclusive).
+   */
+  private static endsToBitmap(ends: Uint32Array | Float64Array, bits: number): Bitmap {
+    const words = new Uint32Array(Math.ceil(bits / 32) + 2);
     for (let id = 1; id < ends.length; id++) {
-      ones.push(ends[id] - 1);
+      const one = ends[id] - 1;
+      if (one >= 0) {
+        const bit = one % 32;
+        words[(one - bit) / 32] |= 1 << bit;
+      }
     }
-    return Bitmap.fromOnes(bits, ones);
+    return Bitmap.create(bits, words);
   }
 }

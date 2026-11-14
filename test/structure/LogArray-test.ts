@@ -72,6 +72,21 @@ describe('LogArray', () => {
     expect(values.map((_, i) => array.get(i))).toEqual(values);
   });
 
+  it.each([ 1, 3, 13, 31, 32, 33, 53 ])('sets %d-bit values of allocated arrays', (bits) => {
+    const values = Array.from({ length: 200 }, () => Math.floor(random() * (2 ** bits)));
+    const array = LogArray.allocate(200, bits, cache);
+    expect(array).toHaveLength(200);
+    expect(array.get(199)).toBe(0);
+    // Overwriting values must clear their previous bits
+    for (let i = 0; i < 200; i++) {
+      array.set(i, (2 ** bits) - 1);
+    }
+    for (const [ i, value ] of values.entries()) {
+      array.set(i, value);
+    }
+    expect(values.map((_, i) => array.get(i))).toEqual(values);
+  });
+
   it('reads values across pages', async() => {
     const values = Array.from({ length: 300 }, () => Math.floor(random() * (2 ** 45)));
     const data = serialize(LogArray.fromValues(values, 45, cache));

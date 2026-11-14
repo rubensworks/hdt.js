@@ -37,6 +37,33 @@ describe('TriplesIndex', () => {
     }
   });
 
+  it('generates the same index when sorting few objects at once, and when data must be loaded', async() => {
+    const serialize = async(index: TriplesIndex, numTriples: number): Promise<number[]> => {
+      const bytes: number[] = [];
+      for await (const chunk of index.serialize(numTriples)) {
+        bytes.push(...chunk);
+      }
+      return bytes;
+    };
+    for (const name of [ 'edge', 'single', 'synthetic', 'lists' ]) {
+      const document = await HdtDocument.fromBuffer(readAsset(`${name}.hdt`));
+      const { triples } = document;
+      const expected = await serialize(await runSteps(TriplesIndex.generateSteps(triples, cache)), triples.numTriples);
+      const ensure = triples.arrayZ.ensure.bind(triples.arrayZ);
+      jest.spyOn(triples.arrayZ, 'ensure').mockImplementation((from, to, pins) =>
+        ensure(from, to, pins) ?? Promise.resolve());
+      for (const staging of [ 1, 3 ]) {
+        const generated = await runSteps(TriplesIndex.generateSteps(triples, cache, staging));
+        await expect(serialize(generated, triples.numTriples)).resolves.toEqual(expected);
+      }
+    }
+  });
+
+  it('marks the ends of lists, skipping leading empty lists', () => {
+    const bitmap: Bitmap = (<any> TriplesIndex).endsToBitmap(new Uint32Array([ 0, 0, 2, 2, 3 ]), 3);
+    expect([ 0, 1, 2 ].map(i => bitmap.access(i))).toEqual([ false, true, true ]);
+  });
+
   it('throws on control information of another type', async() => {
     const reader = createReader(createControlInformation(4, 'f', 'numTriples=1;'));
     await expect(TriplesIndex.read(reader, 1, bitmapOptions, cache, 64))

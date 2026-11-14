@@ -71,6 +71,24 @@ export class PagedRegion {
   }
 
   /**
+   * Create a region of zeroed bytes in memory, which can be written via its page.
+   * @param length The number of bytes.
+   * @param cache The page cache, which should not evict.
+   */
+  public static zeroed(length: number, cache: PageCache): PagedRegion {
+    const bytes = PagedRegion.allocatePage(length);
+    const region = new PagedRegion(
+      new ByteSourceBuffer(bytes.subarray(0, length)),
+      cache,
+      0,
+      length,
+      Number.POSITIVE_INFINITY,
+    );
+    region.addPage(0, bytes);
+    return region;
+  }
+
+  /**
    * If all pages covering the given byte range (relative to the region) are loaded.
    * @param from Start byte (inclusive).
    * @param to End byte (exclusive), after the start byte.

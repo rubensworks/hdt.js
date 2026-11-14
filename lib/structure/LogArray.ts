@@ -114,11 +114,39 @@ export class LogArray {
     const pins = new PinSet();
     try {
       await this.region.ensure(0, dataLength, pins);
-      // Copied, since pages can be evicted afterwards
-      const data = new Uint8Array(this.region.bytes(0, dataLength));
+      const bytes = this.region.bytes(0, dataLength);
+      // Views of pages are copied if the pages can be evicted afterwards
+      const data = !this.region.resident && bytes.buffer === this.region.pages[0]?.bytes.buffer ?
+        new Uint8Array(bytes) :
+        bytes;
       return [ new Uint8Array(header), data, crc32cBytes(data) ];
     } finally {
       pins.release();
+    }
+  }
+
+  /**
+   * Create a log array of zeroes in memory, of which values can be set via `set`.
+   * @param length The number of values.
+   * @param bits The number of bits per value.
+   * @param cache A non-evicting page cache.
+   */
+  public static allocate(length: number, bits: number, cache: PageCache): LogArray {
+    return new LogArray(bits, length, PagedRegion.zeroed(Math.ceil((length * bits) / 8), cache));
+  }
+
+  /**
+   * Set the value at the given index of a log array in memory, such as one of `allocate`.
+   */
+  public set(index: number, value: number): void {
+    const words = this.region.pages[0]!.words;
+    const bit = index * this.bits;
+    if (this.bits <= 32) {
+      writeBits(words, bit, this.mask, value);
+    } else {
+      const low = value % TWO_POW_32;
+      writeBits(words, bit, 0xFFFFFFFF, low);
+      writeBits(words, bit + 32, this.highMask, (value - low) / TWO_POW_32);
     }
   }
 
@@ -376,5 +404,18 @@ export class LogArray {
       }
     }
     return low;
+  }
+}
+
+/**
+ * Write a value of the bits of the given mask, of at most 32 bits, at the given bit position.
+ */
+function writeBits(words: Uint32Array, bit: number, mask: number, value: number): void {
+  // Exact for all safe integers
+  const shift = bit % 32;
+  const word = (bit - shift) / 32;
+  words[word] = (words[word] & ~(mask << shift)) | (value << shift);
+  if (shift > 0 && (mask >>> (32 - shift)) !== 0) {
+    words[word + 1] = (words[word + 1] & ~(mask >>> (32 - shift))) | (value >>> (32 - shift));
   }
 }
