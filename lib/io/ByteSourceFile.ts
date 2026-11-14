@@ -18,6 +18,16 @@ export interface IByteSourceFileOptions {
 }
 
 /**
+ * Close a file descriptor.
+ */
+export function closeDescriptor(descriptor: number): void {
+  closeSync(descriptor);
+}
+
+// Descriptors of sources that are garbage collected without being closed, such as replaced files
+const descriptors = new FinalizationRegistry<number>(closeDescriptor);
+
+/**
  * A byte source over a local file in Node.js, using positional reads.
  */
 export class ByteSourceFile implements IByteSource {
@@ -40,6 +50,7 @@ export class ByteSourceFile implements IByteSource {
   protected readFromDescriptor(offset: number, target: Uint8Array): number {
     if (this.descriptor === undefined) {
       this.descriptor = openSync(this.path, 'r');
+      descriptors.register(this, this.descriptor, this);
     }
     let read = 0;
     while (read < target.length) {
@@ -91,7 +102,8 @@ export class ByteSourceFile implements IByteSource {
 
   public async close(): Promise<void> {
     if (this.descriptor !== undefined) {
-      closeSync(this.descriptor);
+      descriptors.unregister(this);
+      closeDescriptor(this.descriptor);
       this.descriptor = undefined;
     }
     if (this.handle) {

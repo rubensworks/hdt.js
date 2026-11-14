@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { fstatSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ByteSourceBlob } from '../../lib/io/ByteSourceBlob';
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
-import { ByteSourceFile, fileExists, readFileToBuffer } from '../../lib/io/ByteSourceFile';
+import { ByteSourceFile, closeDescriptor, fileExists, readFileToBuffer } from '../../lib/io/ByteSourceFile';
 import { ByteSourceHttp } from '../../lib/io/ByteSourceHttp';
 import { createFetch } from '../util';
 
@@ -59,6 +59,12 @@ describe('ByteSourceFile', () => {
     expect(source.readInto!(99, target)).toBe(1);
     await source.close();
     expect(new ByteSourceFile(path).readInto).toBeUndefined();
+  });
+
+  it('closes descriptors', () => {
+    const descriptor = openSync(path, 'r');
+    closeDescriptor(descriptor);
+    expect(() => fstatSync(descriptor)).toThrow('EBADF');
   });
 
   it('reads in multiple steps if needed', async() => {
