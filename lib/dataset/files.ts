@@ -53,13 +53,12 @@ export async function writeAtomically(
 }
 
 /**
- * Write a new file at given positions, via a temporary file, so that it only exists once it is complete.
- * @param path The path of the file.
+ * Write a new file at given positions, and synchronize it to disk, removing it if writing fails.
+ * @param path The path of the file, which may not exist.
  * @param run Writes the file with the given function, which writes bytes at a position.
  */
-export async function writeAtomicallyAt(path: string, run: (write: PositionalWrite) => Promise<void>): Promise<void> {
-  const temporary = `${path}.tmp-${randomBytes(6).toString('hex')}`;
-  const descriptor = openSync(temporary, 'wx');
+export async function writeDurablyAt(path: string, run: (write: PositionalWrite) => Promise<void>): Promise<void> {
+  const descriptor = openSync(path, 'wx');
   try {
     await run((bytes, position) => {
       for (let written = 0; written < bytes.length;) {
@@ -69,10 +68,20 @@ export async function writeAtomicallyAt(path: string, run: (write: PositionalWri
     fsyncSync(descriptor);
   } catch (error: unknown) {
     closeSync(descriptor);
-    await rm(temporary, { force: true });
+    await rm(path, { force: true });
     throw error;
   }
   closeSync(descriptor);
+}
+
+/**
+ * Write a new file at given positions, via a temporary file, so that it only exists once it is complete.
+ * @param path The path of the file.
+ * @param run Writes the file with the given function, which writes bytes at a position.
+ */
+export async function writeAtomicallyAt(path: string, run: (write: PositionalWrite) => Promise<void>): Promise<void> {
+  const temporary = `${path}.tmp-${randomBytes(6).toString('hex')}`;
+  await writeDurablyAt(temporary, run);
   try {
     await rename(temporary, path);
   } catch (error: unknown) {

@@ -430,6 +430,8 @@ Options are passed as the last argument of `create`, `import`, `open`, and `open
 | `compactionRatio` | 0.1 | All segments are merged once the changes since the largest segment exceed this ratio of it. |
 | `maxSegments` | 10 | All segments are merged if there are more than this many. |
 | `indexThreshold` | 100000 | Segments of at least this many triples get an index file. |
+| `memoryLimit` | half of the memory of the system | Merges of segments whose files are larger than this write the parts of the merged segment to temporary files, and indexes that would take more memory to generate are generated on disk, which is slower but bounded in memory. |
+| `temporaryDirectory` | the one of the system | The directory of temporary files of merges. |
 | `backgroundCompaction` | `false` | If all segments are merged in a worker thread in the background, see above. |
 | `isolation` | `serializable` | `serializable` or `snapshot`, see above, which can also be passed per update. |
 | `lockTimeout` | 60000 | The maximum time to wait for the lock, in milliseconds. |
@@ -451,7 +453,9 @@ const view = document.withDeletions(deletions);
 ```
 
 Views share the data, caches, and index of their document, and behave like a file without the deleted triples,
-including their counts. Merging views with `catHdt` merges the remaining triples.
+including their counts.
+Deletions are kept as sorted positions while they are sparse, so that their memory grows with their number,
+and as a bitmap over all triples once more than 1 in 64 are deleted. Merging views with `catHdt` merges the remaining triples.
 Since nodes are read from the dictionary, views with deletions do not advertise the `indexNodes` feature.
 
 ### Unions of documents

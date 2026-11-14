@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
@@ -18,10 +18,12 @@ import { TripleDeletions } from '../triples/TripleDeletions';
 import type { QuadSource } from '../write/buildHdt';
 import { consumeQuads } from '../write/buildHdt';
 import { catHdt, findTripleOf, findTriplePositions } from '../write/catHdt';
+import { ChunkStorageFile } from '../write/ChunkStorageFile';
 import { serializeHdt } from '../write/serializeHdt';
 import { parseDeletions, serializeDeletions } from './DeletionFile';
-import { writeDurably } from './files';
+import { totalMemory, writeDurably } from './files';
 import type { IMergeTask } from './mergeSegmentFiles';
+import { mergeExceeds, writeSegmentIndex } from './mergeSegmentFiles';
 
 const MANIFEST = /^manifest-(\d+)\.json$/u;
 // Files of the dataset, with the generation in which they were written
@@ -96,6 +98,16 @@ export interface IHdtDatasetOptions {
    * Segments of at least this many triples get an index file, while smaller ones generate one when needed.
    */
   indexThreshold?: number;
+  /**
+   * Merged segments and index files that would take more than this many bytes of memory to build
+   * are built via temporary files and on disk instead, within a bounded amount of memory, which is slower.
+   * Defaults to half of the memory of the system.
+   */
+  memoryLimit?: number;
+  /**
+   * The directory in which temporary files of merges are written. Defaults to the one of the system.
+   */
+  temporaryDirectory?: string;
   /**
    * The number of most recent generations whose files are kept, so that readers that have not caught up yet
    * can still open them.
@@ -195,6 +207,8 @@ export class HdtDataset {
       compactionRatio: options.compactionRatio ?? 0.1,
       maxSegments: options.maxSegments ?? 10,
       indexThreshold: options.indexThreshold ?? 100_000,
+      memoryLimit: options.memoryLimit ?? totalMemory() / 2,
+      temporaryDirectory: options.temporaryDirectory ?? tmpdir(),
       keepGenerations: options.keepGenerations ?? 2,
       garbageDelay: options.garbageDelay ?? 60_000,
       isolation: options.isolation ?? 'serializable',
@@ -643,7 +657,16 @@ export class HdtDataset {
     // Segments of which all triples are deleted are left out by updates, so merged segments contain triples
     // Segments contain different triples, so the merged segment contains all their live triples
     const triples = inputs.reduce((sum, input) => sum + segments[input].triples - segments[input].deleted, 0);
-    const merged = (await this.writeSegment(segmentName(generation), catHdt(views), triples))!;
+    const files = inputs.map(input => segments[input].file);
+    const storage = await mergeExceeds(this.directory, files, this.options.memoryLimit) ?
+      new ChunkStorageFile(this.options.temporaryDirectory) :
+      undefined;
+    let merged: IDatasetSegment;
+    try {
+      merged = (await this.writeSegment(segmentName(generation), catHdt(views, { storage }), triples))!;
+    } finally {
+      await storage?.close();
+    }
     const next = [ ...segments.filter((segment, i) => !inputs.includes(i)), merged ];
     next.sort(bySize);
     await this.commit({ version: 1, generation, segments: next });
@@ -718,6 +741,8 @@ export class HdtDataset {
         // Segments contain different triples, so the merged segment contains all their live triples
         triples: inputs.reduce((sum, input) => sum + input.segment.triples - input.segment.deleted, 0),
         indexThreshold: this.options.indexThreshold,
+        memoryLimit: this.options.memoryLimit,
+        temporaryDirectory: this.options.temporaryDirectory,
       });
       document = await this.openSegment(merged);
       committed = await this.write(() => this.locked(this.options.isolation, async() => {
@@ -922,7 +947,7 @@ export class HdtDataset {
       const segment: IDatasetSegment = { file, triples, deletions: [], deleted: 0 };
       if (triples >= this.options.indexThreshold) {
         segment.index = `${file}.index.v1-1`;
-        await writeDurably(join(this.directory, segment.index), document.serializeIndex());
+        await writeSegmentIndex(document, join(this.directory, segment.index), this.options.memoryLimit);
       }
       return segment;
     } finally {

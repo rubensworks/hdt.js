@@ -268,6 +268,30 @@ describe('HdtDataset', () => {
     expect(dataset.generation).toBe(generation);
   });
 
+  it('merges large segments via temporary files, and generates their indexes on disk if needed', async() => {
+    const temporaryDirectory = directory();
+    const quads = Array.from({ length: 30 }, (_, i) => quad(i, i));
+    const dataset = await HdtDataset.create(directory(), quads.slice(0, 20), {
+      compactionRatio: 100,
+      indexThreshold: 10,
+      memoryLimit: 0,
+      temporaryDirectory,
+    });
+    await dataset.update({ insert: quads.slice(20), delete: [ quads[0] ]});
+    await dataset.compact();
+    const [ segment ] = dataset.segments;
+    expect(segment).toEqual(expect.objectContaining({ triples: 29, index: `${segment.file}.index.v1-1` }));
+    await expect(contents(dataset)).resolves.toEqual(quads.slice(1).map(key).sort());
+    const reference = await HdtDocument.fromFile(join(dataset.directory, segment.file), { index: false });
+    const index: Uint8Array[] = [];
+    for await (const chunk of reference.serializeIndex()) {
+      index.push(chunk);
+    }
+    await reference.close();
+    expect(readFileSync(join(dataset.directory, segment.index!))).toEqual(Buffer.concat(index));
+    expect(readdirSync(temporaryDirectory)).toEqual([]);
+  });
+
   it('removes files that kept generations do not use', async() => {
     const dir = directory();
     const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { keepGenerations: 1, garbageDelay: 0 });
@@ -965,6 +989,8 @@ describe('HdtDataset compaction', () => {
         output: 'seg-0000000009-0000aaaa.hdt',
         triples: live(dataset),
         indexThreshold: 100,
+        memoryLimit: 0,
+        temporaryDirectory: dataset.directory,
       };
     }
 
