@@ -35,6 +35,14 @@ describe('PageCache', () => {
     expect(p.evict).not.toHaveBeenCalled();
   });
 
+  it('uses smaller pages for regions larger than half of the cache', () => {
+    const cache = new PageCache(1_000, 64);
+    expect(cache.pageSizeFor(500, 256)).toBe(256);
+    expect(cache.pageSizeFor(501, 256)).toBe(64);
+    expect(cache.pageSizeFor(501, 32)).toBe(32);
+    expect(new PageCache(1_000).pageSizeFor(10_000, 256)).toBe(256);
+  });
+
   it('stays over budget if all pages are pinned', () => {
     const cache = new PageCache(4);
     const p = page(8);

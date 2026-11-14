@@ -57,6 +57,8 @@ import {
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
+// Page size of parts of files that are too large to stay cached
+const LARGE_REGION_PAGE_SIZE = 16_384;
 const ENCODER = new TextEncoder();
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
@@ -299,15 +301,23 @@ export class HdtDocument {
    * @param options Options.
    */
   public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
-    const pageSize = options.pageSize ?? source.preferredPageSize ?? 16_384;
+    const preferredPageSize = source.preferredPageSize ?? 16_384;
+    const pageSize = options.pageSize ?? preferredPageSize;
     const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
     for (const size of [ pageSize, dictionaryPageSize ]) {
       if (size % 8 !== 0 || size <= 0) {
         throw new Error(`The page size must be a positive multiple of 8, got ${size}`);
       }
     }
+    // Parts that can not stay cached are mostly read at random, for which large pages read much more than needed
+    const largeRegionPageSize = options.pageSize === undefined && options.dictionaryPageSize === undefined &&
+      preferredPageSize > LARGE_REGION_PAGE_SIZE ?
+      LARGE_REGION_PAGE_SIZE :
+      undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
-    const cache = source.inMemory ? residentCache : new PageCache(options.cacheSize ?? 134_217_728);
+    const cache = source.inMemory ?
+      residentCache :
+      new PageCache(options.cacheSize ?? 134_217_728, largeRegionPageSize);
     const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
     const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize));
 

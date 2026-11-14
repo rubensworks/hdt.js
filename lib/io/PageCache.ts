@@ -42,11 +42,30 @@ export class PinSet {
  */
 export class PageCache {
   public readonly maxBytes: number;
+  /**
+   * Page size of regions larger than half of the cache, if they must use smaller pages than requested.
+   */
+  public readonly largeRegionPageSize: number | undefined;
   private bytes = 0;
   private readonly pages = new Set<IPage>();
 
-  public constructor(maxBytes: number) {
+  /**
+   * @param maxBytes Maximum number of bytes of unpinned pages.
+   * @param largeRegionPageSize Page size of regions larger than half of the cache, if smaller than requested.
+   * Such regions can not stay cached, so they are mostly read at random, of which large pages read more than needed.
+   */
+  public constructor(maxBytes: number, largeRegionPageSize?: number) {
     this.maxBytes = maxBytes;
+    this.largeRegionPageSize = largeRegionPageSize;
+  }
+
+  /**
+   * The page size for a region of the given length that requests the given page size.
+   */
+  public pageSizeFor(length: number, pageSize: number): number {
+    return this.largeRegionPageSize !== undefined && length > this.maxBytes / 2 ?
+      Math.min(pageSize, this.largeRegionPageSize) :
+      pageSize;
   }
 
   public get size(): number {

@@ -159,6 +159,18 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
   }, 60_000);
 
+  it('reads parts of files that can not stay cached in smaller pages', async() => {
+    const { arrayZ } = (await HdtDocument.fromFile(path)).triples;
+    expect(arrayZ.region.length).toBeGreaterThan(20_000);
+    expect(arrayZ.region.pageSize).toBe(Math.min(262_144, Math.ceil(arrayZ.region.length / 8) * 8));
+    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000 })).triples.arrayZ.region.pageSize).toBe(16_384);
+    // Unless page sizes are configured
+    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000, pageSize: 32_768 })).triples.arrayZ.region.pageSize)
+      .toBe(32_768);
+    expect((await HdtDocument.fromFile(path, { cacheSize: 20_000, dictionaryPageSize: 32_768 }))
+      .dictionary.objects.text.pageSize).toBe(32_768);
+  }, 60_000);
+
   it('only serializes rank directories of indexes that were read', async() => {
     const document = await HdtDocument.fromFile(path, { index: false });
     await expect(document.serializeIndexRanks()).rejects.toThrow('The index was not read from an index source');

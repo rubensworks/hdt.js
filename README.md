@@ -271,7 +271,7 @@ All methods to open HDT files accept the following options:
 | `index` | auto-discovered | A source of an hdt-cpp index, or `false` to never read an index. |
 | `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
 | `eagerIndex` | `false` | If the index is loaded or generated when opening, instead of when it is first needed. |
-| `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. |
+| `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs that are larger than half of `cacheSize` are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `residentSize` | 64 MiB, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |

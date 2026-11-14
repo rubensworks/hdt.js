@@ -44,7 +44,8 @@ export class PagedRegion {
     this.cache = cache;
     this.start = start;
     this.length = length;
-    this.pageSize = pageSize >= length ? Math.max(8, Math.ceil(length / 8) * 8) : pageSize;
+    const size = cache.pageSizeFor(length, pageSize);
+    this.pageSize = size >= length ? Math.max(8, Math.ceil(length / 8) * 8) : size;
     const count = Math.max(1, Math.ceil(length / this.pageSize));
     this.pages = [];
     this.loading = [];
