@@ -165,6 +165,8 @@ describe('HdtDocument with bitmaps of many pages', () => {
     const cache = (document: HdtDocument): PageCache => (<any> document).cache;
     const defaults = cache(await HdtDocument.fromFile(path));
     expect(defaults.maxBytes).toBe(536_870_912);
+    expect((<any> await HdtDocument.fromFile(path)).residentSize).toBe(1_073_741_824);
+    expect((<any> await HdtDocument.fromFile(path, { residentSize: 10 })).residentSize).toBe(10);
     expect(defaults.largeRegions).toEqual({ length: 67_108_864, pageSize: 16_384 });
     expect(cache(await HdtDocument.fromFile(path, { cacheSize: 1_000 })).maxBytes).toBe(1_000);
     // Unless page sizes are configured

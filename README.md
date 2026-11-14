@@ -166,9 +166,9 @@ In browsers, the index can for example be turned into a Blob via `new Blob(await
 
 The bitmaps of the triples and the index, and the block offsets of the dictionary,
 are loaded completely when a document is opened, which makes searches fastest.
-Structures larger than `residentSize` (64 MiB by default) are instead read in pages when they are needed,
-like the rest of the file, so that memory does not grow with the size of the file.
-Searches over paged structures are somewhat slower.
+Structures larger than `residentSize` (1 GiB for local files, and 64 MiB otherwise) are instead read in pages
+when they are needed, like the rest of the file, so that memory does not grow with the size of the file.
+Searches over paged structures are somewhat slower, but opening is faster and takes less memory.
 A lower `residentSize` also makes opening a document over HTTP read less data.
 
 Paged bitmaps must know how many ones each part of them contains, so they are read once when the document is opened.
@@ -274,7 +274,7 @@ All methods to open HDT files accept the following options:
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 512 MiB for `fromFile`, 128 MiB otherwise | Maximum number of bytes of read pages to keep in memory. |
-| `residentSize` | 64 MiB, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
+| `residentSize` | 1 GiB for `fromFile`, 64 MiB otherwise, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
 | `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
 | `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |

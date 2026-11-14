@@ -61,6 +61,9 @@ const TERM_CACHE_SIZE = 16_384;
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
 // Default cache size of local files, which are often queried repeatedly, so that their pages are not read again
 const FILE_CACHE_SIZE = 536_870_912;
+// Default maximum size of bitmaps and block offsets of local files that are loaded completely, as hdt-cpp loads
+// all bitmaps, which only larger files exceed, for which memory would otherwise not be bounded
+const FILE_RESIDENT_SIZE = 1_073_741_824;
 const ENCODER = new TextEncoder();
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
@@ -98,14 +101,15 @@ export interface IHdtDocumentOptions {
    */
   dictionaryPageSize?: number;
   /**
-   * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 128 MiB.
+   * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 512 MiB for `fromFile`, and 128 MiB
+   * otherwise.
    */
   cacheSize?: number;
   /**
    * Bitmaps with at most this many bytes are loaded completely when the document is opened,
    * and larger ones in pages, as they are needed, so that memory does not grow with the size of the file.
    * Paged bitmaps are read once when opening, to count their ones, unless their rank directory is given.
-   * Defaults to 64 MiB. Documents in memory always load bitmaps completely.
+   * Defaults to 1 GiB for `fromFile`, and 64 MiB otherwise. Documents in memory always load bitmaps completely.
    */
   residentSize?: number;
   /**
@@ -450,6 +454,7 @@ export class HdtDocument {
     return HdtDocument.fromSource(source, {
       ...options,
       cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
+      residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
       index,
       ranks,
       indexRanks,
