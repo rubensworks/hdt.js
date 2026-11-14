@@ -85,6 +85,25 @@ function randomBitmap(bits: number, density: number): Bitmap {
 }
 
 describe('PagedBitmap', () => {
+  it.each([ true, false ])('scans without WebAssembly, synchronously: %s', async(synchronous) => {
+    const expected = randomBitmap(140_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const location = bitmap0Location(bytes.length, expected.bits);
+    const webAssembly = globalThis.WebAssembly;
+    let scan: typeof PagedBitmap.scan | undefined;
+    try {
+      (<{ WebAssembly: unknown }> <unknown> globalThis).WebAssembly = undefined;
+      jest.isolateModules(() => {
+        const isolated = <typeof import('../../lib/structure/PagedBitmap')> require('../../lib/structure/PagedBitmap');
+        scan = isolated.PagedBitmap.scan;
+      });
+      const superRanks = await scan!(source(bytes, synchronous), location.dataOffset, expected.bits);
+      expect([ ...superRanks ]).toEqual([ ...expected.superRanks ]);
+    } finally {
+      globalThis.WebAssembly = webAssembly;
+    }
+  });
+
   describe.each([[ 'synchronous', true ], [ 'asynchronous', false ]])('over a %s source', (_name, synchronous) => {
     it.each([
       [ 0, 0.5 ],

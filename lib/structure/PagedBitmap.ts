@@ -3,6 +3,7 @@ import type { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { countOnes, popcount32, selectInWord32, wordOf } from '../util/Bits';
+import { onesCounter } from '../util/OnesCounter';
 import type { IBitmap, IBitmapLocation } from './Bitmap';
 import { Bitmap, parseBitmapHeader, serializeBitmap } from './Bitmap';
 import type { IRankDirectoryEntry } from './RankDirectory';
@@ -69,8 +70,11 @@ export class PagedBitmap implements IBitmap {
     const numWords = Math.ceil(bits / 32);
     const length = Math.ceil(bits / 8);
     const superRanks = new Float64Array(Math.ceil(numWords / WORDS_PER_SUPER) + 1);
-    const buffer = new Uint8Array(SCAN_BYTES);
-    const words = new Uint32Array(buffer.buffer);
+    // Chunks are read into the memory of the WebAssembly counter if available,
+    // and parallel scans can share it, since they never wait between reading and counting a chunk
+    const counter = onesCounter();
+    const buffer = counter?.bytes ?? new Uint8Array(SCAN_BYTES + 8);
+    const words = new Uint32Array(buffer.buffer, buffer.byteOffset, (SCAN_BYTES + 8) / 4);
     let total = 0;
     let superblock = 0;
     for (let offset = 0; offset < length; offset += SCAN_BYTES) {
@@ -81,12 +85,14 @@ export class PagedBitmap implements IBitmap {
         buffer.set(await source.read(start + offset, size));
       }
       // Bytes after the data belong to its CRC
-      buffer.fill(0, size);
+      buffer.fill(0, size, size + 8);
       // Chunks start at superblocks
-      const count = Math.ceil(size / 4);
-      for (let first = 0; first < count; first += WORDS_PER_SUPER) {
+      for (let first = 0; first < size; first += SUPER_BYTES) {
         superRanks[superblock++] = total;
-        total += countOnes(words, first, Math.min(count, first + WORDS_PER_SUPER));
+        const end = Math.min(size, first + SUPER_BYTES);
+        total += counter ?
+          counter.count(first, Math.ceil((end - first) / 8)) :
+          countOnes(words, first / 4, Math.ceil(end / 4));
       }
     }
     superRanks[superRanks.length - 1] = total;
