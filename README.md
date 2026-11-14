@@ -149,8 +149,14 @@ This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
 With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 
-A generated index can be written to a file, so that it does not have to be generated again,
-and so that it can be published next to an HDT file for querying over HTTP:
+Like hdt-cpp, `fromFile` writes an index that it generates to `<file>.index.v1-1`, so that it is not generated again.
+It is written in the background, via a temporary file, while the generated index is already used.
+If it can not be written, such as in a read-only directory, the generated index is still used.
+`await document.indexStored()` resolves to whether a generated index was written,
+and `close` waits until it is. This can be disabled with `writeIndex: false`.
+
+A generated index can also be written to a file explicitly,
+such as to publish it next to an HDT file for querying over HTTP:
 
 ```typescript
 import { createWriteStream } from 'node:fs';
@@ -271,6 +277,7 @@ All methods to open HDT files accept the following options:
 | `index` | auto-discovered | A source of an hdt-cpp index, or `false` to never read an index. |
 | `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
 | `eagerIndex` | `false` | If the index is loaded or generated when opening, instead of when it is first needed. |
+| `storeIndex` | writes `<file>.index.v1-1` for `fromFile` | A function that stores the chunks of an index once it is generated, of which failures are ignored. |
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 512 MiB for `fromFile`, 128 MiB otherwise | Maximum number of bytes of read pages to keep in memory. |
@@ -281,7 +288,8 @@ All methods to open HDT files accept the following options:
 | `orderedBindings` | `true` for buffers and files with `syncReads`, `false` otherwise | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. Merge joins over documents that load data asynchronously, such as over HTTP, wait for data each time they skip ahead, which is usually slower. |
 
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
-and `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading.
+`syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
+and `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given.
 
 `fromUrl` additionally accepts a custom `fetch` function and `headers`.
 
@@ -457,8 +465,10 @@ Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt cr
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
 Compressed (`.hdt.gz`) files must be decompressed first.
 
-Merging HDT files and generating indexes load the triples completely into memory,
-so they are not yet possible for files with more triples than fit in memory.
+Merging HDT files loads the triples completely into memory,
+so it is not yet possible for files with more triples than fit in memory.
+Generating an index keeps the index in memory while reading the triples in chunks,
+so that it needs about the size of the index, the predicates of the triples, and at most 1 GiB to sort.
 
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results,

@@ -1,6 +1,9 @@
 // This file is excluded from browser builds
 // eslint-disable-next-line import/no-nodejs-modules
-import { open, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+
+// eslint-disable-next-line import/no-nodejs-modules
+import { open, rename, rm } from 'node:fs/promises';
 
 /**
  * Write a new file, and synchronize it to disk.
@@ -23,4 +26,21 @@ export async function writeDurably(
     throw error;
   }
   await handle.close();
+}
+
+/**
+ * Write a file via a temporary file, so that it only exists once it is complete.
+ */
+export async function writeAtomically(
+  path: string,
+  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+): Promise<void> {
+  const temporary = `${path}.tmp-${randomBytes(6).toString('hex')}`;
+  await writeDurably(temporary, chunks);
+  try {
+    await rename(temporary, path);
+  } catch (error: unknown) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }

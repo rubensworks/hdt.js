@@ -1,6 +1,7 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
+import { writeAtomically } from './dataset/files';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { PfcSection } from './dictionary/PfcSection';
 import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
@@ -86,6 +87,12 @@ export interface IHdtDocumentOptions {
    */
   generateIndex?: boolean;
   /**
+   * Stores the chunks of an index once it is generated, such as in a file.
+   * Failures are ignored, since the generated index is used in any case.
+   * `fromFile` uses this to write the index next to the HDT file, unless `writeIndex` is false.
+   */
+  storeIndex?: (chunks: AsyncIterable<Uint8Array>) => Promise<void>;
+  /**
    * If the index is loaded or generated when opening, instead of when it is first needed.
    * Defaults to false.
    */
@@ -164,6 +171,7 @@ interface IHdtDocumentArgs {
   indexSource: IByteSource | undefined;
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
+  storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
   residentCache: PageCache;
   cache: PageCache;
   pageSize: number;
@@ -238,6 +246,8 @@ export class HdtDocument {
   private readonly orderedBindings: boolean;
   private subjectGroups: ISubjectGroup[] | undefined;
   private indexPromise: Promise<TriplesIndex | undefined> | undefined;
+  // Storing an index that was generated, which resolves to whether it succeeded
+  private indexStoring: Promise<boolean> | undefined;
   // The index, once it is loaded or generated
   private indexResult: { index: TriplesIndex | undefined } | undefined;
   // The index of the index source, which synchronous documents read upfront
@@ -385,6 +395,7 @@ export class HdtDocument {
       indexSource,
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
+      storeIndex: options.storeIndex,
       residentCache,
       cache,
       pageSize: regionPageSize,
@@ -426,13 +437,19 @@ export class HdtDocument {
   /**
    * Open an HDT document from a local file in Node.js.
    * Unless an index is passed in the options, an index at `<path>.index.v1-1` or `<path>.index` is used if it exists.
+   * If none exists, an index that is generated is written to `<path>.index.v1-1` by default, as hdt-cpp does,
+   * so that it is not generated again. It is written in the background, via a temporary file,
+   * and the document is used meanwhile. `indexStored` tells when it is written.
    * Files are read synchronously by default, which is faster, but blocks the event loop while reading.
    * @param path The HDT file path.
-   * @param options Options.
+   * @param options Options, including:
+   *   `loadIntoMemory` to read the files completely when opening,
+   *   `syncReads` to read files synchronously, which defaults to true,
+   *   and `writeIndex` to write an index that is generated, which defaults to true.
    */
   public static async fromFile(
     path: string,
-    options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean } = {},
+    options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean; writeIndex?: boolean } = {},
   ): Promise<HdtDocument> {
     let index = options.index;
     let indexRanks = options.indexRanks;
@@ -451,6 +468,7 @@ export class HdtDocument {
       new ByteSourceBuffer(await readFileToBuffer(path)) :
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
     const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
+    const writeIndex = index === undefined && (options.writeIndex ?? true);
     return HdtDocument.fromSource(source, {
       ...options,
       cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
@@ -458,6 +476,9 @@ export class HdtDocument {
       index,
       ranks,
       indexRanks,
+      storeIndex: options.storeIndex ?? (writeIndex ?
+        chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
+        undefined),
     });
   }
 
@@ -529,7 +550,7 @@ export class HdtDocument {
       if (this.sourceIndex && this.synchronous && !this.indexPromise) {
         // Synchronous documents can generate an index without waiting
         const index = this.sourceIndex.index ?? (this.generateIndex ?
-          runStepsSynchronously(TriplesIndex.generateSteps(this.triples, this.residentCache)) :
+          this.generated(runStepsSynchronously(TriplesIndex.generateSteps(this.triples, this.residentCache))) :
           undefined);
         this.indexResult = { index };
         this.indexPromise = Promise.resolve(index);
@@ -543,9 +564,31 @@ export class HdtDocument {
   protected async loadIndex(): Promise<TriplesIndex | undefined> {
     const index = this.sourceIndex ? this.sourceIndex.index : await this.readIndex();
     if (!index && this.generateIndex) {
-      return runSteps(TriplesIndex.generateSteps(this.triples, this.residentCache));
+      return this.generated(await runSteps(TriplesIndex.generateSteps(this.triples, this.residentCache)));
     }
     return index;
+  }
+
+  /**
+   * Store an index that was generated, if a way to store it was given.
+   */
+  protected generated(index: TriplesIndex): TriplesIndex {
+    if (this.args.storeIndex) {
+      this.indexStoring = this.args.storeIndex(index.serialize(this.triples.numTriples)).then(() => true, () => false);
+    }
+    return index;
+  }
+
+  /**
+   * Wait until an index that was generated is stored, via the `storeIndex` option,
+   * such as the index file that `fromFile` writes.
+   * @return If an index was generated and stored.
+   */
+  public indexStored(): Promise<boolean> {
+    if (this.base) {
+      return this.base.indexStored();
+    }
+    return this.indexStoring ?? Promise.resolve(false);
   }
 
   /**
@@ -1673,6 +1716,7 @@ export class HdtDocument {
    * Close the underlying sources.
    */
   public async close(): Promise<void> {
+    await this.indexStored();
     await this.source.close();
     await this.indexSource?.close();
   }
