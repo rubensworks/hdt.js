@@ -51,7 +51,7 @@ export class TripleDeletions {
    */
   public static empty(triples: BitmapTriples): TripleDeletions {
     return new TripleDeletions(
-      new Bitmap(triples.numTriples, new Uint32Array(Math.ceil(triples.numTriples / 32) + 2)),
+      Bitmap.create(triples.numTriples, new Uint32Array(Math.ceil(triples.numTriples / 32) + 2)),
       new Map(),
       new Map(),
       new Map(),
@@ -124,7 +124,7 @@ export class TripleDeletions {
       return this;
     }
     return new TripleDeletions(
-      new Bitmap(this.bitmap.bits, words),
+      Bitmap.create(this.bitmap.bits, words),
       predicateCounts,
       objectCounts,
       predicateObjectCounts,

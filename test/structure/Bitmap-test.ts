@@ -2,7 +2,7 @@ import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
 import { PageCache } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { WindowReader } from '../../lib/io/WindowReader';
-import { Bitmap, parseBitmapHeader } from '../../lib/structure/Bitmap';
+import { Bitmap, LargeBitmap, parseBitmapHeader } from '../../lib/structure/Bitmap';
 import { crc8 } from '../../lib/util/Crc';
 import { EndOfWindowError } from '../../lib/util/EndOfWindowError';
 
@@ -43,20 +43,29 @@ describe('parseBitmapHeader', () => {
 
 describe('Bitmap', () => {
   it.each([
-    [ 0, 0.5 ],
-    [ 1, 1 ],
-    [ 100, 0.5 ],
-    [ 5_000, 0.01 ],
-    [ 70_000, 0.3 ],
-    [ 140_000, 0.9 ],
-  ])('supports rank and select on %d bits with density %d', (bits, density) => {
+    [ 0, 0.5, false ],
+    [ 1, 1, false ],
+    [ 100, 0.5, false ],
+    [ 5_000, 0.01, false ],
+    [ 70_000, 0.3, false ],
+    [ 140_000, 0.9, false ],
+    [ 0, 0.5, true ],
+    [ 1, 1, true ],
+    [ 100, 0.5, true ],
+    [ 5_000, 0.01, true ],
+    [ 70_000, 0.3, true ],
+    [ 140_000, 0.9, true ],
+    [ 300_000, 0.001, true ],
+  ])('supports rank and select on %d bits with density %d, computed lazily: %s', (bits, density, large) => {
     const ones: number[] = [];
     for (let i = 0; i < bits; i++) {
       if (random() < density) {
         ones.push(i);
       }
     }
-    const bitmap = Bitmap.fromOnes(bits, ones);
+    const bitmap = large ?
+      new LargeBitmap(bits, Bitmap.fromOnes(bits, ones).words) :
+      Bitmap.fromOnes(bits, ones);
     expect(bitmap.bits).toBe(bits);
     expect(bitmap.ones).toBe(ones.length);
     const expectedAccess: boolean[] = [];
@@ -80,6 +89,42 @@ describe('Bitmap', () => {
     expect(bitmap.rank1(bits)).toBe(ones.length);
     expect(bitmap.select1(ones.length + 1)).toBe(bits);
     expect(bitmap.nextOne(bits)).toBe(bits);
+  });
+
+  it('counts superblocks without WebAssembly', () => {
+    const ones: number[] = [];
+    for (let i = 0; i < 200_001; i++) {
+      if (random() < 0.4) {
+        ones.push(i);
+      }
+    }
+    const expected = Bitmap.fromOnes(200_001, ones);
+    const webAssembly = globalThis.WebAssembly;
+    try {
+      (<{ WebAssembly: unknown }> <unknown> globalThis).WebAssembly = undefined;
+      jest.isolateModules(() => {
+        const isolated = <typeof import('../../lib/structure/Bitmap')> require('../../lib/structure/Bitmap');
+        const bitmap = new isolated.LargeBitmap(200_001, expected.words);
+        expect([ ...bitmap.superRanks ]).toEqual([ ...expected.superRanks ]);
+        const ks = ones.map((_, k) => k + 1).filter(k => k % 97 === 0);
+        expect(ks.map(k => bitmap.select1(k))).toEqual(ks.map(k => expected.select1(k)));
+      });
+    } finally {
+      globalThis.WebAssembly = webAssembly;
+    }
+  });
+
+  it('creates large bitmaps that compute their ranks lazily', () => {
+    const bits = (16_777_217 * 32) - 5;
+    const words = new Uint32Array(16_777_219);
+    for (const one of [ 3, 1_000_003, bits - 1 ]) {
+      words[Math.floor(one / 32)] |= 1 << (one % 32);
+    }
+    const bitmap = Bitmap.create(bits, words);
+    expect(bitmap).toBeInstanceOf(LargeBitmap);
+    expect([ 1, 2, 3 ].map(k => bitmap.select1(k))).toEqual([ 3, 1_000_003, bits - 1 ]);
+    expect(bitmap.rank1(bits - 2)).toBe(2);
+    expect(Bitmap.create(64, new Uint32Array(3))).not.toBeInstanceOf(LargeBitmap);
   });
 
   it('finds no next one in an empty bitmap', () => {

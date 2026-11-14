@@ -1,9 +1,10 @@
 import type { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
-import { popcount32, selectInWord32 } from '../util/Bits';
+import { countOnes, popcount32, selectInWord32 } from '../util/Bits';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import { onesCounter } from '../util/OnesCounter';
 import { decodeVByte, encodeVByte } from '../util/VByte';
 
 // Rank directory: absolute counts per superblock, and counts per word relative to their superblock.
@@ -15,6 +16,12 @@ const WORDS_PER_SUPER = 2_048;
 export const SUPERBLOCK_WORDS = WORDS_PER_SUPER;
 // Select directory: the word of every n-th one
 const ONES_PER_SAMPLE = 512;
+// Bitmaps of more words than this compute their ranks lazily, so that loading them does not count every word
+const LARGE_BITMAP_WORDS = 16_777_216;
+const PAIRS_PER_SUPER = WORDS_PER_SUPER / 2;
+// Ones per sample of the superblock of a one, in large bitmaps
+const ONES_PER_SUPER_SAMPLE = 8_192;
+const CHUNK_BYTES = 1_048_576;
 
 /**
  * Header of a serialized bitmap.
@@ -184,15 +191,29 @@ export class Bitmap implements IBitmap {
   public readonly ones: number;
   public readonly superRanks: Float64Array;
   public readonly location?: IBitmapLocation;
-  private readonly numWords: number;
+  protected readonly numWords: number;
   private readonly wordRanks: Uint16Array;
   private readonly selectSamples: Float64Array;
 
-  public constructor(bits: number, words: Uint32Array, location?: IBitmapLocation) {
+  /**
+   * @param bits The number of bits.
+   * @param words The words of the bits.
+   * @param location The location of the bitmap in its source, if read from one.
+   * @param knownSuperRanks The ones before each superblock, followed by the total number of ones, if known,
+   * in which case the ranks of words are not computed, for subclasses that compute them differently.
+   */
+  public constructor(bits: number, words: Uint32Array, location?: IBitmapLocation, knownSuperRanks?: Float64Array) {
     this.bits = bits;
     this.words = words;
     this.location = location;
     this.numWords = Math.ceil(bits / 32);
+    if (knownSuperRanks) {
+      this.superRanks = knownSuperRanks;
+      this.ones = knownSuperRanks.at(-1)!;
+      this.wordRanks = new Uint16Array(0);
+      this.selectSamples = new Float64Array(0);
+      return;
+    }
     this.superRanks = new Float64Array(Math.ceil(this.numWords / WORDS_PER_SUPER) + 1);
     this.wordRanks = new Uint16Array(this.numWords + 1);
     const { numWords, superRanks, wordRanks } = this;
@@ -248,7 +269,7 @@ export class Bitmap implements IBitmap {
     );
     const location = { offset, dataOffset: offset + header.headerLength, dataLength: header.dataLength };
     const bitmap = Promise.resolve(region.ensure(0, header.dataLength))
-      .then(() => new Bitmap(header.bits, region.page(0).words, location));
+      .then(() => Bitmap.create(header.bits, region.page(0).words, location));
     // Errors are handled by whoever awaits the bitmap
     bitmap.catch(() => {});
     return { bitmap, byteLength: header.headerLength + header.dataLength + 4 };
@@ -261,6 +282,15 @@ export class Bitmap implements IBitmap {
   public serialize(): Uint8Array[] {
     const data = new Uint8Array(this.words.buffer, this.words.byteOffset, dataLengthOf(this.bits));
     return serializeBitmap(this.bits, data);
+  }
+
+  /**
+   * Create a bitmap of the given words, of which the ranks are computed lazily if it is large.
+   */
+  public static create(bits: number, words: Uint32Array, location?: IBitmapLocation): Bitmap {
+    return Math.ceil(bits / 32) > LARGE_BITMAP_WORDS ?
+      new LargeBitmap(bits, words, location) :
+      new Bitmap(bits, words, location);
   }
 
   /**
@@ -376,4 +406,165 @@ export class Bitmap implements IBitmap {
     }
     return Math.min(this.bits, (word * 32) + 31 - Math.clz32(value & -value));
   }
+}
+
+/**
+ * A large, fully loaded bitmap, of which only the ones per superblock are counted when it is created,
+ * and the ranks of pairs of words and the samples for select are computed per superblock when it is first used,
+ * which makes creating it several times faster, and takes half the memory for ranks of `Bitmap`.
+ */
+export class LargeBitmap extends Bitmap {
+  // Superblock of every ONES_PER_SUPER_SAMPLE-th one
+  private readonly superSamples: Uint32Array;
+  // Ones before each pair of words within its superblock, computed per superblock when it is first used
+  private readonly pairRanks: Uint16Array;
+  // Pair of words of every ONES_PER_SAMPLE-th one, computed along with the ranks of its superblock
+  private readonly pairSamples: Uint32Array;
+  private readonly computed: Uint8Array;
+
+  public constructor(bits: number, words: Uint32Array, location?: IBitmapLocation) {
+    const numWords = Math.ceil(bits / 32);
+    const numSupers = Math.ceil(numWords / WORDS_PER_SUPER);
+    super(bits, words, location, countSuperblocks(words, numWords, numSupers));
+    const total = this.ones;
+    const superSamples = new Uint32Array(Math.floor(total / ONES_PER_SUPER_SAMPLE) + 2);
+    let sample = 0;
+    for (let superblock = 0; superblock < numSupers; superblock++) {
+      while ((sample * ONES_PER_SUPER_SAMPLE) + 1 <= this.superRanks[superblock + 1]) {
+        superSamples[sample++] = superblock;
+      }
+    }
+    superSamples[sample] = numSupers - 1;
+    this.superSamples = superSamples;
+    this.pairRanks = new Uint16Array(numSupers * PAIRS_PER_SUPER);
+    this.pairSamples = new Uint32Array(Math.floor(total / ONES_PER_SAMPLE) + 2);
+    this.computed = new Uint8Array(numSupers);
+  }
+
+  /**
+   * Compute the ranks of the pairs of words of a superblock, and the samples of its ones.
+   */
+  private computeSuperblock(superblock: number): void {
+    const { words, pairRanks, pairSamples } = this;
+    const first = superblock * WORDS_PER_SUPER;
+    const end = Math.min(this.numWords, first + WORDS_PER_SUPER);
+    const base = this.superRanks[superblock];
+    let relative = 0;
+    let nextSample = Math.ceil(base / ONES_PER_SAMPLE);
+    for (let word = first, pair = superblock * PAIRS_PER_SUPER; word < end; word += 2, pair++) {
+      pairRanks[pair] = relative;
+      relative += popcount32(words[word]) + (word + 1 < end ? popcount32(words[word + 1]) : 0);
+      while ((nextSample * ONES_PER_SAMPLE) + 1 <= base + relative) {
+        pairSamples[nextSample++] = pair;
+      }
+    }
+    this.computed[superblock] = 1;
+  }
+
+  public override rank1(position: number): number {
+    if (position >= this.bits) {
+      return this.ones;
+    }
+    // Exact for all safe integers, and int32 arithmetic for small ones
+    const bit = position & 31;
+    const word = (position - bit) / 32;
+    const superblock = (word - (word & (WORDS_PER_SUPER - 1))) / WORDS_PER_SUPER;
+    if (this.computed[superblock] === 0) {
+      this.computeSuperblock(superblock);
+    }
+    const rank = this.superRanks[superblock] + this.pairRanks[(word - (word & 1)) / 2] +
+      popcount32(this.words[word] << (31 - bit));
+    return (word & 1) === 1 ? rank + popcount32(this.words[word - 1]) : rank;
+  }
+
+  /**
+   * Position of the k-th (1-based) one-bit, or the number of bits if there are fewer ones.
+   */
+  public override select1(k: number): number {
+    if (k > this.ones) {
+      return this.bits;
+    }
+
+    const { superRanks } = this;
+    // Last superblock with fewer than k ones before it, in between the superblocks of the surrounding samples
+    const superSample = Math.floor((k - 1) / ONES_PER_SUPER_SAMPLE);
+    let low = this.superSamples[superSample];
+    let high = this.superSamples[superSample + 1];
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (superRanks[mid] < k) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+    if (this.computed[low] === 0) {
+      this.computeSuperblock(low);
+    }
+    return this.selectInSuperblock(k, low);
+  }
+
+  /**
+   * Position of the k-th one, which is in the given superblock of which the ranks are computed.
+   * Separate from `select1`, so that both stay small enough to be inlined.
+   */
+  private selectInSuperblock(k: number, superblock: number): number {
+    const { superRanks } = this;
+    // Last pair of words with fewer ones before it, in between the pairs of the surrounding samples in the superblock
+    const { pairRanks, pairSamples } = this;
+    const base = superRanks[superblock];
+    const target = k - base;
+    const sample = Math.floor((k - 1) / ONES_PER_SAMPLE);
+    let lowPair = (sample * ONES_PER_SAMPLE) + 1 > base ? pairSamples[sample] : superblock * PAIRS_PER_SUPER;
+    let highPair = ((sample + 1) * ONES_PER_SAMPLE) + 1 <= superRanks[superblock + 1] ?
+      pairSamples[sample + 1] :
+      Math.min((superblock + 1) * PAIRS_PER_SUPER, Math.ceil(this.numWords / 2)) - 1;
+    while (lowPair < highPair) {
+      const mid = Math.ceil((lowPair + highPair) / 2);
+      if (pairRanks[mid] < target) {
+        lowPair = mid;
+      } else {
+        highPair = mid - 1;
+      }
+    }
+    let remaining = target - pairRanks[lowPair];
+    let word = lowPair * 2;
+    const count = popcount32(this.words[word]);
+    if (count < remaining) {
+      remaining -= count;
+      word++;
+    }
+    return (word * 32) + selectInWord32(this.words[word], remaining);
+  }
+}
+
+/**
+ * Ones before each superblock of the given words, followed by the total number of ones,
+ * counted with WebAssembly if available, in chunks that are copied into its memory.
+ */
+function countSuperblocks(words: Uint32Array, numWords: number, numSupers: number): Float64Array {
+  const superRanks = new Float64Array(numSupers + 1);
+  const counter = onesCounter();
+  let total = 0;
+  if (counter) {
+    const bytes = new Uint8Array(words.buffer, words.byteOffset, numWords * 4);
+    let superblock = 0;
+    for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+      const size = Math.min(CHUNK_BYTES, bytes.length - offset);
+      counter.bytes.set(bytes.subarray(offset, offset + size));
+      counter.bytes.fill(0, size, size + 8);
+      for (let first = 0; first < size; first += WORDS_PER_SUPER * 4) {
+        superRanks[superblock++] = total;
+        total += counter.count(first, Math.ceil((Math.min(size, first + (WORDS_PER_SUPER * 4)) - first) / 8));
+      }
+    }
+  } else {
+    for (let superblock = 0; superblock < numSupers; superblock++) {
+      superRanks[superblock] = total;
+      const first = superblock * WORDS_PER_SUPER;
+      total += countOnes(words, first, Math.min(numWords, first + WORDS_PER_SUPER));
+    }
+  }
+  superRanks[numSupers] = total;
+  return superRanks;
 }

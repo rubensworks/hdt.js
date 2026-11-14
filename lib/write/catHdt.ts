@@ -839,7 +839,7 @@ export class BitmapWriter {
   }
 
   public build(bits: number): Bitmap {
-    return new Bitmap(bits, this.words.slice(0, Math.ceil(bits / 32) + 2));
+    return Bitmap.create(bits, this.words.slice(0, Math.ceil(bits / 32) + 2));
   }
 }
 

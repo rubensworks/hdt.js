@@ -56,7 +56,7 @@ export class PagedBitmap implements IBitmap {
     // Padded like pages, so that words can be read beyond the data
     const words = new Uint32Array(Math.ceil(data.length / 8) * 2 + 2);
     new Uint8Array(words.buffer).set(data);
-    return new Bitmap(this.bits, words, this.location);
+    return Bitmap.create(this.bits, words, this.location);
   }
 
   /**
