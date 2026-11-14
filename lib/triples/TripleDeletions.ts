@@ -7,15 +7,22 @@ import type { BitmapTriples } from './BitmapTriples';
 
 /**
  * Triples of an HDT file that are deleted, by their positions in the SPO order of the file.
+ * Positions are kept as a sorted array while they are sparse, so that memory grows with the number of deletions,
+ * and as a bitmap once that is smaller, which is when more than 1 in 64 triples are deleted.
  * Besides the positions, it counts the deleted triples per predicate, object, and predicate-object pair,
  * so that counts of patterns that use the index stay exact.
  * Instances are immutable, so that queries over a set of deletions are not affected by later deletions.
  */
 export class TripleDeletions {
   /**
-   * The deleted positions as one-bits.
+   * The number of deleted triples.
    */
-  public readonly bitmap: Bitmap;
+  public readonly count: number;
+  private readonly numTriples: number;
+  // The deleted positions in increasing order, if they are sparse
+  private readonly sorted: Float64Array | undefined;
+  // The deleted positions as one-bits, if they are dense
+  private readonly bitmap: Bitmap | undefined;
   private readonly predicateCounts: Map<number, number>;
   private readonly objectCounts: Map<number, number>;
   private readonly predicateObjectCounts: Map<number, Map<number, number>>;
@@ -23,13 +30,21 @@ export class TripleDeletions {
   private readonly objectYs: Map<number, Set<number>>;
 
   protected constructor(
-    bitmap: Bitmap,
+    numTriples: number,
+    positions: Float64Array | Bitmap,
     predicateCounts: Map<number, number>,
     objectCounts: Map<number, number>,
     predicateObjectCounts: Map<number, Map<number, number>>,
     objectYs: Map<number, Set<number>>,
   ) {
-    this.bitmap = bitmap;
+    this.numTriples = numTriples;
+    if (positions instanceof Float64Array) {
+      this.sorted = positions;
+      this.count = positions.length;
+    } else {
+      this.bitmap = positions;
+      this.count = positions.ones;
+    }
     this.predicateCounts = predicateCounts;
     this.objectCounts = objectCounts;
     this.predicateObjectCounts = predicateObjectCounts;
@@ -50,13 +65,7 @@ export class TripleDeletions {
    * @param triples The triples of the file.
    */
   public static empty(triples: BitmapTriples): TripleDeletions {
-    return new TripleDeletions(
-      Bitmap.create(triples.numTriples, new Uint32Array(Math.ceil(triples.numTriples / 32) + 2)),
-      new Map(),
-      new Map(),
-      new Map(),
-      new Map(),
-    );
+    return new TripleDeletions(triples.numTriples, new Float64Array(0), new Map(), new Map(), new Map(), new Map());
   }
 
   /**
@@ -72,7 +81,6 @@ export class TripleDeletions {
    * Create deletions that also contain the given positions, as steps.
    */
   public* withSteps(triples: BitmapTriples, positions: Iterable<number>): Steps<TripleDeletions> {
-    const words = new Uint32Array(this.bitmap.words);
     const predicateCounts = new Map(this.predicateCounts);
     const objectCounts = new Map(this.objectCounts);
     const predicateObjectCounts = new Map([ ...this.predicateObjectCounts ]
@@ -83,7 +91,7 @@ export class TripleDeletions {
         if (!Number.isInteger(position) || position < 0 || position >= triples.numTriples) {
           throw new RangeError(`Invalid triple position ${position}`);
         }
-        return !this.bitmap.access(position);
+        return !this.has(position);
       })
       .sort((left, right) => left - right);
     const pins = new PinSet();
@@ -101,7 +109,6 @@ export class TripleDeletions {
         }
         const predicate = triples.arrayY.get(y);
         const object = triples.arrayZ.get(z);
-        words[wordOf(z)] |= 1 << (z & 31);
         increment(predicateCounts, predicate);
         increment(objectCounts, object);
         let counts = predicateObjectCounts.get(predicate);
@@ -124,7 +131,8 @@ export class TripleDeletions {
       return this;
     }
     return new TripleDeletions(
-      Bitmap.create(this.bitmap.bits, words),
+      this.numTriples,
+      this.merge(added),
       predicateCounts,
       objectCounts,
       predicateObjectCounts,
@@ -133,24 +141,53 @@ export class TripleDeletions {
   }
 
   /**
-   * The number of deleted triples.
+   * The positions of these deletions and the given sorted positions, which are not deleted,
+   * as a sorted array, or as a bitmap if that is smaller.
    */
-  public get count(): number {
-    return this.bitmap.ones;
+  protected merge(added: number[]): Float64Array | Bitmap {
+    const count = this.count + added.length;
+    if (count * 64 > this.numTriples) {
+      const words = this.bitmap ?
+        new Uint32Array(this.bitmap.words) :
+        new Uint32Array(Math.ceil(this.numTriples / 32) + 2);
+      for (const position of [ ...this.sorted ?? [], ...added ]) {
+        words[wordOf(position)] |= 1 << (position & 31);
+      }
+      return Bitmap.create(this.numTriples, words);
+    }
+    // Sparse deletions are never dense before
+    const sorted = this.sorted!;
+    const merged = new Float64Array(count);
+    let i = 0;
+    let j = 0;
+    for (let k = 0; k < count; k++) {
+      merged[k] = j >= added.length || (i < sorted.length && sorted[i] < added[j]) ? sorted[i++] : added[j++];
+    }
+    return merged;
   }
 
   /**
    * If the triple at the given position is deleted.
    */
   public has(position: number): boolean {
-    return this.bitmap.access(position);
+    if (this.bitmap) {
+      return this.bitmap.access(position);
+    }
+    const sorted = this.sorted!;
+    const index = lowerBound(sorted, position);
+    return index < sorted.length && sorted[index] === position;
   }
 
   /**
    * The first deleted position at or after the given one, or the number of triples if there is none.
    */
   public next(position: number): number {
-    return this.bitmap.nextOne(position);
+    if (this.bitmap) {
+      return this.bitmap.nextOne(position);
+    }
+    const sorted = this.sorted!;
+    const index = lowerBound(sorted, position);
+    return index < sorted.length ? sorted[index] : this.numTriples;
   }
 
   /**
@@ -162,7 +199,10 @@ export class TripleDeletions {
     if (to <= from) {
       return 0;
     }
-    return this.bitmap.rank1(to - 1) - (from === 0 ? 0 : this.bitmap.rank1(from - 1));
+    if (this.bitmap) {
+      return this.bitmap.rank1(to - 1) - (from === 0 ? 0 : this.bitmap.rank1(from - 1));
+    }
+    return lowerBound(this.sorted!, to) - lowerBound(this.sorted!, from);
   }
 
   /**
@@ -194,10 +234,31 @@ export class TripleDeletions {
    * The deleted positions, in increasing order.
    */
   public* positions(): Generator<number> {
-    for (let position = this.next(0); position < this.bitmap.bits; position = this.next(position + 1)) {
+    if (this.sorted) {
+      yield* this.sorted;
+      return;
+    }
+    for (let position = this.next(0); position < this.numTriples; position = this.next(position + 1)) {
       yield position;
     }
   }
+}
+
+/**
+ * The index of the first value that is not smaller than the given one, in a sorted array.
+ */
+function lowerBound(sorted: Float64Array, value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (sorted[middle] < value) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
 }
 
 function increment(counts: Map<number, number>, key: number): void {

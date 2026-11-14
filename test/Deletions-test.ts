@@ -270,6 +270,47 @@ describe('TripleDeletions', () => {
     expect(deletions.hasObject(0, triples.numTriples + 1)).toBe(false);
   });
 
+  it('keeps sparse deletions in sorted arrays and dense ones in bitmaps, which behave the same', async() => {
+    const document = await documentOf(createQuads());
+    const { triples } = document;
+    const total = triples.numTriples;
+    // One deleted triple is sparse
+    expect(total).toBeGreaterThan(64);
+    const expectSame = (deletions: TripleDeletions, positions: Set<number>): void => {
+      expect(deletions.count).toBe(positions.size);
+      expect([ ...deletions.positions() ]).toEqual([ ...positions ].sort((left, right) => left - right));
+      for (let position = 0; position < total; position++) {
+        expect(deletions.has(position)).toBe(positions.has(position));
+        const next = [ ...positions ].filter(deleted => deleted >= position).sort((left, right) => left - right)[0];
+        expect(deletions.next(position)).toBe(next ?? total);
+      }
+      for (const [ from, to ] of [[ 0, total ], [ 1, 7 ], [ 3, total - 2 ]]) {
+        expect(deletions.countIn(from, to)).toBe([ ...positions ].filter(p => p >= from && p < to).length);
+      }
+    };
+    const sparse = await TripleDeletions.create(triples, [ 1 ]);
+    expectSame(sparse, new Set([ 1 ]));
+    // More than 1 in 64 triples are deleted
+    const many = Array.from({ length: Math.ceil(total / 32) }, (_, i) => i * 3);
+    const dense = await sparse.with(triples, many);
+    expectSame(dense, new Set([ 1, ...many ]));
+    const denser = await dense.with(triples, [ total - 1 ]);
+    expectSame(denser, new Set([ 1, ...many, total - 1 ]));
+    expectSame(await TripleDeletions.create(triples, many), new Set(many));
+  });
+
+  it('merges sparse deletions in order', async() => {
+    const quads = Array.from({ length: 1_000 }, (_, i) => DF.quad(
+      DF.namedNode(`${EX}s${Math.floor(i / 10)}`),
+      DF.namedNode(`${EX}p`),
+      DF.literal(String(i)),
+    ));
+    const { triples } = await documentOf(quads);
+    const deletions = await (await TripleDeletions.create(triples, [ 10, 500 ])).with(triples, [ 900, 5, 300 ]);
+    expect([ ...deletions.positions() ]).toEqual([ 5, 10, 300, 500, 900 ]);
+    expect(deletions.countIn(6, 501)).toBe(3);
+  });
+
   it.each([ -1, 1.5, Number.POSITIVE_INFINITY ])('rejects invalid position %d', async(position) => {
     const document = await documentOf(createQuads());
     await expect(TripleDeletions.create(document.triples, [ position ])).rejects.toThrow('Invalid triple position');

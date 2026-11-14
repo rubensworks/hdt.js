@@ -876,8 +876,11 @@ export class HdtDataset {
         }
       }
     } else {
+      let deleted = input.deletions.next(0);
       for (let position = 0; position < input.segment.triples; position++) {
-        if (!input.deletions.has(position)) {
+        if (position === deleted) {
+          deleted = input.deletions.next(position + 1);
+        } else {
           positions.push(position);
         }
       }

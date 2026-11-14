@@ -6,7 +6,8 @@ import { PagedRegion } from '../io/PagedRegion';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
-import { bitsFor, wordOf } from '../util/Bits';
+import { TripleDeletions } from '../triples/TripleDeletions';
+import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import { allSteps, loadSteps, runSteps } from '../util/Steps';
 import type { QuadSource } from './buildHdt';
@@ -100,8 +101,7 @@ export async function* catHdt(
   // All triples are read, so bitmaps are loaded completely
   const inputs = await Promise.all(documents.map(document => document.withResidentTriples()));
   // Triples that are deleted from views of documents are not merged either
-  const deletions = documents
-    .map(document => document.deletions ? new Uint32Array(document.deletions.bitmap.words) : undefined);
+  const deletions: (TripleDeletions | undefined)[] = documents.map(document => document.deletions);
   if (options.delete) {
     await findDeletions(inputs, options.delete, deletions);
   }
@@ -167,20 +167,24 @@ async function createDocument(quads: QuadSource): Promise<HdtDocument> {
 async function findDeletions(
   documents: HdtDocument[],
   quads: QuadSource,
-  deletions: (Uint32Array | undefined)[],
+  deletions: (TripleDeletions | undefined)[],
 ): Promise<void> {
+  const found: number[][] = documents.map(() => []);
   await consumeQuads(quads, async(quad) => {
     for (const [ input, document ] of documents.entries()) {
       const positions = await findTriplePositions(document, quad);
       if (!positions) {
         throw new Error('Deleted quads cannot contain variables');
       }
-      for (const position of positions) {
-        deletions[input] ??= new Uint32Array(Math.ceil(document.triples.numTriples / 32));
-        deletions[input][wordOf(position)] |= 1 << (position & 31);
-      }
+      found[input].push(...positions);
     }
   });
+  for (const [ input, document ] of documents.entries()) {
+    if (found[input].length > 0) {
+      deletions[input] = await (deletions[input] ?? TripleDeletions.empty(document.triples))
+        .with(document.triples, found[input]);
+    }
+  }
 }
 
 /**
@@ -277,14 +281,10 @@ function* findTripleSteps(
 /**
  * If the triple at the given position is deleted.
  */
-function isDeleted(deleted: Uint32Array, position: number): boolean {
-  return (deleted[wordOf(position)] & (1 << (position & 31))) !== 0;
-}
-
 /**
  * Find which terms of a document are still used by triples that are not deleted.
  */
-async function findUsage(document: HdtDocument, deleted: Uint32Array): Promise<IUsage> {
+async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promise<IUsage> {
   const { triples, dictionary } = document;
   const { arrayY, arrayZ, bitmapY, bitmapZ } = triples;
   const usage: IUsage = {
@@ -296,6 +296,8 @@ async function findUsage(document: HdtDocument, deleted: Uint32Array): Promise<I
   let subject = 1;
   let yListEnd = bitmapY.nextOne(0);
   let z = 0;
+  // The next deleted position, which deletions find faster than checking every position
+  let nextDeleted = deleted.next(0);
   const pins = new PinSet();
   try {
     for (let yFrom = 0; yFrom < numY; yFrom += USAGE_CHUNK) {
@@ -309,7 +311,9 @@ async function findUsage(document: HdtDocument, deleted: Uint32Array): Promise<I
         const predicate = arrayY.get(y);
         const zTo = bitmapZ.nextOne(z) + 1;
         for (; z < zTo; z++) {
-          if (!isDeleted(deleted, z)) {
+          if (z === nextDeleted) {
+            nextDeleted = deleted.next(z + 1);
+          } else {
             usage.subjects[subject] = 1;
             usage.predicates[predicate] = 1;
             usage.objects[arrayZ.get(z)] = 1;
@@ -525,7 +529,7 @@ interface ISubjectCursor {
 export async function mergeTriples(
   documents: HdtDocument[],
   dictionary: IMergedDictionary,
-  deletions: (Uint32Array | undefined)[],
+  deletions: (TripleDeletions | undefined)[],
   usages: (IUsage | undefined)[],
   create?: () => Promise<ITemporaryFile>,
 ): Promise<IBitmapTriplesParts | ISerializedTriples> {
@@ -709,10 +713,12 @@ export class TriplesOutput {
     sharedMap: IdMap,
     objectMap: IdMap,
     numShared: number,
-    deleted?: Uint32Array,
+    deleted?: TripleDeletions,
   ): void {
     const { arrayY, arrayZ } = triples;
     let zTo = triples.zStart(yFrom);
+    // The next deleted position, which deletions find faster than checking every position
+    let nextDeleted = deleted ? deleted.next(zTo) : Number.POSITIVE_INFINITY;
     for (let y = yFrom; y < yTo; y++) {
       const predicate = predicateMap[arrayY.get(y)];
       const zFrom = zTo;
@@ -721,7 +727,8 @@ export class TriplesOutput {
         this.grow(this.length + zTo - zFrom);
       }
       for (let z = zFrom; z < zTo; z++) {
-        if (deleted && isDeleted(deleted, z)) {
+        if (z === nextDeleted) {
+          nextDeleted = deleted!.next(z + 1);
           continue;
         }
         const object = arrayZ.get(z);
