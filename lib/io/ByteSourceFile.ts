@@ -24,8 +24,17 @@ export function closeDescriptor(descriptor: number): void {
   closeSync(descriptor);
 }
 
-// Descriptors of sources that are garbage collected without being closed, such as replaced files
+/**
+ * Close a file handle once it is opened, ignoring failures to open it.
+ */
+export function closeHandle(handle: Promise<FileHandle>): void {
+  handle.then(opened => opened.close()).catch(() => {});
+}
+
+// Descriptors and handles of sources that are garbage collected without being closed, such as replaced files.
+// Node.js only closes handles itself with a warning, since that will become an error.
 const descriptors = new FinalizationRegistry<number>(closeDescriptor);
+const handles = new FinalizationRegistry<Promise<FileHandle>>(closeHandle);
 
 /**
  * A byte source over a local file in Node.js, using positional reads.
@@ -66,6 +75,7 @@ export class ByteSourceFile implements IByteSource {
   protected getHandle(): Promise<FileHandle> {
     if (!this.handle) {
       this.handle = open(this.path, 'r');
+      handles.register(this, this.handle, this);
     }
     return this.handle;
   }
@@ -107,6 +117,7 @@ export class ByteSourceFile implements IByteSource {
       this.descriptor = undefined;
     }
     if (this.handle) {
+      handles.unregister(this);
       const handle = this.handle;
       this.handle = undefined;
       await (await handle).close();

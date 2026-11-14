@@ -1,9 +1,16 @@
 import { fstatSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ByteSourceBlob } from '../../lib/io/ByteSourceBlob';
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
-import { ByteSourceFile, closeDescriptor, fileExists, readFileToBuffer } from '../../lib/io/ByteSourceFile';
+import {
+  ByteSourceFile,
+  closeDescriptor,
+  closeHandle,
+  fileExists,
+  readFileToBuffer,
+} from '../../lib/io/ByteSourceFile';
 import { ByteSourceHttp } from '../../lib/io/ByteSourceHttp';
 import { createFetch } from '../util';
 
@@ -59,6 +66,17 @@ describe('ByteSourceFile', () => {
     expect(source.readInto!(99, target)).toBe(1);
     await source.close();
     expect(new ByteSourceFile(path).readInto).toBeUndefined();
+  });
+
+  it('closes handles once they are opened', async() => {
+    const handle = open(path, 'r');
+    closeHandle(handle);
+    await new Promise(resolve => setImmediate(resolve));
+    await expect((await handle).stat()).rejects.toThrow('closed');
+    // Handles that could not be opened are ignored
+    const missing = open(join(directory, 'missing'), 'r');
+    closeHandle(missing);
+    await expect(missing).rejects.toThrow('ENOENT');
   });
 
   it('closes descriptors', () => {
