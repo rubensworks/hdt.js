@@ -1,5 +1,6 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
+import type { PfcSection } from './dictionary/PfcSection';
 import type { QuadTermName } from './DistinctTerms';
 import type { HdtDocument } from './HdtDocument';
 import { StepsIterator } from './StepsIterator';
@@ -11,6 +12,13 @@ import type { ItemSteps } from './util/Steps';
 
 const INITIAL_BATCH_SIZE = 16;
 const BATCH_SIZE = 4_096;
+// Documents of at most this many triples get sets of their terms, so that patterns of other terms skip them
+const FILTER_MAXIMUM_TRIPLES = 100_000;
+
+/**
+ * The dictionary strings of a document per role, in the order subject, predicate, and object.
+ */
+type TermFilter = [ Set<string>, Set<string>, Set<string> ];
 
 /**
  * A union of documents that contain disjoint triples, such as the segments of an updatable dataset,
@@ -69,11 +77,15 @@ export class HdtUnion {
    */
   public readonly matchNodes?: (graph: RDF.Term) => AsyncIterator<[RDF.Term, RDF.Term]>;
 
+  // Per document, the sets of its terms, null if it has none, or undefined if they are not created yet
+  private readonly filters: (TermFilter | null | undefined)[];
+
   /**
    * @param documents The documents, which must not contain the same triples.
    */
   public constructor(documents: HdtDocument[]) {
     this.documents = documents;
+    this.filters = Array.from<TermFilter | null | undefined>({ length: documents.length });
     // Nodes and distinct terms of multiple documents would have to be deduplicated
     this.features = documents.length === 1 ?
       documents[0].features :
@@ -82,7 +94,8 @@ export class HdtUnion {
       false :
       documents.some(document => document.hasBlankNodes) || undefined;
     if (documents.every(document => document.getBindings)) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph) => documents
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph) => this
+        .candidates(subject, predicate, object)
         .flatMap(document => document.getBindings!(bindingsFactory, subject, predicate, object, graph));
     }
     if (documents.every(document => document.countDistinctTerms)) {
@@ -107,7 +120,7 @@ export class HdtUnion {
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
   ): AsyncIterator<RDF.Quad> {
-    return new StepsIterator(concatSteps(this.documents
+    return new StepsIterator(concatSteps(this.candidates(subject, predicate, object)
       .map(document => () => document.matchSteps(subject, predicate, object, graph))));
   }
 
@@ -122,10 +135,19 @@ export class HdtUnion {
     object: RDF.Term,
     graph: RDF.Term,
   ): AsyncIterator<RDF.Bindings> {
-    if (this.documents.length === 1) {
-      return this.documents[0].matchBindings(bindingsFactory, subject, predicate, object, graph);
+    const documents = this.candidates(subject, predicate, object);
+    if (documents.length === 1) {
+      return documents[0].matchBindings(bindingsFactory, subject, predicate, object, graph);
     }
-    const ordered = this.documents
+    // Without matching documents, the bindings are in the order that the documents would produce
+    const order = documents.length === 0 ?
+      this.documents[0]?.bindingsOrder(subject, predicate, object, graph) :
+      undefined;
+    if (order) {
+      const merge = new KeyedStepsMerge([]);
+      return new KeyedStepsIterator(merge.steps(), order, merge);
+    }
+    const ordered = documents
       .map(document => document.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph));
     const [ first ] = ordered;
     if (first && ordered.every(steps => steps && steps.order === first.order)) {
@@ -136,7 +158,7 @@ export class HdtUnion {
     for (const steps of ordered) {
       steps?.steps.return();
     }
-    return new StepsIterator(concatSteps(this.documents.map(document => () => document
+    return new StepsIterator(concatSteps(documents.map(document => () => document
       .bindingsSteps(bindingsFactory, subject, predicate, object, graph))));
   }
 
@@ -149,7 +171,7 @@ export class HdtUnion {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
   ): Promise<ITripleCount> {
-    const counts = await Promise.all(this.documents
+    const counts = await Promise.all(this.candidates(subject, predicate, object)
       .map(document => document.countTriples(subject, predicate, object)));
     return {
       count: counts.reduce((sum, count) => sum + count.count, 0),
@@ -167,10 +189,75 @@ export class HdtUnion {
     object?: RDF.Term,
     graph?: RDF.Term,
   ): Promise<number> {
-    const counts = await Promise.all(this.documents
+    const counts = await Promise.all(this.candidates(subject, predicate, object)
       .map(document => document.countQuads(subject, predicate, object, graph)));
     return counts.reduce((sum, count) => sum + count, 0);
   }
+
+  /**
+   * The documents that may contain triples of the given pattern,
+   * leaving out small documents that do not contain all of its terms.
+   */
+  protected candidates(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+  ): HdtDocument[] {
+    if (this.documents.length < 2) {
+      return this.documents;
+    }
+    const { converter } = this.documents[0];
+    const strings = [ subject, predicate, object ]
+      .map(term => term && term.termType !== 'Variable' ? converter.termToStrings(term) : undefined);
+    if (strings.every(variants => !variants)) {
+      return this.documents;
+    }
+    return this.documents.filter((document, i) => {
+      const filter = this.filterOf(i);
+      return !filter || strings.every((variants, role) => !variants || variants.some(value => filter[role].has(value)));
+    });
+  }
+
+  /**
+   * The sets of terms of a document, which are only created for small synchronous documents.
+   */
+  protected filterOf(index: number): TermFilter | null {
+    let filter = this.filters[index];
+    if (filter === undefined) {
+      const document = this.documents[index];
+      filter = document.synchronous && document.triples.numTriples <= FILTER_MAXIMUM_TRIPLES ?
+        createFilter(document) :
+        null;
+      this.filters[index] = filter;
+    }
+    return filter;
+  }
+}
+
+/**
+ * Create the sets of the terms of a synchronous document.
+ */
+function createFilter(document: HdtDocument): TermFilter {
+  const { shared, subjects, predicates, objects } = document.dictionary;
+  const strings = (section: PfcSection): string[] => {
+    const values: string[] = [];
+    for (let block = 0; block < section.numBlocks; block++) {
+      // Synchronous documents load blocks without waiting, for which this returns no promise
+      // eslint-disable-next-line ts/no-floating-promises
+      section.ensureBlocks([ block ]);
+      const last = Math.min(section.numStrings, (block + 1) * section.blockSize);
+      for (let id = (block * section.blockSize) + 1; id <= last; id++) {
+        values.push(section.extract(id));
+      }
+    }
+    return values;
+  };
+  const sharedStrings = strings(shared);
+  return [
+    new Set([ ...sharedStrings, ...strings(subjects) ]),
+    new Set(strings(predicates)),
+    new Set([ ...sharedStrings, ...strings(objects) ]),
+  ];
 }
 
 /**

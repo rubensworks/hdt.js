@@ -1171,19 +1171,40 @@ export class HdtDocument {
     object: RDF.Term,
     graph: RDF.Term,
   ): IOrderedBindingsSteps | undefined {
+    switch (this.bindingsOrder(subject, predicate, object, graph)) {
+      case 'subject': {
+        const search = this.subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph);
+        return { steps: search.steps(), order: 'subject', search };
+      }
+      case 'predicate': {
+        const steps = this.predicateOrderedSteps(bindingsFactory, subject, <RDF.Variable> predicate, object, graph);
+        return { steps: termOrderSteps(steps), order: 'predicate' };
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  /**
+   * The component in whose term order bindings of the given pattern are produced, if any.
+   */
+  public bindingsOrder(
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+  ): 'subject' | 'predicate' | undefined {
     if (this.orderedBindings && matchesDefaultGraph(graph) &&
       !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
       // The object index orders the triples of an object on predicate first
       if (subject.termType === 'Variable' &&
         !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
-        const search = this.subjectOrderedSearch(bindingsFactory, subject, predicate, object, graph);
-        return { steps: search.steps(), order: 'subject', search };
+        return 'subject';
       }
       // Literals may have multiple ids, of which the triples are produced one after the other
       if (predicate.termType === 'Variable' && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
         object.termType !== 'Literal') {
-        const steps = this.predicateOrderedSteps(bindingsFactory, subject, predicate, object, graph);
-        return { steps: termOrderSteps(steps), order: 'predicate' };
+        return 'predicate';
       }
     }
     return undefined;
