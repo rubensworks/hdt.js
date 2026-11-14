@@ -139,6 +139,7 @@ export class TriplesIndex {
       const predicates = TriplesIndex.groupPredicates(arrayY, bitmapZ, residentCache);
 
       // Hot loops are kept out of this generator, as V8 optimizes them better in plain functions
+      const objects = new Float64Array(Math.min(numZ, INDEX_CHUNK));
       let objectCounts = TriplesIndex.createIdArray(1_024, numZ);
       for (let from = 0; from < numZ; from += INDEX_CHUNK) {
         const to = Math.min(from + INDEX_CHUNK, numZ);
@@ -148,7 +149,8 @@ export class TriplesIndex {
           if (loading) {
             yield loading;
           }
-          objectCounts = TriplesIndex.countObjects(arrayZ, from, to, objectCounts);
+          arrayZ.decode(from, to, objects, 0);
+          objectCounts = TriplesIndex.countObjects(objects, to - from, objectCounts);
         } finally {
           chunkPins.release();
         }
@@ -165,6 +167,8 @@ export class TriplesIndex {
       // Group Y positions by object, sorted by predicate and Y position, for ranges of objects at once
       const objectArray = LogArray.allocate(numZ, predicates.array.bits, residentCache);
       const keys = new Float64Array(Math.max(Math.min(numZ, staging), maxObjectCount));
+      const predicatePositions = new Float64Array(predicates.ends.length);
+      const predicateIds = new Uint32Array(predicates.ends.length);
       for (let objectFrom = 1; objectFrom <= numObjects;) {
         const base = objectCursors[objectFrom];
         // Take as many objects as fit, which is at least one
@@ -181,12 +185,33 @@ export class TriplesIndex {
             if (loading) {
               yield loading;
             }
-            TriplesIndex.stageObjects(triples, from, to, objectCursors, objectFrom, objectTo, keys, base, state);
+            arrayZ.decode(from, to, objects, 0);
+            TriplesIndex.stageObjects(
+              triples,
+              from,
+              to,
+              objects,
+              objectCursors,
+              objectFrom,
+              objectTo,
+              keys,
+              base,
+              state,
+            );
           } finally {
             chunkPins.release();
           }
         }
-        TriplesIndex.packObjects(objectArray, objectCursors, objectFrom, objectTo, keys, base);
+        TriplesIndex.packObjects(
+          objectArray,
+          objectCursors,
+          objectFrom,
+          objectTo,
+          keys,
+          base,
+          predicatePositions,
+          predicateIds,
+        );
         objectFrom = objectTo;
       }
 
@@ -239,17 +264,16 @@ export class TriplesIndex {
   }
 
   /**
-   * Count the objects in a range of Z positions.
+   * Count the given objects.
    * @return The counts per object, in a larger array if needed.
    */
   private static countObjects(
-    arrayZ: LogArray,
-    from: number,
-    to: number,
+    objects: Float64Array,
+    length: number,
     counts: Uint32Array | Float64Array,
   ): Uint32Array | Float64Array {
-    for (let z = from; z < to; z++) {
-      const object = arrayZ.get(z);
+    for (let i = 0; i < length; i++) {
+      const object = objects[i];
       if (object >= counts.length) {
         counts = TriplesIndex.grow(counts, object);
       }
@@ -271,6 +295,7 @@ export class TriplesIndex {
    * @param triples The triples.
    * @param from The first Z position.
    * @param to The Z position after the last.
+   * @param objects The objects of the range of Z positions.
    * @param cursors The next position in the lists per object, which are updated.
    * @param objectFrom The first object.
    * @param objectTo The object after the last.
@@ -284,6 +309,7 @@ export class TriplesIndex {
     triples: BitmapTriples,
     from: number,
     to: number,
+    objects: Float64Array,
     cursors: Uint32Array | Float64Array,
     objectFrom: number,
     objectTo: number,
@@ -291,7 +317,7 @@ export class TriplesIndex {
     base: number,
     state: { y: number; zEnd: number },
   ): void {
-    const { arrayY, arrayZ, bitmapZ } = triples;
+    const { arrayY, bitmapZ } = triples;
     const yFactor = 2 ** bitsFor(arrayY.length);
     let { y, zEnd } = state;
     let key = (arrayY.get(y) * yFactor) + y;
@@ -301,7 +327,7 @@ export class TriplesIndex {
         zEnd = bitmapZ.nextOne(z) + 1;
         key = (arrayY.get(y) * yFactor) + y;
       }
-      const object = arrayZ.get(z);
+      const object = objects[z - from];
       if (object >= objectFrom && object < objectTo) {
         keys[cursors[object]++ - base] = key;
       }
@@ -311,7 +337,15 @@ export class TriplesIndex {
   }
 
   /**
-   * Sort the staged keys of the given objects, and write their Y positions.
+   * Write the Y positions of the given objects, sorted by predicate and Y position.
+   * @param objectArray The object index.
+   * @param ends The end positions of the lists of the objects.
+   * @param objectFrom The first object.
+   * @param objectTo The object after the last.
+   * @param keys The staged keys of the lists of the objects, in order of Y position.
+   * @param base The position of the first key in the lists.
+   * @param positions A zeroed array per predicate, for grouping Y positions by predicate.
+   * @param predicates An array of at least the number of predicates.
    */
   private static packObjects(
     objectArray: LogArray,
@@ -320,42 +354,50 @@ export class TriplesIndex {
     objectTo: number,
     keys: Float64Array,
     base: number,
+    positions: Float64Array,
+    predicates: Uint32Array,
   ): void {
     const yFactor = 2 ** objectArray.bits;
     let start = base;
     for (let object = objectFrom; object < objectTo; object++) {
       const end = ends[object];
-      // Keys of an object are staged by ascending Y position, so they are sorted if their predicates are
-      for (let i = start + 1; i < end; i++) {
-        if (keys[i - base] < keys[i - base - 1]) {
-          TriplesIndex.sortKeys(keys, start - base, end - base);
-          break;
+      // Keys are in order of Y position, so they are sorted if their predicates are
+      let sorted = true;
+      for (let i = start + 1; sorted && i < end; i++) {
+        sorted = keys[i - base] > keys[i - base - 1];
+      }
+      if (sorted) {
+        for (let i = start; i < end; i++) {
+          // Exact, and faster than the remainder of floating-point numbers
+          const key = keys[i - base];
+          objectArray.set(i, key - (Math.floor(key / yFactor) * yFactor));
+        }
+      } else {
+        // Group by predicate, which keeps the order of Y positions, by counting the positions per predicate
+        let count = 0;
+        for (let i = start; i < end; i++) {
+          const predicate = Math.floor(keys[i - base] / yFactor);
+          if (positions[predicate]++ === 0) {
+            predicates[count++] = predicate;
+          }
+        }
+        predicates.subarray(0, count).sort();
+        let position = start;
+        for (let p = 0; p < count; p++) {
+          const predicateCount = positions[predicates[p]];
+          positions[predicates[p]] = position;
+          position += predicateCount;
+        }
+        for (let i = start; i < end; i++) {
+          const key = keys[i - base];
+          const predicate = Math.floor(key / yFactor);
+          objectArray.set(positions[predicate]++, key - (predicate * yFactor));
+        }
+        for (let p = 0; p < count; p++) {
+          positions[predicates[p]] = 0;
         }
       }
-      for (let i = start; i < end; i++) {
-        objectArray.set(i, keys[i - base] % yFactor);
-      }
       start = end;
-    }
-  }
-
-  /**
-   * Sort a range of the given array.
-   */
-  private static sortKeys(keys: Float64Array, from: number, to: number): void {
-    if (to - from > 32) {
-      keys.subarray(from, to).sort();
-      return;
-    }
-    // Insertion sort avoids the overhead of sorting natively for short lists
-    for (let i = from + 1; i < to; i++) {
-      const key = keys[i];
-      let j = i - 1;
-      while (j >= from && keys[j] > key) {
-        keys[j + 1] = keys[j];
-        j--;
-      }
-      keys[j + 1] = key;
     }
   }
 

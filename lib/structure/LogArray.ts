@@ -412,7 +412,7 @@ export class LogArray {
  */
 function writeBits(words: Uint32Array, bit: number, mask: number, value: number): void {
   // Exact for all safe integers
-  const shift = bit % 32;
+  const shift = bit & 31;
   const word = (bit - shift) / 32;
   words[word] = (words[word] & ~(mask << shift)) | (value << shift);
   if (shift > 0 && (mask >>> (32 - shift)) !== 0) {
