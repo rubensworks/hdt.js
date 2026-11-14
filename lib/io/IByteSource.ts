@@ -31,4 +31,15 @@ export interface IByteSource {
    * Returns the number of bytes that were read, which is only smaller than requested at the end of the source.
    */
   readonly readInto?: (offset: number, target: Uint8Array) => number;
+  /**
+   * Optional view of the given range without copying, such as of a memory-mapped file,
+   * which stays valid as long as it is referenced.
+   * Ranges may extend up to 16 bytes beyond the end of the source, of which the bytes are zero.
+   */
+  readonly view?: (offset: number, length: number) => Uint8Array;
+  /**
+   * Optional advice for a range of a source with views:
+   * 'random' if it is mostly read at random, or 'load' to read it into memory now.
+   */
+  readonly advise?: (offset: number, length: number, advice: 'random' | 'load') => void;
 }

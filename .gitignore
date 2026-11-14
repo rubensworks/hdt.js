@@ -20,3 +20,6 @@ yarn-error.log
 coverage
 documentation
 .eslintcache
+mmap/build
+!mmap/index.js
+!mmap/index.d.ts

@@ -12,7 +12,8 @@ import {
   readFileToBuffer,
 } from '../../lib/io/ByteSourceFile';
 import { ByteSourceHttp } from '../../lib/io/ByteSourceHttp';
-import { createFetch } from '../util';
+import { ByteSourceMapped, getMmapAddon, loadMmapAddon } from '../../lib/io/ByteSourceMapped';
+import { createFetch, createMmapAddon } from '../util';
 
 const DATA = new Uint8Array(Array.from({ length: 100 }, (_, i) => i));
 
@@ -103,6 +104,68 @@ describe('ByteSourceFile', () => {
 
   it('reads files into memory', async() => {
     await expect(readFileToBuffer(path)).resolves.toEqual(DATA);
+  });
+});
+
+describe('ByteSourceMapped', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'hdt-'));
+  const path = join(directory, 'data.bin');
+  writeFileSync(path, DATA);
+
+  it('views ranges of a mapped file without copying', async() => {
+    const addon = createMmapAddon();
+    const source = ByteSourceMapped.open(path, addon)!;
+    expect(source).toBeInstanceOf(ByteSourceMapped);
+    expect(source.inMemory).toBe(false);
+    await expect(source.getSize()).resolves.toBe(100);
+    const mapping = <ArrayBuffer> addon.map.mock.results[0].value;
+    const view = source.view(10, 3);
+    expect(view).toEqual(new Uint8Array([ 10, 11, 12 ]));
+    expect(view.buffer).toBe(mapping);
+    // Views can extend beyond the end with zeros
+    expect(source.view(96, 20)).toEqual(new Uint8Array([ 96, 97, 98, 99, ...new Uint8Array(16) ]));
+    source.advise(10, 20, 'random');
+    expect(addon.advise).toHaveBeenCalledWith(mapping, 10, 20, 'random');
+    await source.close();
+    // The descriptor that was mapped is closed along with the source
+    expect(() => fstatSync(addon.map.mock.calls[0][0])).toThrow('EBADF');
+    expect(source.view(10, 1)).toEqual(new Uint8Array([ 10 ]));
+  });
+
+  it('reads ranges via positional reads', async() => {
+    const source = ByteSourceMapped.open(path, createMmapAddon())!;
+    const target = new Uint8Array(3);
+    expect(source.readInto!(10, target)).toBe(3);
+    expect(target).toEqual(new Uint8Array([ 10, 11, 12 ]));
+    await expect(source.read(98, 10)).resolves.toEqual(new Uint8Array([ 98, 99 ]));
+    await source.close();
+  });
+
+  it('is not opened if the file can not be mapped', () => {
+    const addon = createMmapAddon();
+    addon.map.mockImplementation(() => {
+      throw new Error('mmap: No such device');
+    });
+    expect(ByteSourceMapped.open(path, addon)).toBeUndefined();
+    expect(() => fstatSync(addon.map.mock.calls[0][0])).toThrow('EBADF');
+  });
+
+  it('is not opened without memory-mapping functions', () => {
+    expect(ByteSourceMapped.open(path, <any> null)).toBeUndefined();
+  });
+
+  it('throws if the file does not exist', () => {
+    expect(() => ByteSourceMapped.open(join(directory, 'missing'), createMmapAddon())).toThrow('ENOENT');
+  });
+
+  it('loads optional packages of memory-mapping functions', () => {
+    const addon = { map: () => new ArrayBuffer(0), advise: () => {} };
+    const module = join(directory, 'addon.js');
+    writeFileSync(module, 'module.exports = { map: () => new ArrayBuffer(0), advise: () => {} };');
+    expect(Object.keys(loadMmapAddon(module)!)).toEqual(Object.keys(addon));
+    expect(loadMmapAddon('hdt-js-missing-package')).toBeUndefined();
+    // The default package is loaded once
+    expect(getMmapAddon()).toBe(getMmapAddon());
   });
 });
 

@@ -13,6 +13,7 @@ import { ByteSourceBuffer } from './io/ByteSourceBuffer';
 import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFile';
 import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
 import { ByteSourceHttp } from './io/ByteSourceHttp';
+import { ByteSourceMapped } from './io/ByteSourceMapped';
 import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
@@ -441,32 +442,31 @@ export class HdtDocument {
    * so that it is not generated again. It is written in the background, via a temporary file,
    * and the document is used meanwhile. `indexStored` tells when it is written.
    * Files are read synchronously by default, which is faster, but blocks the event loop while reading.
+   * If the optional package `hdt-js-mmap` is installed, files are memory-mapped by default.
    * @param path The HDT file path.
    * @param options Options, including:
    *   `loadIntoMemory` to read the files completely when opening,
    *   `syncReads` to read files synchronously, which defaults to true,
+   *   `mmap` to memory-map files if `hdt-js-mmap` is installed, which defaults to `syncReads`,
    *   and `writeIndex` to write an index that is generated, which defaults to true.
    */
   public static async fromFile(
     path: string,
-    options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean; writeIndex?: boolean } = {},
+    options: IHdtDocumentOptions &
+      { loadIntoMemory?: boolean; syncReads?: boolean; mmap?: boolean; writeIndex?: boolean } = {},
   ): Promise<HdtDocument> {
     let index = options.index;
     let indexRanks = options.indexRanks;
     if (index === undefined) {
       for (const indexPath of [ `${path}.index.v1-1`, `${path}.index` ]) {
         if (await fileExists(indexPath)) {
-          index = options.loadIntoMemory ?
-            new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
-            new ByteSourceFile(indexPath, { sync: options.syncReads ?? true });
+          index = await localFile(indexPath, options);
           indexRanks ??= await optionalFile(`${indexPath}.ranks`, options);
           break;
         }
       }
     }
-    const source = options.loadIntoMemory ?
-      new ByteSourceBuffer(await readFileToBuffer(path)) :
-      new ByteSourceFile(path, { sync: options.syncReads ?? true });
+    const source = await localFile(path, options);
     const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
     const writeIndex = index === undefined && (options.writeIndex ?? true);
     return HdtDocument.fromSource(source, {
@@ -1822,6 +1822,20 @@ async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise
     crc: await readCrc(source, location),
     superRanks: bitmap.superRanks,
   };
+}
+
+/**
+ * A source of a local file, which is read into memory, memory-mapped, or read in pages.
+ */
+async function localFile(
+  path: string,
+  options: { loadIntoMemory?: boolean; syncReads?: boolean; mmap?: boolean },
+): Promise<IByteSource> {
+  if (options.loadIntoMemory) {
+    return new ByteSourceBuffer(await readFileToBuffer(path));
+  }
+  const sync = options.syncReads ?? true;
+  return ((options.mmap ?? sync) ? ByteSourceMapped.open(path) : undefined) ?? new ByteSourceFile(path, { sync });
 }
 
 /**

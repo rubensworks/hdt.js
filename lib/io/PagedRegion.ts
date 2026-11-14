@@ -15,6 +15,9 @@ export const PAGE_OVERLAP = 8;
  */
 export const MAX_READ_GAP = 16_384;
 
+// Words of pages that can not be read as words, since they are views that are not word-aligned
+const NO_WORDS = new Uint32Array(0);
+
 /**
  * A contiguous byte range of a source, loaded lazily in pages.
  * Page boundaries are relative to the region start, so pages are word-aligned to the region.
@@ -30,6 +33,10 @@ export class PagedRegion {
    * If all data is loaded and can not be evicted.
    */
   public resident = false;
+  /**
+   * If the region is one page that is a view of the source, such as of a memory-mapped file.
+   */
+  public readonly mapped: boolean;
   // Loads of pages in progress, which are only asynchronous
   private readonly loading = new Map<number, Promise<void>>();
 
@@ -39,18 +46,47 @@ export class PagedRegion {
    * @param start Start offset in the source.
    * @param length Number of bytes.
    * @param pageSize Page size in bytes (a multiple of 8). If not smaller than length, the region is one page.
+   * @param views If the region can be one page that is a view of the source, if the source has views.
+   * The bytes after a view are those of the source, instead of zeros, and its words can only be read if the start is
+   * a multiple of 8.
    */
-  public constructor(source: IByteSource, cache: PageCache, start: number, length: number, pageSize: number) {
+  public constructor(
+    source: IByteSource,
+    cache: PageCache,
+    start: number,
+    length: number,
+    pageSize: number,
+    views = false,
+  ) {
     this.source = source;
     this.cache = cache;
     this.start = start;
     this.length = length;
-    const size = cache.pageSizeFor(length, pageSize);
+    this.mapped = views && source.view !== undefined;
+    const size = this.mapped ? Number.POSITIVE_INFINITY : cache.pageSizeFor(length, pageSize);
     this.pageSize = size >= length ? Math.max(8, Math.ceil(length / 8) * 8) : size;
     const count = Math.max(1, Math.ceil(length / this.pageSize));
     // Much faster than pushing for large files, of which regions can have hundreds of thousands of pages
     // eslint-disable-next-line unicorn/no-new-array, unicorn/no-useless-undefined
     this.pages = new Array<IPage | undefined>(count).fill(undefined);
+    if (this.mapped) {
+      this.map(pageSize);
+    }
+  }
+
+  /**
+   * Make the only page a view of the source, of which the operating system keeps the data in memory as needed.
+   * Like other regions, those that are requested in one page are loaded now, and large ones are mostly read at random.
+   */
+  private map(pageSize: number): void {
+    if (pageSize === Number.POSITIVE_INFINITY) {
+      this.source.advise?.(this.start, this.length, 'load');
+    } else if (this.cache.largeRegions && this.length > this.cache.largeRegions.length) {
+      this.source.advise?.(this.start, this.length, 'random');
+    }
+    // Views are not cached, so they can not be evicted
+    this.addPage(0, this.source.view!(this.start, this.pageSize + PAGE_OVERLAP), false);
+    this.resident = true;
   }
 
   /**
@@ -294,20 +330,22 @@ export class PagedRegion {
     this.addPage(index, bytes);
   }
 
-  private addPage(index: number, bytes: Uint8Array): void {
+  private addPage(index: number, bytes: Uint8Array, cached = true): void {
     const page: IPage = {
       bytes,
-      words: new Uint32Array(bytes.buffer),
-      size: bytes.buffer.byteLength,
+      words: bytes.byteOffset % 4 === 0 ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4) : NO_WORDS,
+      size: bytes.length,
       pins: 0,
       evict: () => {
         this.pages[index] = undefined;
       },
     };
     this.pages[index] = page;
-    this.cache.add(page);
-    if (this.pages.length === 1 && this.cache.maxBytes === Number.POSITIVE_INFINITY) {
-      this.resident = true;
+    if (cached) {
+      this.cache.add(page);
+      if (this.pages.length === 1 && this.cache.maxBytes === Number.POSITIVE_INFINITY) {
+        this.resident = true;
+      }
     }
   }
 

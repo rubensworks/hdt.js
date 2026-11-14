@@ -47,6 +47,8 @@ jobs:
         run: yarn install
       - name: Build project
         run: yarn run build
+      - name: Build the optional addon for memory-mapping, so that it is tested too
+        run: npm run install --prefix mmap
       - name: Run tests
         run: yarn run test
       - name: Submit coverage results

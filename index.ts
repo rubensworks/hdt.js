@@ -6,6 +6,7 @@ export * from './lib/io/ByteSourceBlob';
 export * from './lib/io/ByteSourceBuffer';
 export * from './lib/io/ByteSourceFile';
 export * from './lib/io/ByteSourceHttp';
+export * from './lib/io/ByteSourceMapped';
 export * from './lib/io/IByteSource';
 export * from './lib/io/PageCache';
 export * from './lib/io/PagedRegion';

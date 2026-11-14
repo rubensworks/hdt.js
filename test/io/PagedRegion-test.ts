@@ -39,7 +39,73 @@ function createSource(): IByteSource & { read: jest.Mock } {
   };
 }
 
+/**
+ * A source with views of its data, followed by zeros, such as a memory-mapped file.
+ */
+function createViewSource(advise = true): IByteSource & { read: jest.Mock } {
+  const mapping = new Uint8Array(DATA.length + 16);
+  mapping.set(DATA);
+  const source = {
+    ...createSource(),
+    view: (offset: number, length: number) => mapping.subarray(offset, offset + length),
+  };
+  return advise ? { ...source, advise: jest.fn() } : source;
+}
+
 describe('PagedRegion', () => {
+  it('is one page that is a view of sources with views', () => {
+    const source = createViewSource();
+    const cache = new PageCache(1_000);
+    const region = new PagedRegion(source, cache, 8, 50, 16, true);
+    expect(region.mapped).toBe(true);
+    expect(region.resident).toBe(true);
+    expect(region.pageSize).toBe(56);
+    expect(region.pages).toHaveLength(1);
+    expect(region.ensure(0, 50)).toBeUndefined();
+    expect(region.ensureRanges([ 0, 10, 20, 30 ])).toBeUndefined();
+    expect(region.bytes(2, 5)).toEqual(new Uint8Array([ 10, 11, 12 ]));
+    // Pages are followed by the bytes of the source
+    expect(region.page(0).bytes).toHaveLength(64);
+    expect(region.page(0).bytes[50]).toBe(58);
+    expect(region.page(0).words[0]).toBe(0x0B0A0908);
+    expect(source.read).not.toHaveBeenCalled();
+    expect(source.advise).not.toHaveBeenCalled();
+    // Views do not take memory
+    expect(cache.size).toBe(0);
+  });
+
+  it('can not read words of views that are not word-aligned', () => {
+    const region = new PagedRegion(createViewSource(), new PageCache(1_000), 3, 50, 16, true);
+    expect(region.bytes(0, 2)).toEqual(new Uint8Array([ 3, 4 ]));
+    expect(region.page(0).words).toHaveLength(0);
+  });
+
+  it('loads views of regions that are requested in one page', () => {
+    const source = createViewSource();
+    const cache = new PageCache(Number.POSITIVE_INFINITY);
+    new PagedRegion(source, cache, 8, 50, Number.POSITIVE_INFINITY, true);
+    expect(source.advise).toHaveBeenCalledWith(8, 50, 'load');
+    new PagedRegion(createViewSource(false), cache, 8, 50, Number.POSITIVE_INFINITY, true);
+  });
+
+  it('advises random reads of views of large regions', () => {
+    const source = createViewSource();
+    const cache = new PageCache(1_000, { length: 40, pageSize: 16 });
+    new PagedRegion(source, cache, 0, 40, 64, true);
+    expect(source.advise).not.toHaveBeenCalled();
+    new PagedRegion(source, cache, 0, 41, 64, true);
+    expect(source.advise).toHaveBeenCalledWith(0, 41, 'random');
+    new PagedRegion(createViewSource(false), cache, 0, 41, 64, true);
+  });
+
+  it('reads pages of sources with views if the region can not be a view', async() => {
+    const source = createViewSource();
+    const region = new PagedRegion(source, new PageCache(1_000), 8, 50, 16);
+    expect(region.mapped).toBe(false);
+    await region.ensure(0, 10);
+    expect(source.read).toHaveBeenCalledWith(8, 24);
+  });
+
   it('creates a resident region from bytes', () => {
     const region = PagedRegion.fromBytes(DATA, new PageCache(Number.POSITIVE_INFINITY));
     expect(region.resident).toBe(true);

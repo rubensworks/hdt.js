@@ -15,6 +15,10 @@ export interface IByteSourceFileOptions {
    * If reads should be synchronous, which is faster, but blocks the event loop while reading.
    */
   sync?: boolean;
+  /**
+   * An open descriptor of the file for synchronous reads, which is closed along with the source.
+   */
+  descriptor?: number;
 }
 
 /**
@@ -53,6 +57,10 @@ export class ByteSourceFile implements IByteSource {
     this.path = path;
     if (options.sync) {
       this.readInto = (offset, target) => this.readFromDescriptor(offset, target);
+    }
+    if (options.descriptor !== undefined) {
+      this.descriptor = options.descriptor;
+      descriptors.register(this, this.descriptor, this);
     }
   }
 

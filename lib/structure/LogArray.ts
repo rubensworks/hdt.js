@@ -62,14 +62,25 @@ export class LogArray {
   public readonly bits: number;
   public readonly length: number;
   public readonly region: PagedRegion;
+  /**
+   * Bit position of the first value in the region.
+   */
+  public readonly offset: number;
   private readonly mask: number;
   private readonly highMask: number;
   private readonly wordsPerPage: number;
 
-  public constructor(bits: number, length: number, region: PagedRegion) {
+  /**
+   * @param bits The number of bits per value.
+   * @param length The number of values.
+   * @param region The region of the values.
+   * @param offset The bit position of the first value in the region.
+   */
+  public constructor(bits: number, length: number, region: PagedRegion, offset = 0) {
     this.bits = bits;
     this.length = length;
     this.region = region;
+    this.offset = offset;
     this.mask = bits >= 32 ? 0xFFFFFFFF : (2 ** bits) - 1;
     this.highMask = bits > 32 ? (2 ** (bits - 32)) - 1 : 0;
     this.wordsPerPage = region.pageSize / 4;
@@ -90,15 +101,19 @@ export class LogArray {
     pageSize: number,
   ): Promise<{ array: LogArray; byteLength: number }> {
     const header = await reader.parse(offset, parseLogArrayHeader, 64);
+    const start = offset + header.headerLength;
+    // Views of sources start at a multiple of 8 bytes, so that they can be read as words, and the values at an offset
+    const skip = reader.region.source.view ? start % 8 : 0;
     const region = new PagedRegion(
       reader.region.source,
       cache,
-      offset + header.headerLength,
-      header.dataLength,
+      start - skip,
+      header.dataLength + skip,
       pageSize,
+      true,
     );
     return {
-      array: new LogArray(header.bits, header.length, region),
+      array: new LogArray(header.bits, header.length, region, skip * 8),
       byteLength: header.headerLength + header.dataLength + 4,
     };
   }
@@ -114,8 +129,9 @@ export class LogArray {
     const dataLength = Math.ceil((this.bits * this.length) / 8);
     const pins = new PinSet();
     try {
-      await this.region.ensure(0, dataLength, pins);
-      const bytes = this.region.bytes(0, dataLength);
+      const start = this.offset / 8;
+      await this.region.ensure(start, start + dataLength, pins);
+      const bytes = this.region.bytes(start, start + dataLength);
       // Views of pages are copied if the pages can be evicted afterwards
       const data = !this.region.resident && bytes.buffer === this.region.pages[0]?.bytes.buffer ?
         new Uint8Array(bytes) :
@@ -191,7 +207,7 @@ export class LogArray {
     if (this.region.resident) {
       return true;
     }
-    const bit = index * this.bits;
+    const bit = (index * this.bits) + this.offset;
     return this.region.pages[Math.floor((bit - (bit & 31)) / 32 / this.wordsPerPage)] !== undefined;
   }
 
@@ -199,7 +215,11 @@ export class LogArray {
     if (to <= from) {
       return undefined;
     }
-    return this.region.ensure(Math.floor((from * this.bits) / 8), Math.floor(((to - 1) * this.bits) / 8) + 1, pins);
+    return this.region.ensure(
+      Math.floor(((from * this.bits) + this.offset) / 8),
+      Math.floor((((to - 1) * this.bits) + this.offset) / 8) + 1,
+      pins,
+    );
   }
 
   /**
@@ -235,7 +255,10 @@ export class LogArray {
   public ensureRanges(ranges: number[], pins?: PinSet): Promise<void> | undefined {
     const bytes: number[] = [];
     for (let r = 0; r < ranges.length; r += 2) {
-      bytes.push(Math.floor((ranges[r] * this.bits) / 8), Math.floor(((ranges[r + 1] - 1) * this.bits) / 8) + 1);
+      bytes.push(
+        Math.floor(((ranges[r] * this.bits) + this.offset) / 8),
+        Math.floor((((ranges[r + 1] - 1) * this.bits) + this.offset) / 8) + 1,
+      );
     }
     return this.region.ensureRanges(bytes, pins);
   }
@@ -244,7 +267,7 @@ export class LogArray {
    * Get the value at the given index, which must be loaded.
    */
   public get(index: number): number {
-    const bit = index * this.bits;
+    const bit = (index * this.bits) + this.offset;
     // Exact for all safe integers, and int32 arithmetic for small ones
     const shift = bit & 31;
     let word = (bit - shift) / 32;
@@ -295,13 +318,13 @@ export class LogArray {
       let end: number;
       if (this.region.resident) {
         words = this.region.pages[0]!.words;
-        bit = i * bits;
+        bit = (i * bits) + this.offset;
         end = to;
       } else {
-        const pageIndex = Math.floor((i * bits) / pageBits);
+        const pageIndex = Math.floor(((i * bits) + this.offset) / pageBits);
         words = this.region.pages[pageIndex]!.words;
-        bit = (i * bits) - (pageIndex * pageBits);
-        end = Math.min(to, Math.floor((((pageIndex + 1) * pageBits) - 1) / bits) + 1);
+        bit = (i * bits) + this.offset - (pageIndex * pageBits);
+        end = Math.min(to, Math.floor((((pageIndex + 1) * pageBits) - 1 - this.offset) / bits) + 1);
       }
       for (; i < end; i++) {
         const shift = bit & 31;

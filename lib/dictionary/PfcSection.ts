@@ -144,7 +144,7 @@ export class PfcSection {
       await LogArray.read(reader, blocksOffset, residentCache, Number.POSITIVE_INFINITY) :
       await LogArray.read(reader, blocksOffset, cache, pageSize);
     const textOffset = blocksOffset + blocksLength;
-    const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize);
+    const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize, true);
     return {
       section: new PfcSection(header, blocks, text),
       byteLength: textOffset + header.textLength + 4 - offset,
@@ -206,7 +206,8 @@ export class PfcSection {
    * If all data is loaded and can not be evicted.
    */
   public isResident(): boolean {
-    return this.text.resident && this.blocks.region.resident;
+    // Mapped text is searched as paged text, since sampling its strings would read much of it
+    return this.text.resident && !this.text.mapped && this.blocks.region.resident;
   }
 
   /**

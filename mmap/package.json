@@ -1,0 +1,31 @@
+{
+  "name": "hdt-js-mmap",
+  "version": "1.0.0",
+  "description": "Memory-mapping of local files for hdt-js in Node.js",
+  "author": "Ruben Taelman <rubensworks@gmail.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/rubensworks/hdt.js#memory-mapping",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:rubensworks/hdt.js.git",
+    "directory": "mmap"
+  },
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "binding.gyp",
+    "index.d.ts",
+    "index.js",
+    "src/*.cc"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "!win32"
+  ],
+  "gypfile": true,
+  "scripts": {
+    "install": "node-gyp rebuild"
+  }
+}

@@ -2,7 +2,12 @@ import { join } from 'node:path';
 import type { IHdtDocumentOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
-import { ASSETS, createFetch, readAsset, readExpected } from './util';
+import { ByteSourceMapped } from '../lib/io/ByteSourceMapped';
+import { ASSETS, createFetch, createMmapAddon, readAsset, readExpected } from './util';
+
+function mapped(name: string): ByteSourceMapped {
+  return ByteSourceMapped.open(join(ASSETS, name), createMmapAddon())!;
+}
 
 // Compares results with those of hdt-cpp, in various loading modes.
 const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
@@ -19,6 +24,17 @@ const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
     batchSize: 7,
     syncReads: false,
   }),
+  'memory-mapped file': name => HdtDocument.fromSource(mapped(`${name}.hdt`), {
+    index: mapped(`${name}.hdt.index.v1-1`),
+  }),
+  'memory-mapped file with paged structures and a tiny cache': name => HdtDocument.fromSource(mapped(`${name}.hdt`), {
+    index: mapped(`${name}.hdt.index.v1-1`),
+    pageSize: 64,
+    cacheSize: 512,
+    batchSize: 7,
+    residentSize: 0,
+  }),
+  'memory-mapped file with generated index': name => HdtDocument.fromSource(mapped(`${name}.hdt`), { index: false }),
   'memory with generated index': name => HdtDocument.fromBuffer(readAsset(`${name}.hdt`), { index: false }),
   'file with generated index': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
     index: false,

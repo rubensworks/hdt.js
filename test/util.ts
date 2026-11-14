@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { fstatSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
+import type { IMmapAddon } from '../lib/io/ByteSourceMapped';
 
 export const ASSETS = join(__dirname, 'assets');
 
@@ -23,6 +24,21 @@ export interface IExpected {
 
 export function readExpected(name: string): IExpected {
   return JSON.parse(readFileSync(join(ASSETS, `${name}.expected.json`), 'utf8'));
+}
+
+/**
+ * Memory-mapping functions that copy files into memory instead, for tests without the native addon.
+ */
+export function createMmapAddon(): IMmapAddon & { map: jest.Mock; advise: jest.Mock } {
+  return {
+    map: jest.fn((descriptor: number, padding: number) => {
+      const size = fstatSync(descriptor).size;
+      const buffer = new ArrayBuffer(size + padding);
+      readSync(descriptor, new Uint8Array(buffer), 0, size, 0);
+      return buffer;
+    }),
+    advise: jest.fn(),
+  };
 }
 
 /**

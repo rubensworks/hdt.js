@@ -194,6 +194,38 @@ Entries that do not match the bitmaps, for example because the HDT file was repl
 in which case those bitmaps are read once when opening, as without a rank directory.
 `serializeIndexRanks` requires the index to be read from a file or URL, not generated.
 
+### Memory-mapping
+
+In Node.js, local files can be memory-mapped instead of read, as hdt-cpp does,
+by installing the optional native addon [`hdt-js-mmap`](mmap/) next to this package, which needs a C++ compiler:
+
+```bash
+$ npm install hdt-js-mmap
+```
+
+`fromFile` then maps the HDT file and its index, unless `mmap` is `false`, `syncReads` is `false`, or `loadIntoMemory` is set,
+and reads files that can not be mapped as before.
+Dictionary strings, triples, and indexes are then used in place instead of copied into a cache,
+and the operating system keeps them in memory as part of its page cache, which processes share and which it frees as needed.
+Bitmaps are still loaded into memory, since they must be aligned to words.
+For WDBench, with 1.25 billion triples in 13.5 GB, mapping:
+- opens about 20% faster, with 95 MB less memory (269 instead of 364 MB);
+- makes lookups that are spread over more of the file than fits in `cacheSize` about 8 times faster
+  once it is in the page cache (25 instead of 200 µs per subject with the strings of its triples),
+  with 0.34 instead of 1.07 GB of memory;
+- makes lookups 25-40% faster when the file is not in the page cache.
+
+For smaller files, such as WatDiv and BSBM, lookups are as fast or up to 45% faster, with less memory.
+The trade-offs:
+- A mapped file must not be truncated or overwritten in place while it is used, since reading it then crashes the process.
+  Files should be replaced by renaming a new file, as `HdtDataset` does.
+- Mappings are released when they are garbage collected, rather than when the document is closed.
+- The resident memory (RSS) of the process includes the mapped pages that were read, which the operating system can free.
+- The addon is built for one version of Node.js, and must be rebuilt (`npm rebuild hdt-js-mmap`) after upgrading it,
+  until which files are read.
+  Windows and runtimes with a V8 sandbox, such as Electron, are not supported.
+  Browsers and bundlers are not affected.
+
 ### Writing HDT files
 
 HDT files can be created from any [stream of RDF/JS quads](https://rdf.js.org/stream-spec/), or any (async) iterable of quads.
@@ -289,6 +321,7 @@ All methods to open HDT files accept the following options:
 
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
+`mmap` (default `syncReads`), which [memory-maps](#memory-mapping) files if `hdt-js-mmap` is installed,
 and `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given.
 
 `fromUrl` additionally accepts a custom `fetch` function and `headers`.

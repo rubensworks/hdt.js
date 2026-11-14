@@ -5,7 +5,8 @@
     "lib/**/*.ts",
     "test/**/*.ts",
     "bin/**/*.ts",
-    "perf/**/*.ts"
+    "perf/**/*.ts",
+    "mmap/**/*.ts"
   ],
   "exclude": [
     "**/node_modules"

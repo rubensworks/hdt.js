@@ -1,4 +1,5 @@
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
+import type { IByteSource } from '../../lib/io/IByteSource';
 import { PageCache, PinSet } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { WindowReader } from '../../lib/io/WindowReader';
@@ -26,6 +27,25 @@ function serialize(array: LogArray): Uint8Array {
   const data = array.region.page(0).bytes.subarray(0, array.region.length);
   const head = header(1, array.bits, vbyte(array.length));
   return new Uint8Array([ ...head, ...data, 0, 0, 0, 0 ]);
+}
+
+/**
+ * A source with views of the given data, followed by zeros, such as a memory-mapped file.
+ */
+function createViewSource(data: Uint8Array): IByteSource {
+  const mapping = new Uint8Array(data.length + 16);
+  mapping.set(data);
+  return {
+    inMemory: false,
+    getSize: async() => data.length,
+    read: async(offset, length) => data.subarray(offset, offset + length),
+    view: (offset, length) => mapping.subarray(offset, offset + length),
+    close: async() => {},
+  };
+}
+
+function concat(chunks: Uint8Array[]): Uint8Array {
+  return new Uint8Array(chunks.flatMap(chunk => [ ...chunk ]));
 }
 
 let seed = 1;
@@ -114,6 +134,35 @@ describe('LogArray', () => {
     const pagedOut = new Float64Array(300);
     array.decode(0, 300, pagedOut, 0);
     expect([ ...pagedOut ]).toEqual(values);
+  });
+
+  it.each([ 3, 13, 32, 33, 53 ])('reads %d-bit values of views that start anywhere', async(bits) => {
+    const values = Array.from({ length: 100 }, () => Math.floor(random() * (2 ** bits)));
+    const serialized = serialize(LogArray.fromValues(values, bits, cache));
+    for (let skip = 0; skip < 8; skip++) {
+      const data = new Uint8Array(skip + serialized.length);
+      data.set(serialized, skip);
+      const source = createViewSource(data);
+      const reader = new WindowReader(new PagedRegion(source, cache, 0, data.length, 64));
+      const { array, byteLength } = await LogArray.read(reader, skip, new PageCache(256), 16);
+      expect(byteLength).toBe(serialized.length);
+      expect(array.region.mapped).toBe(true);
+      // Views start at a multiple of 8 bytes
+      expect(array.region.start % 8).toBe(0);
+      const headerLength = serialized.length - Math.ceil((bits * 100) / 8) - 4;
+      expect(array.offset).toBe(((skip + headerLength) % 8) * 8);
+      expect(array.ensure(0, 100)).toBeUndefined();
+      expect(array.ensureRanges([ 0, 10, 50, 60 ])).toBeUndefined();
+      expect(array.ensureIndexes([ 5, 99 ], 0, 2)).toBeUndefined();
+      expect(array.isLoaded(99)).toBe(true);
+      expect(values.map((_, i) => array.get(i))).toEqual(values);
+      const out = new Float64Array(100);
+      array.decode(0, 100, out, 0);
+      expect([ ...out ]).toEqual(values);
+      const copiedReader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
+      const copied = await LogArray.read(copiedReader, skip, cache, 16);
+      expect(concat(await array.serialize())).toEqual(concat(await copied.array.serialize()));
+    }
   });
 
   it('reads values at bit positions beyond 32 bits', () => {

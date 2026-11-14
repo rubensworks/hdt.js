@@ -6,8 +6,10 @@ import { DataFactory } from 'rdf-data-factory';
 import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import { HdtDocument, OptionalByteSource, OptionalSourceMissingError } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
+import { ByteSourceFile } from '../lib/io/ByteSourceFile';
+import { ByteSourceMapped } from '../lib/io/ByteSourceMapped';
 import type { IByteSource } from '../lib/io/IByteSource';
-import { ASSETS, createControlInformation, createFetch, readAsset } from './util';
+import { ASSETS, createControlInformation, createFetch, createMmapAddon, readAsset } from './util';
 
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
@@ -249,6 +251,48 @@ describe('HdtDocument', () => {
     // Again, with cached terms
     await expect(collect(paged.searchTriples())).resolves.toEqual(expected);
     await paged.close();
+  });
+});
+
+describe('HdtDocument.fromFile with memory-mapping', () => {
+  const open = ByteSourceMapped.open;
+
+  beforeEach(() => {
+    // As if the optional package of memory-mapping functions were installed
+    jest.spyOn(ByteSourceMapped, 'open').mockImplementation(path => open(path, createMmapAddon()));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('maps files and indexes by default', async() => {
+    const document = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'));
+    expect(document.source).toBeInstanceOf(ByteSourceMapped);
+    expect((<any> document).indexSource).toBeInstanceOf(ByteSourceMapped);
+    expect(document.synchronous).toBe(true);
+    expect((await document.countTriples()).count).toBeGreaterThan(0);
+    await document.close();
+  });
+
+  it.each([
+    [ 'mmap is false', { mmap: false }, ByteSourceFile ],
+    [ 'reads are asynchronous', { syncReads: false }, ByteSourceFile ],
+    [ 'files are loaded into memory', { loadIntoMemory: true }, ByteSourceBuffer ],
+    [ 'reads are asynchronous but mmap is true', { syncReads: false, mmap: true }, ByteSourceMapped ],
+  ])('chooses sources if %s', async(_name, options, type) => {
+    const document = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'), options);
+    expect(document.source).toBeInstanceOf(type);
+    expect((<any> document).indexSource).toBeInstanceOf(type);
+    await document.close();
+  });
+
+  it('reads files that can not be mapped', async() => {
+    jest.spyOn(ByteSourceMapped, 'open').mockReturnValue(undefined);
+    const document = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'));
+    expect(document.source).toBeInstanceOf(ByteSourceFile);
+    expect(document.source).not.toBeInstanceOf(ByteSourceMapped);
+    await document.close();
   });
 });
 
