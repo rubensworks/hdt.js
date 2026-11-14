@@ -1,4 +1,4 @@
-import { bitsFor, lowestBit32, popcount32, selectInWord32 } from '../../lib/util/Bits';
+import { bitsFor, lowestBit32, popcount32, selectInWord32, wordOf } from '../../lib/util/Bits';
 
 describe('Bits', () => {
   it('counts bits', () => {
@@ -25,5 +25,15 @@ describe('Bits', () => {
     expect(bitsFor(255)).toBe(8);
     expect(bitsFor(256)).toBe(9);
     expect(bitsFor(2 ** 40)).toBe(41);
+  });
+
+  it('finds the word of bits beyond 2^32', () => {
+    expect(wordOf(0)).toBe(0);
+    expect(wordOf(31)).toBe(0);
+    expect(wordOf(32)).toBe(1);
+    // A shift would wrap these around to small words
+    expect(wordOf(2 ** 32)).toBe(2 ** 27);
+    expect(wordOf((2 ** 32) + 33)).toBe((2 ** 27) + 1);
+    expect(wordOf((2 ** 40) + 31)).toBe(2 ** 35);
   });
 });

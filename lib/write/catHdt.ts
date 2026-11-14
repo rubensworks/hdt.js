@@ -6,7 +6,7 @@ import { PagedRegion } from '../io/PagedRegion';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
-import { bitsFor } from '../util/Bits';
+import { bitsFor, wordOf } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import { allSteps, loadSteps, runSteps } from '../util/Steps';
 import type { QuadSource } from './buildHdt';
@@ -154,7 +154,7 @@ async function findDeletions(
       }
       for (const position of positions) {
         deletions[input] ??= new Uint32Array(Math.ceil(document.triples.numTriples / 32));
-        deletions[input][position >>> 5] |= 1 << (position & 31);
+        deletions[input][wordOf(position)] |= 1 << (position & 31);
       }
     }
   });
@@ -250,7 +250,7 @@ function* findTripleSteps(
  * If the triple at the given position is deleted.
  */
 function isDeleted(deleted: Uint32Array, position: number): boolean {
-  return (deleted[position >>> 5] & (1 << (position & 31))) !== 0;
+  return (deleted[wordOf(position)] & (1 << (position & 31))) !== 0;
 }
 
 /**

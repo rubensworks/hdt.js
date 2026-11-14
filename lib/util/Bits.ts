@@ -8,6 +8,14 @@ export function popcount32(x: number): number {
 }
 
 /**
+ * Index of the 32-bit word that contains the given bit, which is exact for all safe integers,
+ * unlike `position >>> 5`, which wraps at 2^32.
+ */
+export function wordOf(position: number): number {
+  return (position - (position & 31)) / 32;
+}
+
+/**
  * Index (0-31) of the lowest set bit in a non-zero 32-bit integer.
  */
 export function lowestBit32(x: number): number {

@@ -1,5 +1,6 @@
 import { PinSet } from '../io/PageCache';
 import { Bitmap } from '../structure/Bitmap';
+import { wordOf } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import { runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
@@ -96,7 +97,7 @@ export class TripleDeletions {
         }
         const predicate = triples.arrayY.get(y);
         const object = triples.arrayZ.get(z);
-        words[z >>> 5] |= 1 << (z & 31);
+        words[wordOf(z)] |= 1 << (z & 31);
         increment(predicateCounts, predicate);
         increment(objectCounts, object);
         let counts = predicateObjectCounts.get(predicate);
