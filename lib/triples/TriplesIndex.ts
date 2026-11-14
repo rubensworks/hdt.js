@@ -15,7 +15,7 @@ import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 
-const INDEX_FORMAT = '<http://purl.org/HDT/hdt#indexFoQ>';
+export const INDEX_FORMAT = '<http://purl.org/HDT/hdt#indexFoQ>';
 // Number of values of the triples that are loaded at once while generating an index
 const INDEX_CHUNK = 4_194_304;
 // Number of Y positions of objects that are sorted in memory at once while generating an index, using 1 GiB
@@ -225,6 +225,19 @@ export class TriplesIndex {
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Estimate the number of bytes of memory that `generateSteps` needs for the given triples.
+   * @param triples The triples.
+   * @param numObjects The number of objects of the dictionary.
+   */
+  public static estimateGenerationBytes(triples: BitmapTriples, numObjects: number): number {
+    const numY = triples.arrayY.length;
+    const numZ = triples.arrayZ.length;
+    // The index, the cursors per object, the predicates of the triples, and the staged keys
+    return (((numY + numZ) * (bitsFor(numY) + 1)) / 8) + (numObjects * 4) +
+      ((numY * triples.arrayY.bits) / 8) + (Math.min(numZ, INDEX_STAGING) * 8);
   }
 
   /**

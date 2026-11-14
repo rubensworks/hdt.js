@@ -1,4 +1,4 @@
-import { crc16, crc32c, crc32cBytes, crc8 } from '../../lib/util/Crc';
+import { Crc32c, crc16, crc32c, crc32cBytes, crc8 } from '../../lib/util/Crc';
 
 const CHECK = new TextEncoder().encode('123456789');
 
@@ -22,5 +22,15 @@ describe('crc32c', () => {
   it('computes CRC-32C', () => {
     expect(crc32c(CHECK, 0, CHECK.length)).toBe(0xE3069283);
     expect(crc32cBytes(CHECK)).toEqual(new Uint8Array([ 0x83, 0x92, 0x06, 0xE3 ]));
+  });
+});
+
+describe('Crc32c', () => {
+  it('computes CRC-32C of data in parts', () => {
+    const crc = new Crc32c();
+    crc.update(CHECK.subarray(0, 4));
+    crc.update(CHECK.subarray(4));
+    expect(crc.bytes()).toEqual(crc32cBytes(CHECK));
+    expect(new Crc32c().bytes()).toEqual(crc32cBytes(new Uint8Array(0)));
   });
 });

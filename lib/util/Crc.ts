@@ -74,6 +74,29 @@ export function crc32c(data: Uint8Array, start: number, end: number): number {
 }
 
 /**
+ * A CRC-32C of data that is given in parts.
+ */
+export class Crc32c {
+  private crc = 0xFFFFFFFF;
+
+  public update(data: Uint8Array): void {
+    let crc = this.crc;
+    for (const byte of data) {
+      crc = CRC32C_TABLE[(crc ^ byte) & 0xFF] ^ (crc >>> 8);
+    }
+    this.crc = crc;
+  }
+
+  /**
+   * The CRC of all parts, in little-endian order.
+   */
+  public bytes(): Uint8Array {
+    const crc = (this.crc ^ 0xFFFFFFFF) >>> 0;
+    return new Uint8Array([ crc & 0xFF, (crc >>> 8) & 0xFF, (crc >>> 16) & 0xFF, crc >>> 24 ]);
+  }
+}
+
+/**
  * Serialize a CRC-32C of the given data in little-endian order.
  */
 export function crc32cBytes(data: Uint8Array): Uint8Array {

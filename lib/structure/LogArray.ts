@@ -108,9 +108,7 @@ export class LogArray {
    * @return Chunks of bytes.
    */
   public async serialize(): Promise<Uint8Array[]> {
-    const header = [ 1, this.bits ];
-    encodeVByte(this.length, header);
-    header.push(crc8(new Uint8Array(header), 0, header.length));
+    const header = serializeLogArrayHeader(this.bits, this.length);
     const dataLength = Math.ceil((this.bits * this.length) / 8);
     const pins = new PinSet();
     try {
@@ -120,7 +118,7 @@ export class LogArray {
       const data = !this.region.resident && bytes.buffer === this.region.pages[0]?.bytes.buffer ?
         new Uint8Array(bytes) :
         bytes;
-      return [ new Uint8Array(header), ...splitBytes(data), crc32cBytes(data) ];
+      return [ header, ...splitBytes(data), crc32cBytes(data) ];
     } finally {
       pins.release();
     }
@@ -406,6 +404,18 @@ export class LogArray {
     }
     return low;
   }
+}
+
+/**
+ * Serialize the header of a log array in the format of HDT, which precedes its data.
+ * @param bits The number of bits per value.
+ * @param length The number of values.
+ */
+export function serializeLogArrayHeader(bits: number, length: number): Uint8Array {
+  const header = [ 1, bits ];
+  encodeVByte(length, header);
+  header.push(crc8(new Uint8Array(header), 0, header.length));
+  return new Uint8Array(header);
 }
 
 /**

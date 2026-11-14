@@ -1,7 +1,7 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
-import { writeAtomically } from './dataset/files';
+import { totalMemory, writeAtomically, writeAtomicallyAt } from './dataset/files';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { PfcSection } from './dictionary/PfcSection';
 import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
@@ -39,6 +39,8 @@ import {
   termOrderSteps,
 } from './SubjectOrderedSearch';
 import { BitmapTriples } from './triples/BitmapTriples';
+import type { IWriteIndexOptions } from './triples/IndexWriter';
+import { writeIndexSteps } from './triples/IndexWriter';
 import type { TripleDeletions } from './triples/TripleDeletions';
 import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
 import { createTripleIdBatch } from './triples/TripleIdBatch';
@@ -140,6 +142,34 @@ export interface IHdtDocumentOptions {
    * since merge joins over other documents wait for data each time they skip ahead.
    */
   orderedBindings?: boolean;
+}
+
+/**
+ * Options for opening an HDT document from a local file.
+ */
+export interface IHdtFileOptions extends IHdtDocumentOptions {
+  /**
+   * If the files are read completely when opening. Defaults to false.
+   */
+  loadIntoMemory?: boolean;
+  /**
+   * If files are read synchronously, which is faster, but blocks the event loop while reading. Defaults to true.
+   */
+  syncReads?: boolean;
+  /**
+   * If an index that is generated is written to `<path>.index.v1-1`, if no index was found or given.
+   * Defaults to true.
+   */
+  writeIndex?: boolean;
+  /**
+   * If generating an index in memory would take more than this many bytes, it is generated on disk instead,
+   * when opening, if it can be written. Defaults to half of the memory of the system.
+   */
+  indexMemoryLimit?: number;
+  /**
+   * Approximate maximum number of bytes for generating an index on disk. Defaults to 1 GiB.
+   */
+  indexMemoryBudget?: number;
 }
 
 /**
@@ -440,17 +470,13 @@ export class HdtDocument {
    * If none exists, an index that is generated is written to `<path>.index.v1-1` by default, as hdt-cpp does,
    * so that it is not generated again. It is written in the background, via a temporary file,
    * and the document is used meanwhile. `indexStored` tells when it is written.
+   * If generating the index in memory would take more than `indexMemoryLimit`,
+   * it is instead generated in bounded memory and written to that file when opening, after which it is read from it.
    * Files are read synchronously by default, which is faster, but blocks the event loop while reading.
    * @param path The HDT file path.
-   * @param options Options, including:
-   *   `loadIntoMemory` to read the files completely when opening,
-   *   `syncReads` to read files synchronously, which defaults to true,
-   *   and `writeIndex` to write an index that is generated, which defaults to true.
+   * @param options Options.
    */
-  public static async fromFile(
-    path: string,
-    options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean; writeIndex?: boolean } = {},
-  ): Promise<HdtDocument> {
+  public static async fromFile(path: string, options: IHdtFileOptions = {}): Promise<HdtDocument> {
     let index = options.index;
     let indexRanks = options.indexRanks;
     if (index === undefined) {
@@ -469,7 +495,7 @@ export class HdtDocument {
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
     const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
     const writeIndex = index === undefined && (options.writeIndex ?? true);
-    return HdtDocument.fromSource(source, {
+    const document = await HdtDocument.fromSource(source, {
       ...options,
       cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
       residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
@@ -479,6 +505,33 @@ export class HdtDocument {
       storeIndex: options.storeIndex ?? (writeIndex ?
         chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
         undefined),
+    });
+    if (writeIndex && !options.storeIndex && (options.generateIndex ?? true) &&
+      TriplesIndex.estimateGenerationBytes(document.triples, document.dictionary.numObjects) >
+      (options.indexMemoryLimit ?? totalMemory() / 2)) {
+      try {
+        await document.generateIndexFile(`${path}.index.v1-1`, { memoryBudget: options.indexMemoryBudget });
+      } catch {
+        // The index is generated in memory once it is needed instead
+        return document;
+      }
+      await document.close();
+      return HdtDocument.fromFile(path, options);
+    }
+    return document;
+  }
+
+  /**
+   * Generate the index of this document and write it to a file in Node.js,
+   * in the format of hdt-cpp's `.hdt.index.v1-1` files, without keeping it in memory.
+   * The triples are read in chunks, and sorted in ranges within a memory budget.
+   * The file is written via a temporary file, so that it only exists once it is complete.
+   * @param path The path of the index file.
+   * @param options Options.
+   */
+  public async generateIndexFile(path: string, options: IWriteIndexOptions = {}): Promise<void> {
+    await writeAtomicallyAt(path, async(write) => {
+      await runSteps(writeIndexSteps(this.triples, write, options));
     });
   }
 

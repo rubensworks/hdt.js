@@ -155,6 +155,14 @@ If it can not be written, such as in a read-only directory, the generated index 
 `await document.indexStored()` resolves to whether a generated index was written,
 and `close` waits until it is. This can be disabled with `writeIndex: false`.
 
+Generating an index in memory needs about the size of the index and more, see [Limitations](#limitations).
+If that would take more than `indexMemoryLimit` (default half of the memory of the system),
+`fromFile` instead generates the index on disk when opening, in bounded memory, writes it to `<file>.index.v1-1`,
+and reads it from there, as hdt-cpp's `mapIndexedHDT` does. If it can not be written, it is generated in memory.
+`document.generateIndexFile(path, { memoryBudget })` does the same explicitly, for any document in Node.js.
+It reads the triples in chunks, and sorts ranges of objects and predicates within the budget (default 1 GiB),
+taking more passes over the triples for smaller budgets, and writes the result to its final positions.
+
 A generated index can also be written to a file explicitly,
 such as to publish it next to an HDT file for querying over HTTP:
 
@@ -289,7 +297,9 @@ All methods to open HDT files accept the following options:
 
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
-and `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given.
+`writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given,
+`indexMemoryLimit` (default half of the memory of the system), beyond which an index is generated on disk when opening,
+and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function and `headers`.
 

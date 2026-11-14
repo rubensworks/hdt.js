@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeAtomicallyAt } from '../lib/dataset/files';
 import { HdtDocument } from '../lib/HdtDocument';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
 import { runStepsSynchronously } from '../lib/util/Steps';
@@ -96,6 +97,50 @@ describe('Index files of local HDT files', () => {
     await document.getIndex();
     await expect(document.indexStored()).resolves.toBe(true);
     expect(Buffer.concat(stored)).toEqual(await serializedIndex(document));
+    expect(readdirSync(directory)).toEqual([ 'synthetic.hdt' ]);
+  });
+
+  it('generates indexes on disk when opening, if generating them in memory would take too much', async() => {
+    const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0, indexMemoryBudget: 100 });
+    expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+    const reference = await HdtDocument.fromBuffer(readFileSync(path), { index: false });
+    expect(readFileSync(`${path}.index.v1-1`)).toEqual(await serializedIndex(reference));
+    await document.getIndex();
+    // The index was read, not generated
+    await expect(document.indexStored()).resolves.toBe(false);
+    await document.close();
+  });
+
+  it('does not generate indexes on disk if they fit in memory, or may not be written', async() => {
+    const optionsList = [{}, { writeIndex: false, indexMemoryLimit: 0 }, { generateIndex: false, indexMemoryLimit: 0 }];
+    for (const options of optionsList) {
+      const document = await HdtDocument.fromFile(path, options);
+      expect(readdirSync(directory)).toEqual([ 'synthetic.hdt' ]);
+      await document.close();
+    }
+  });
+
+  it('generates indexes in memory if they can not be written on disk', async() => {
+    mkdirSync(`${path}.index.v1-1`);
+    writeFileSync(join(`${path}.index.v1-1`, 'other'), '');
+    const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0 });
+    await expect(document.getIndex()).resolves.toBeDefined();
+    await document.close();
+    expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+  });
+
+  it('generates index files of documents', async() => {
+    const document = await HdtDocument.fromFile(path, { writeIndex: false });
+    await document.generateIndexFile(join(directory, 'index'));
+    expect(readFileSync(join(directory, 'index'))).toEqual(await serializedIndex(document));
+    await document.close();
+  });
+
+  it('removes files of which writing fails', async() => {
+    await expect(writeAtomicallyAt(join(directory, 'failing'), async(write) => {
+      write(new Uint8Array([ 1 ]), 0);
+      throw new Error('failure');
+    })).rejects.toThrow('failure');
     expect(readdirSync(directory)).toEqual([ 'synthetic.hdt' ]);
   });
 });

@@ -3,7 +3,14 @@
 import { randomBytes } from 'node:crypto';
 
 // eslint-disable-next-line import/no-nodejs-modules
+import { closeSync, fsyncSync, openSync, writeSync } from 'node:fs';
+
+// eslint-disable-next-line import/no-nodejs-modules
 import { open, rename, rm } from 'node:fs/promises';
+
+// eslint-disable-next-line import/no-nodejs-modules
+import { totalmem } from 'node:os';
+import type { PositionalWrite } from '../triples/IndexWriter';
 
 /**
  * Write a new file, and synchronize it to disk.
@@ -43,4 +50,40 @@ export async function writeAtomically(
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+/**
+ * Write a new file at given positions, via a temporary file, so that it only exists once it is complete.
+ * @param path The path of the file.
+ * @param run Writes the file with the given function, which writes bytes at a position.
+ */
+export async function writeAtomicallyAt(path: string, run: (write: PositionalWrite) => Promise<void>): Promise<void> {
+  const temporary = `${path}.tmp-${randomBytes(6).toString('hex')}`;
+  const descriptor = openSync(temporary, 'wx');
+  try {
+    await run((bytes, position) => {
+      for (let written = 0; written < bytes.length;) {
+        written += writeSync(descriptor, bytes, written, bytes.length - written, position + written);
+      }
+    });
+    fsyncSync(descriptor);
+  } catch (error: unknown) {
+    closeSync(descriptor);
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  closeSync(descriptor);
+  try {
+    await rename(temporary, path);
+  } catch (error: unknown) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * The total number of bytes of memory of the system.
+ */
+export function totalMemory(): number {
+  return totalmem();
 }

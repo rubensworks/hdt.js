@@ -67,10 +67,18 @@ export function dataLengthOf(bits: number): number {
  * @return Chunks of bytes, of which the data is the given data.
  */
 export function serializeBitmap(bits: number, data: Uint8Array): Uint8Array[] {
+  return [ serializeBitmapHeader(bits), ...splitBytes(data), crc32cBytes(data) ];
+}
+
+/**
+ * Serialize the header of a bitmap in the format of HDT, which precedes its data.
+ * @param bits The number of bits.
+ */
+export function serializeBitmapHeader(bits: number): Uint8Array {
   const header = [ 1 ];
   encodeVByte(bits, header);
   header.push(crc8(new Uint8Array(header), 0, header.length));
-  return [ new Uint8Array(header), ...splitBytes(data), crc32cBytes(data) ];
+  return new Uint8Array(header);
 }
 
 /**
