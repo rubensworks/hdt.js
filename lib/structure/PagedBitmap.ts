@@ -2,7 +2,7 @@ import type { IByteSource } from '../io/IByteSource';
 import type { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
-import { popcount32, selectInWord32, wordOf } from '../util/Bits';
+import { countOnes, popcount32, selectInWord32, wordOf } from '../util/Bits';
 import type { IBitmap, IBitmapLocation } from './Bitmap';
 import { Bitmap, parseBitmapHeader, serializeBitmap } from './Bitmap';
 import type { IRankDirectoryEntry } from './RankDirectory';
@@ -82,12 +82,11 @@ export class PagedBitmap implements IBitmap {
       }
       // Bytes after the data belong to its CRC
       buffer.fill(0, size);
+      // Chunks start at superblocks
       const count = Math.ceil(size / 4);
-      for (let word = 0; word < count; word++) {
-        if (word % WORDS_PER_SUPER === 0) {
-          superRanks[superblock++] = total;
-        }
-        total += popcount32(words[word]);
+      for (let first = 0; first < count; first += WORDS_PER_SUPER) {
+        superRanks[superblock++] = total;
+        total += countOnes(words, first, Math.min(count, first + WORDS_PER_SUPER));
       }
     }
     superRanks[superRanks.length - 1] = total;

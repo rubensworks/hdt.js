@@ -195,25 +195,33 @@ export class Bitmap implements IBitmap {
     this.numWords = Math.ceil(bits / 32);
     this.superRanks = new Float64Array(Math.ceil(this.numWords / WORDS_PER_SUPER) + 1);
     this.wordRanks = new Uint16Array(this.numWords + 1);
-    const samples: number[] = [];
+    const { numWords, superRanks, wordRanks } = this;
+    // At most one sample per ONES_PER_SAMPLE bits
+    const samples = new Float64Array(Math.floor(bits / ONES_PER_SAMPLE) + 1);
+    let numSamples = 0;
     let nextSample = 1;
     let total = 0;
-    let relative = 0;
-    for (let word = 0; word < this.numWords; word++) {
-      if (word % WORDS_PER_SUPER === 0) {
-        this.superRanks[word / WORDS_PER_SUPER] = total;
-        relative = 0;
+    for (let first = 0; first < numWords; first += WORDS_PER_SUPER) {
+      superRanks[first / WORDS_PER_SUPER] = total;
+      const end = Math.min(numWords, first + WORDS_PER_SUPER);
+      let relative = 0;
+      for (let word = first; word < end; word++) {
+        wordRanks[word] = relative;
+        relative += popcount32(words[word]);
       }
-      this.wordRanks[word] = relative;
-      const count = popcount32(words[word]);
-      relative += count;
-      total += count;
-      while (nextSample <= total) {
-        samples.push(word);
+      // The word of each sampled one is the last of which the rank is smaller, and samples only increase
+      let word = first;
+      while (nextSample <= total + relative) {
+        const target = nextSample - total;
+        while (word + 1 < end && wordRanks[word + 1] < target) {
+          word++;
+        }
+        samples[numSamples++] = word;
         nextSample += ONES_PER_SAMPLE;
       }
+      total += relative;
     }
-    this.selectSamples = Float64Array.from(samples);
+    this.selectSamples = samples.slice(0, numSamples);
     this.superRanks[this.superRanks.length - 1] = total;
     this.ones = total;
   }

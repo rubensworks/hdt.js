@@ -8,6 +8,27 @@ export function popcount32(x: number): number {
 }
 
 /**
+ * Number of ones in the given range of words.
+ * Byte counts of up to 31 words are summed before they are added up, which is faster than counting per word.
+ */
+export function countOnes(words: Uint32Array, from: number, to: number): number {
+  let total = 0;
+  for (let word = from; word < to;) {
+    const stop = Math.min(to, word + 31);
+    let bytes = 0;
+    for (; word < stop; word++) {
+      let x = words[word];
+      x -= (x >>> 1) & 0x55555555;
+      x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+      bytes += (x + (x >>> 4)) & 0x0F0F0F0F;
+    }
+    bytes = (bytes & 0x00FF00FF) + ((bytes >>> 8) & 0x00FF00FF);
+    total += (bytes & 0xFFFF) + (bytes >>> 16);
+  }
+  return total;
+}
+
+/**
  * Index of the 32-bit word that contains the given bit, which is exact for all safe integers,
  * unlike `position >>> 5`, which wraps at 2^32.
  */

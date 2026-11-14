@@ -1,4 +1,4 @@
-import { bitsFor, lowestBit32, popcount32, selectInWord32, wordOf } from '../../lib/util/Bits';
+import { bitsFor, countOnes, lowestBit32, popcount32, selectInWord32, wordOf } from '../../lib/util/Bits';
 
 describe('Bits', () => {
   it('counts bits', () => {
@@ -25,6 +25,22 @@ describe('Bits', () => {
     expect(bitsFor(255)).toBe(8);
     expect(bitsFor(256)).toBe(9);
     expect(bitsFor(2 ** 40)).toBe(41);
+  });
+
+  it('counts ones in ranges of words', () => {
+    const words = new Uint32Array(100);
+    let seed = 7;
+    for (let i = 0; i < words.length; i++) {
+      seed = ((seed * 1_103_515_245) + 12_345) % 2_147_483_648;
+      words[i] = i % 3 === 0 ? 0xFFFFFFFF : seed;
+    }
+    for (const [ from, to ] of [[ 0, 100 ], [ 3, 34 ], [ 5, 5 ], [ 31, 93 ]]) {
+      let expected = 0;
+      for (let i = from; i < to; i++) {
+        expected += popcount32(words[i]);
+      }
+      expect(countOnes(words, from, to)).toBe(expected);
+    }
   });
 
   it('finds the word of bits beyond 2^32', () => {

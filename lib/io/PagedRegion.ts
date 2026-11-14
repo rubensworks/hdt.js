@@ -30,7 +30,8 @@ export class PagedRegion {
    * If all data is loaded and can not be evicted.
    */
   public resident = false;
-  private readonly loading: (Promise<void> | undefined)[];
+  // Loads of pages in progress, which are only asynchronous
+  private readonly loading = new Map<number, Promise<void>>();
 
   /**
    * @param source The byte source.
@@ -47,12 +48,9 @@ export class PagedRegion {
     const size = cache.pageSizeFor(length, pageSize);
     this.pageSize = size >= length ? Math.max(8, Math.ceil(length / 8) * 8) : size;
     const count = Math.max(1, Math.ceil(length / this.pageSize));
-    this.pages = [];
-    this.loading = [];
-    for (let i = 0; i < count; i++) {
-      this.pages.push(undefined);
-      this.loading.push(undefined);
-    }
+    // Much faster than pushing for large files, of which regions can have hundreds of thousands of pages
+    // eslint-disable-next-line unicorn/no-new-array, unicorn/no-useless-undefined
+    this.pages = new Array<IPage | undefined>(count).fill(undefined);
   }
 
   /**
@@ -186,7 +184,7 @@ export class PagedRegion {
     let runStart = -1;
     let runEnd = -1;
     for (const i of missing) {
-      const loading = this.loading[i];
+      const loading = this.loading.get(i);
       if (loading) {
         waits.push(loading);
       } else if (runStart >= 0 && i - runEnd - 1 <= maxGapPages && this.canReadGap(runEnd + 1, i)) {
@@ -216,7 +214,7 @@ export class PagedRegion {
    */
   private canReadGap(from: number, to: number): boolean {
     for (let i = from; i < to; i++) {
-      if (this.pages[i] ?? this.loading[i]) {
+      if (this.pages[i] ?? this.loading.get(i)) {
         return false;
       }
     }
@@ -251,16 +249,16 @@ export class PagedRegion {
     const promise = this.source.read(this.start + offset, end - offset).then((data) => {
       this.setPages(first, last, data);
       for (let i = first; i <= last; i++) {
-        this.loading[i] = undefined;
+        this.loading.delete(i);
       }
     }, (error: Error) => {
       for (let i = first; i <= last; i++) {
-        this.loading[i] = undefined;
+        this.loading.delete(i);
       }
       throw error;
     });
     for (let i = first; i <= last; i++) {
-      this.loading[i] = promise;
+      this.loading.set(i, promise);
     }
     return promise;
   }
