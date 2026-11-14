@@ -52,6 +52,7 @@ export class FourSectionDictionary {
    * @param cache The page cache.
    * @param residentCache A non-evicting page cache.
    * @param pageSize Page size.
+   * @param residentSize Block offsets of sections of at most this many bytes are loaded completely.
    * @return The dictionary and the total number of serialized bytes.
    */
   public static async read(
@@ -60,6 +61,7 @@ export class FourSectionDictionary {
     cache: PageCache,
     residentCache: PageCache,
     pageSize: number,
+    residentSize = Number.POSITIVE_INFINITY,
   ): Promise<{ dictionary: FourSectionDictionary; byteLength: number }> {
     const ci = await reader.parse(offset, parseControlInformation);
     if (ci.format !== DICTIONARY_FOUR) {
@@ -69,7 +71,8 @@ export class FourSectionDictionary {
     const sections: PfcSection[] = [];
     const loads: (Promise<void> | undefined)[] = [];
     for (let i = 0; i < 4; i++) {
-      const { section, byteLength, loading } = await PfcSection.read(reader, position, cache, residentCache, pageSize);
+      const { section, byteLength, loading } = await PfcSection
+        .read(reader, position, cache, residentCache, pageSize, residentSize);
       sections.push(section);
       loads.push(loading);
       position += byteLength;

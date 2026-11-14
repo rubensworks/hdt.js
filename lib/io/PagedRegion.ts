@@ -162,7 +162,9 @@ export class PagedRegion {
     return this.loadPages(missing, needed, pins);
   }
 
-  private async loadPages(missing: number[], needed: number[], pins?: PinSet): Promise<void> {
+  private async loadPages(pages: number[], needed: number[], pins?: PinSet): Promise<void> {
+    // Runs of pages are formed in ascending order, while pages that are reloaded come in the order they were needed
+    const missing = [ ...new Set(pages) ].sort((left, right) => left - right);
     const waits: Promise<void>[] = [];
     const maxGapPages = Math.floor(MAX_READ_GAP / this.pageSize);
     let runStart = -1;

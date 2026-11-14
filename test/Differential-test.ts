@@ -40,6 +40,51 @@ const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
       }),
     });
   },
+  // Bitmaps are loaded in pages, of 8 KiB, which do not fit in the cache, so that they are evicted unless pinned
+  'file with paged bitmaps and a tiny cache': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
+    pageSize: 64,
+    cacheSize: 512,
+    batchSize: 7,
+    residentSize: 0,
+  }),
+  'asynchronous file with paged bitmaps and a tiny cache': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
+    pageSize: 64,
+    cacheSize: 512,
+    batchSize: 7,
+    syncReads: false,
+    residentSize: 0,
+  }),
+  'file with paged bitmaps and generated index': name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), {
+    index: false,
+    pageSize: 128,
+    cacheSize: 4_096,
+    residentSize: 0,
+  }),
+  'http with paged bitmaps and rank directories': async(name) => {
+    const hdt = readAsset(`${name}.hdt`);
+    const index = readAsset(`${name}.hdt.index.v1-1`);
+    const document = await HdtDocument.fromBuffer(hdt, { index: new ByteSourceBuffer(index) });
+    return HdtDocument.fromUrl(`http://example.org/${name}.hdt`, {
+      pageSize: 512,
+      cacheSize: 8_192,
+      residentSize: 0,
+      fetch: createFetch({
+        [`http://example.org/${name}.hdt`]: hdt,
+        [`http://example.org/${name}.hdt.ranks`]: await document.serializeRanks(),
+        [`http://example.org/${name}.hdt.index.v1-1`]: index,
+        [`http://example.org/${name}.hdt.index.v1-1.ranks`]: await document.serializeIndexRanks(),
+      }),
+    });
+  },
+  'http with paged bitmaps without rank directories': name => HdtDocument.fromUrl(`http://example.org/${name}.hdt`, {
+    pageSize: 512,
+    cacheSize: 8_192,
+    residentSize: 0,
+    fetch: createFetch({
+      [`http://example.org/${name}.hdt`]: readAsset(`${name}.hdt`),
+      [`http://example.org/${name}.hdt.index.v1-1`]: readAsset(`${name}.hdt.index.v1-1`),
+    }),
+  }),
 };
 
 const cases = [ 'edge', 'single', 'synthetic', 'lists' ]

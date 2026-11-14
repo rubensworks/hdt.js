@@ -2,7 +2,7 @@ import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
-import { LogArray } from '../structure/LogArray';
+import { LogArray, parseLogArrayHeader } from '../structure/LogArray';
 import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
@@ -111,8 +111,10 @@ export class PfcSection {
    * @param cache The page cache, for the text.
    * @param residentCache A non-evicting page cache, for the block offsets.
    * @param pageSize Page size.
+   * @param residentSize Block offsets of at most this many bytes are loaded completely, and larger ones in pages.
    * @return The section, the total number of serialized bytes,
-   * and a promise for loading the block offsets, which are kept in memory to make lookups need fewer reads.
+   * and a promise for loading the block offsets, which are kept in memory to make lookups need fewer reads,
+   * unless they are too large.
    */
   public static async read(
     reader: WindowReader,
@@ -120,17 +122,21 @@ export class PfcSection {
     cache: PageCache,
     residentCache: PageCache,
     pageSize: number,
+    residentSize: number,
   ): Promise<{ section: PfcSection; byteLength: number; loading: Promise<void> | undefined }> {
     const header = await reader.parse(offset, parsePfcHeader, 64);
     const blocksOffset = offset + header.headerLength;
-    const { array: blocks, byteLength: blocksLength } = await LogArray
-      .read(reader, blocksOffset, residentCache, Number.POSITIVE_INFINITY);
+    const { dataLength } = await reader.parse(blocksOffset, parseLogArrayHeader, 64);
+    const resident = dataLength <= residentSize;
+    const { array: blocks, byteLength: blocksLength } = resident ?
+      await LogArray.read(reader, blocksOffset, residentCache, Number.POSITIVE_INFINITY) :
+      await LogArray.read(reader, blocksOffset, cache, pageSize);
     const textOffset = blocksOffset + blocksLength;
     const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize);
     return {
       section: new PfcSection(header, blocks, text),
       byteLength: textOffset + header.textLength + 4 - offset,
-      loading: blocks.ensure(0, blocks.length),
+      loading: resident ? blocks.ensure(0, blocks.length) : undefined,
     };
   }
 
@@ -142,9 +148,8 @@ export class PfcSection {
     if (this.isResident()) {
       return undefined;
     }
-    // Block offsets are always loaded
     const localPins = pins ?? new PinSet();
-    const result = this.ensureBlocksText(blocks, localPins);
+    const result = this.ensureBlocksOffsetsText(blocks, localPins);
     if (pins) {
       return result;
     }
@@ -153,6 +158,21 @@ export class PfcSection {
     }
     localPins.release();
     return undefined;
+  }
+
+  /**
+   * Make sure the offsets of the given blocks are loaded, if they are loaded in pages, and then their text.
+   */
+  private ensureBlocksOffsetsText(blocks: number[], pins: PinSet): Promise<void> | undefined {
+    if (this.blocks.region.resident) {
+      return this.ensureBlocksText(blocks, pins);
+    }
+    const ranges: number[] = [];
+    for (const block of blocks) {
+      ranges.push(block, block + 2);
+    }
+    const loading = this.blocks.ensureRanges(ranges, pins);
+    return loading ? loading.then(() => this.ensureBlocksText(blocks, pins)) : this.ensureBlocksText(blocks, pins);
   }
 
   private ensureBlocksText(blocks: number[], pins: PinSet): Promise<void> | undefined {

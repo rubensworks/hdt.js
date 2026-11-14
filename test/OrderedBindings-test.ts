@@ -155,6 +155,15 @@ describe('ordered bindings', () => {
       cacheSize: 4_096,
       batchSize: 7,
     }) ],
+    // Bitmap pages are larger than the cache, so that they are loaded again by each search
+    [ 'lazily loaded with paged bitmaps', () => HdtDocument.fromBlob(new Blob([ data ]), {
+      orderedBindings: true,
+      pageSize: 64,
+      dictionaryPageSize: 64,
+      cacheSize: 4_096,
+      batchSize: 7,
+      residentSize: 0,
+    }) ],
     [ 'a union of parts', async() => new HdtUnion(await Promise.all(parts.map(part => HdtDocument.fromBuffer(part)))) ],
     [ 'a union of lazily loaded parts', async() => new HdtUnion(await Promise.all(parts
       .map(part => HdtDocument.fromBlob(new Blob([ part ]), {

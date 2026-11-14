@@ -123,6 +123,17 @@ describe('PagedRegion', () => {
     await second;
   });
 
+  it('reloads pages in ascending order, whatever order they were needed in', async() => {
+    const source = createDeferredSource();
+    const region = new PagedRegion(source, new PageCache(0), 0, 64, 16);
+    // Pages that were evicted while waiting are reloaded in the order of the ranges that needed them
+    const loading = (<any> region).loadPages([ 3, 0, 3 ], [ 3, 0, 3 ]);
+    expect(source.pending.map(read => [ read.offset, read.length ])).toEqual([[ 0, 64 ]]);
+    source.pending[0].resolve();
+    await loading;
+    expect(region.page(0)).toBeDefined();
+  });
+
   it('propagates read errors and allows retries', async() => {
     const source = createDeferredSource();
     const region = new PagedRegion(source, new PageCache(1_000), 0, 64, 16);

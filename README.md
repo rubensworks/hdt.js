@@ -162,6 +162,32 @@ await pipeline(Readable.from(document.serializeIndex()), createWriteStream('data
 
 In browsers, the index can for example be turned into a Blob via `new Blob(await Array.fromAsync(document.serializeIndex()))`.
 
+### Large files
+
+The bitmaps of the triples and the index, and the block offsets of the dictionary,
+are loaded completely when a document is opened, which makes searches fastest.
+Structures larger than `residentSize` (64 MiB by default) are instead read in pages when they are needed,
+like the rest of the file, so that memory does not grow with the size of the file.
+Searches over paged structures are somewhat slower.
+A lower `residentSize` also makes opening a document over HTTP read less data.
+
+Paged bitmaps must know how many ones each part of them contains, so they are read once when the document is opened.
+This is avoided by a rank directory, which is about 2,000 times smaller than the bitmaps,
+and which can be written next to the HDT file and its index:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+
+await writeFile('data.hdt.ranks', await document.serializeRanks());
+await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
+```
+
+`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file,
+and only read them if a bitmap is paged.
+Entries that do not match the bitmaps, for example because the HDT file was replaced, are ignored,
+in which case those bitmaps are read once when opening, as without a rank directory.
+`serializeIndexRanks` requires the index to be read from a file or URL, not generated.
+
 ### Writing HDT files
 
 HDT files can be created from any [stream of RDF/JS quads](https://rdf.js.org/stream-spec/), or any (async) iterable of quads.
@@ -248,6 +274,9 @@ All methods to open HDT files accept the following options:
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 128 MiB | Maximum number of bytes of read pages to keep in memory. |
+| `residentSize` | 64 MiB, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
+| `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
+| `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |
 | `orderedBindings` | `true` for buffers and files with `syncReads`, `false` otherwise | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. Merge joins over documents that load data asynchronously, such as over HTTP, wait for data each time they skip ahead, which is usually slower. |
 
@@ -427,6 +456,9 @@ and counts of distinct terms are the sums of those of the documents.
 Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt crate are supported:
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
 Compressed (`.hdt.gz`) files must be decompressed first.
+
+Merging HDT files and generating indexes load the triples completely into memory,
+so they are not yet possible for files with more triples than fit in memory.
 
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results,

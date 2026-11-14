@@ -90,12 +90,13 @@ export async function* catHdt(
   documents: HdtDocument[],
   options: ICatHdtOptions = {},
 ): AsyncGenerator<Uint8Array> {
-  const inputs = [ ...documents ];
+  // All triples are read, so bitmaps are loaded completely
+  const inputs = await Promise.all(documents.map(document => document.withResidentTriples()));
   // Triples that are deleted from views of documents are not merged either
   const deletions = documents
     .map(document => document.deletions ? new Uint32Array(document.deletions.bitmap.words) : undefined);
   if (options.delete) {
-    await findDeletions(documents, options.delete, deletions);
+    await findDeletions(inputs, options.delete, deletions);
   }
   if (options.insert) {
     // Inserted quads are not deleted
@@ -210,7 +211,9 @@ export async function findTripleOf(source: HdtDocument, position: number, target
 
 function* findTripleOfSteps(source: HdtDocument, position: number, target: HdtDocument, pins: PinSet): Steps<number> {
   const { triples, dictionary } = source;
+  yield* loadSteps(triples.bitmapZ.ensureBits(Math.max(0, position - 1), position, pins));
   const y = triples.yOfZ(position);
+  yield* loadSteps(triples.bitmapY.ensureBits(Math.max(0, y - 1), y, pins));
   yield* loadSteps(triples.arrayY.ensure(y, y + 1, pins));
   yield* loadSteps(triples.arrayZ.ensure(position, position + 1, pins));
   const ids = [ triples.subjectOfY(y), triples.arrayY.get(y), triples.arrayZ.get(position) ];
@@ -237,13 +240,16 @@ function* findTripleSteps(
   object: number,
   pins: PinSet,
 ): Steps<number> {
+  yield* loadSteps(triples.ensureYRange(subject, subject + 1, pins));
   const yFrom = triples.yStart(subject);
-  const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, triples.yEndFrom(yFrom), pins);
+  const yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
+  const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
   if (y < 0) {
     return -1;
   }
+  yield* loadSteps(triples.ensureZRange(y, y + 1, pins));
   const zFrom = triples.zStart(y);
-  return yield* triples.arrayZ.binarySearchSteps(object, zFrom, triples.zEndFrom(zFrom), pins);
+  return yield* triples.arrayZ.binarySearchSteps(object, zFrom, triples.zRangeEnd(y, y + 1, zFrom), pins);
 }
 
 /**

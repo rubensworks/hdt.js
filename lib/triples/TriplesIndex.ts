@@ -6,8 +6,11 @@ import {
 import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
+import type { IBitmap } from '../structure/Bitmap';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
+import type { IReadBitmapOptions } from '../structure/PagedBitmap';
+import { readBitmap } from '../structure/PagedBitmap';
 import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
@@ -21,16 +24,16 @@ const INDEX_FORMAT = '<http://purl.org/HDT/hdt#indexFoQ>';
  * The predicate index lists, per predicate, its Y positions in ascending order.
  */
 export class TriplesIndex {
-  public readonly objectBitmap: Bitmap;
+  public readonly objectBitmap: IBitmap;
   public readonly objectArray: LogArray;
-  public readonly predicateBitmap: Bitmap;
+  public readonly predicateBitmap: IBitmap;
   public readonly predicateArray: LogArray;
   public readonly predicateCount: LogArray;
 
   public constructor(
-    objectBitmap: Bitmap,
+    objectBitmap: IBitmap,
     objectArray: LogArray,
-    predicateBitmap: Bitmap,
+    predicateBitmap: IBitmap,
     predicateArray: LogArray,
     predicateCount: LogArray,
   ) {
@@ -51,9 +54,9 @@ export class TriplesIndex {
       // SPO
       order: '1',
     });
-    yield* this.objectBitmap.serialize();
+    yield* await this.objectBitmap.serialize();
     yield* await this.objectArray.serialize();
-    yield* this.predicateBitmap.serialize();
+    yield* await this.predicateBitmap.serialize();
     yield* await this.predicateArray.serialize();
     yield* await this.predicateCount.serialize();
   }
@@ -62,14 +65,14 @@ export class TriplesIndex {
    * Read an index from the start of the given source.
    * @param reader Reader for the whole index source.
    * @param numTriples Number of triples in the HDT file, for validation.
-   * @param residentCache A non-evicting page cache, for bitmaps.
+   * @param bitmapOptions Options for reading the bitmaps.
    * @param cache The page cache, for sequences.
-   * @param pageSize Page size.
+   * @param pageSize Page size, for sequences.
    */
   public static async read(
     reader: WindowReader,
     numTriples: number,
-    residentCache: PageCache,
+    bitmapOptions: IReadBitmapOptions,
     cache: PageCache,
     pageSize: number,
   ): Promise<TriplesIndex> {
@@ -81,15 +84,15 @@ export class TriplesIndex {
       throw new Error(`Invalid HDT index: has ${ci.properties.numTriples} triples instead of ${numTriples}`);
     }
     let position = ci.byteLength;
-    const objectBitmap = await Bitmap.read(reader, position, residentCache);
+    const objectBitmap = await readBitmap(reader, position, bitmapOptions);
     position += objectBitmap.byteLength;
     const objectArray = await LogArray.read(reader, position, cache, pageSize);
     position += objectArray.byteLength;
-    const predicateBitmap = await Bitmap.read(reader, position, residentCache);
+    const predicateBitmap = await readBitmap(reader, position, bitmapOptions);
     position += predicateBitmap.byteLength;
     const predicateArray = await LogArray.read(reader, position, cache, pageSize);
     position += predicateArray.byteLength;
-    const predicateCount = await LogArray.read(reader, position, residentCache, Number.POSITIVE_INFINITY);
+    const predicateCount = await LogArray.read(reader, position, bitmapOptions.residentCache, Number.POSITIVE_INFINITY);
     await predicateCount.array.ensure(0, predicateCount.array.length);
     if (reader.region.source.inMemory) {
       await objectArray.array.region.ensure(0, objectArray.array.region.length);
@@ -121,6 +124,10 @@ export class TriplesIndex {
         if (loading) {
           yield loading;
         }
+      }
+      const loadingZ = bitmapZ.ensureBits(0, bitmapZ.bits, pins);
+      if (loadingZ) {
+        yield loadingZ;
       }
 
       // Group Y positions by predicate

@@ -89,6 +89,10 @@ export class TripleDeletions {
     const pins = new PinSet();
     try {
       for (const z of added) {
+        const loadingBit = triples.bitmapZ.ensureBits(Math.max(0, z - 1), z, pins);
+        if (loadingBit) {
+          yield loadingBit;
+        }
         const y = triples.yOfZ(z);
         const loadingZ = triples.arrayZ.ensure(z, z + 1, pins);
         const loadingY = triples.arrayY.ensure(y, y + 1, pins);

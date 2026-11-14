@@ -11,6 +11,10 @@ export interface IPage {
   readonly size: number;
   pins: number;
   evict: () => void;
+  /**
+   * Data that a user of the page derived from it, which is dropped along with the page.
+   */
+  derived?: unknown;
 }
 
 /**

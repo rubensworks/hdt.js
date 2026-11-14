@@ -17,6 +17,11 @@ import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { WindowReader } from './io/WindowReader';
 import { StepsIterator } from './StepsIterator';
+import type { IBitmap } from './structure/Bitmap';
+import type { IReadBitmapOptions } from './structure/PagedBitmap';
+import { readCrc } from './structure/PagedBitmap';
+import type { IRankDirectoryEntry } from './structure/RankDirectory';
+import { parseRankDirectory, serializeRankDirectory } from './structure/RankDirectory';
 import type {
   IKeyedBatch,
   IOrderedBindingsSteps,
@@ -93,6 +98,23 @@ export interface IHdtDocumentOptions {
    */
   cacheSize?: number;
   /**
+   * Bitmaps with at most this many bytes are loaded completely when the document is opened,
+   * and larger ones in pages, as they are needed, so that memory does not grow with the size of the file.
+   * Paged bitmaps are read once when opening, to count their ones, unless their rank directory is given.
+   * Defaults to 64 MiB. Documents in memory always load bitmaps completely.
+   */
+  residentSize?: number;
+  /**
+   * Source of the rank directory of the bitmaps of the HDT file, as written by `serializeRanks`,
+   * or false to never read one, in which case paged bitmaps are read once when opening.
+   */
+  ranks?: IByteSource | false;
+  /**
+   * Source of the rank directory of the bitmaps of the index, as written by `serializeIndexRanks`,
+   * or false to never read one.
+   */
+  indexRanks?: IByteSource | false;
+  /**
    * Number of triples produced per batch. Defaults to 4096.
    */
   batchSize?: number;
@@ -132,10 +154,12 @@ interface IHdtDocumentArgs {
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
   indexSource: IByteSource | undefined;
+  indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   residentCache: PageCache;
   cache: PageCache;
   pageSize: number;
+  residentSize: number;
   batchSize: number;
   synchronous: boolean;
   orderedBindings: boolean;
@@ -196,10 +220,12 @@ export class HdtDocument {
   ) => AsyncIterator<RDF.Term[]>;
 
   private readonly indexSource: IByteSource | undefined;
+  private readonly indexRanks: IByteSource | undefined;
   private readonly generateIndex: boolean;
   private readonly residentCache: PageCache;
   private readonly cache: PageCache;
   private readonly pageSize: number;
+  private readonly residentSize: number;
   private readonly batchSize: number;
   private readonly orderedBindings: boolean;
   private subjectGroups: ISubjectGroup[] | undefined;
@@ -241,10 +267,12 @@ export class HdtDocument {
     this.dataFactory = args.dataFactory;
     this.converter = new TermConverter(args.dataFactory);
     this.indexSource = args.indexSource;
+    this.indexRanks = args.indexRanks;
     this.generateIndex = args.generateIndex;
     this.residentCache = args.residentCache;
     this.cache = args.cache;
     this.pageSize = args.pageSize;
+    this.residentSize = args.residentSize;
     this.batchSize = args.batchSize;
     this.orderedBindings = args.orderedBindings;
     this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
@@ -301,15 +329,23 @@ export class HdtDocument {
     position += headerLength;
 
     // Dictionary and triples
+    const residentSize = source.inMemory ? Number.POSITIVE_INFINITY : options.residentSize ?? 67_108_864;
     const { dictionary, byteLength } = await FourSectionDictionary.read(
       reader,
       position,
       cache,
       residentCache,
       source.inMemory ? Number.POSITIVE_INFINITY : dictionaryPageSize,
+      residentSize,
     );
     position += byteLength;
-    const triples = await BitmapTriples.read(reader, position, residentCache, cache, regionPageSize);
+    const triples = await BitmapTriples.read(reader, position, {
+      residentCache,
+      cache,
+      pageSize,
+      residentSize,
+      directory: rankDirectoryLoader(options.ranks),
+    }, cache, regionPageSize);
 
     // Load everything upfront if the source is in memory anyway
     if (source.inMemory) {
@@ -331,10 +367,12 @@ export class HdtDocument {
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
       indexSource,
+      indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       residentCache,
       cache,
       pageSize: regionPageSize,
+      residentSize,
       batchSize: options.batchSize ?? 4_096,
       synchronous,
       orderedBindings: options.orderedBindings ?? synchronous,
@@ -381,12 +419,14 @@ export class HdtDocument {
     options: IHdtDocumentOptions & { loadIntoMemory?: boolean; syncReads?: boolean } = {},
   ): Promise<HdtDocument> {
     let index = options.index;
+    let indexRanks = options.indexRanks;
     if (index === undefined) {
       for (const indexPath of [ `${path}.index.v1-1`, `${path}.index` ]) {
         if (await fileExists(indexPath)) {
           index = options.loadIntoMemory ?
             new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
             new ByteSourceFile(indexPath, { sync: options.syncReads ?? true });
+          indexRanks ??= await optionalFile(`${indexPath}.ranks`, options);
           break;
         }
       }
@@ -394,7 +434,8 @@ export class HdtDocument {
     const source = options.loadIntoMemory ?
       new ByteSourceBuffer(await readFileToBuffer(path)) :
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
-    return HdtDocument.fromSource(source, { ...options, index });
+    const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
+    return HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks });
   }
 
   /**
@@ -404,9 +445,13 @@ export class HdtDocument {
    * @param options Options.
    */
   public static fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}): Promise<HdtDocument> {
+    // Rank directories are only fetched if bitmaps are loaded in pages
     return HdtDocument.fromSource(new ByteSourceHttp(url, options), {
       ...options,
       index: options.index ?? new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1`, options)),
+      ranks: options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options)),
+      indexRanks: options.indexRanks ??
+        new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options)),
     });
   }
 
@@ -481,6 +526,57 @@ export class HdtDocument {
   }
 
   /**
+   * Options for reading the bitmaps of the index.
+   */
+  protected indexBitmapOptions(): IReadBitmapOptions {
+    return {
+      residentCache: this.residentCache,
+      cache: this.cache,
+      pageSize: this.pageSize,
+      residentSize: this.indexSource!.inMemory ? Number.POSITIVE_INFINITY : this.residentSize,
+      directory: rankDirectoryLoader(this.indexRanks),
+    };
+  }
+
+  /**
+   * Serialize the rank directory of the bitmaps of the HDT file, so that bitmaps that are loaded in pages
+   * do not have to be read once when opening, which matters for large files that are read remotely.
+   * Stored at `<file>.ranks`, it is found by `fromFile` and `fromUrl`.
+   */
+  public async serializeRanks(): Promise<Uint8Array<ArrayBuffer>> {
+    return serializeRankDirectory(await Promise.all([ this.triples.bitmapY, this.triples.bitmapZ ]
+      .map(bitmap => rankDirectoryEntry(this.source, bitmap))));
+  }
+
+  /**
+   * Serialize the rank directory of the bitmaps of the index, which must have been read from an index source.
+   * Stored at `<index file>.ranks`, it is found by `fromFile` and `fromUrl`.
+   */
+  public async serializeIndexRanks(): Promise<Uint8Array<ArrayBuffer>> {
+    const index = await this.getIndex();
+    if (!index?.objectBitmap.location || !this.indexSource) {
+      throw new Error('The index was not read from an index source');
+    }
+    return serializeRankDirectory(await Promise.all([ index.objectBitmap, index.predicateBitmap ]
+      .map(bitmap => rankDirectoryEntry(this.indexSource!, bitmap))));
+  }
+
+  /**
+   * This document with its bitmaps loaded completely, for operations that read all triples, such as merging.
+   */
+  public async withResidentTriples(): Promise<HdtDocument> {
+    if (!this.triples.paged) {
+      return this;
+    }
+    return new HdtDocument({
+      ...this.args,
+      triples: await this.triples.toResident(),
+      deletions: this.deletions,
+      base: this.base ?? this,
+    });
+  }
+
+  /**
    * Read the index from the index source, if it exists.
    */
   protected async readIndex(): Promise<TriplesIndex | undefined> {
@@ -493,7 +589,8 @@ export class HdtDocument {
           await this.indexSource.getSize(),
           Math.min(this.pageSize, 65_536),
         ));
-        return await TriplesIndex.read(reader, this.triples.numTriples, this.residentCache, this.cache, this.pageSize);
+        return await TriplesIndex
+          .read(reader, this.triples.numTriples, this.indexBitmapOptions(), this.cache, this.pageSize);
       } catch (error: unknown) {
         if (!(error instanceof OptionalSourceMissingError)) {
           throw error;
@@ -1621,6 +1718,55 @@ export class HdtDocument {
     return (!same(subject, predicate) || quad.subject.equals(quad.predicate)) &&
       (!same(subject, object) || quad.subject.equals(quad.object)) &&
       (!same(predicate, object) || quad.predicate.equals(quad.object));
+  }
+}
+
+/**
+ * A function that loads a rank directory once it is first needed.
+ * @param source The source of the directory, which may not exist.
+ */
+function rankDirectoryLoader(
+  source: IByteSource | false | undefined,
+): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
+  let loading: Promise<Map<number, IRankDirectoryEntry> | undefined> | undefined;
+  return () => loading ??= (async() => {
+    if (!source) {
+      return;
+    }
+    try {
+      return parseRankDirectory(await source.read(0, await source.getSize()));
+    } catch (error: unknown) {
+      if (error instanceof OptionalSourceMissingError) {
+        return;
+      }
+      throw error;
+    }
+  })();
+}
+
+/**
+ * The rank directory entry of a bitmap that was read from the given source.
+ */
+async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise<IRankDirectoryEntry> {
+  const location = bitmap.location!;
+  return {
+    offset: location.offset,
+    bits: bitmap.bits,
+    crc: await readCrc(source, location),
+    superRanks: bitmap.superRanks,
+  };
+}
+
+/**
+ * A source of a local file if it exists.
+ */
+async function optionalFile(
+  path: string,
+  options: { loadIntoMemory?: boolean; syncReads?: boolean },
+): Promise<IByteSource | undefined> {
+  // Documents in memory load bitmaps completely
+  if (!options.loadIntoMemory && await fileExists(path)) {
+    return new ByteSourceFile(path, { sync: options.syncReads ?? true });
   }
 }
 

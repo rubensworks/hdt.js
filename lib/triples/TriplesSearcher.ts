@@ -116,23 +116,35 @@ export class TriplesSearcher {
       if (subject > triples.numSubjects) {
         return { count: 0, exact: true };
       }
+      const loadingY = triples.ensureYRange(subject, subject + 1, pins);
+      if (loadingY) {
+        yield loadingY;
+      }
       const yFrom = triples.yStart(subject);
-      const yTo = triples.yEndFrom(yFrom);
+      const yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
       if (predicate > 0) {
         const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
         if (y < 0) {
           return { count: 0, exact: true };
         }
+        const loadingZ = triples.ensureZRange(y, y + 1, pins);
+        if (loadingZ) {
+          yield loadingZ;
+        }
         const zFrom = triples.zStart(y);
-        const zTo = triples.zEndFrom(zFrom);
+        const zTo = triples.zRangeEnd(y, y + 1, zFrom);
         if (object > 0) {
           const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
           return { count: z < 0 || deletions?.has(z) ? 0 : 1, exact: true };
         }
         return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
       }
+      const loadingZ = triples.ensureZRange(yFrom, yTo, pins);
+      if (loadingZ) {
+        yield loadingZ;
+      }
       const zFrom = triples.zStart(yFrom);
-      const zTo = triples.zEnd(yTo - 1);
+      const zTo = triples.zRangeEnd(yFrom, yTo, zFrom);
       return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: object === 0 };
     }
     const deleted = deletions?.count ?? 0;
@@ -168,14 +180,35 @@ export class TriplesSearcher {
       if (subject > triples.numSubjects) {
         return;
       }
-      const yFrom = triples.yStart(subject);
-      const yTo = triples.yEndFrom(yFrom);
+      const pins = triples.paged ? new PinSet() : undefined;
+      let yFrom: number;
+      let yTo: number;
+      let zFrom = 0;
+      let zTo = 0;
+      try {
+        const loadingY = triples.ensureYRange(subject, subject + 1, pins);
+        if (loadingY) {
+          yield loadingY;
+        }
+        yFrom = triples.yStart(subject);
+        yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
+        if (predicate === 0 && object === 0) {
+          const loadingZ = triples.ensureZRange(yFrom, yTo, pins);
+          if (loadingZ) {
+            yield loadingZ;
+          }
+          zFrom = triples.zStart(yFrom);
+          zTo = triples.zRangeEnd(yFrom, yTo, zFrom);
+        }
+      } finally {
+        pins?.release();
+      }
       if (predicate > 0) {
         yield* this.searchSubjectPredicate(subject, yFrom, yTo, predicate, object, options);
       } else if (object > 0) {
         yield* this.searchSubjectObject(subject, yFrom, yTo, object, options);
       } else {
-        yield* this.searchSequential(triples.zStart(yFrom), triples.zEnd(yTo - 1), 0, 0, options);
+        yield* this.searchSequential(zFrom, zTo, 0, 0, options);
       }
       return;
     }
@@ -217,28 +250,51 @@ export class TriplesSearcher {
     if (fromSubject >= to) {
       return;
     }
-    const yFrom = triples.yStart(fromSubject);
-    const yTo = triples.yStart(to);
-    if (predicate === 0 && object === 0) {
-      yield* this.searchSequential(triples.zStart(yFrom), triples.zStart(yTo), 0, 0, options);
-      return;
+    // Patterns without predicate and object do not need the index
+    const index = predicate === 0 && object === 0 ? undefined : yield* this.indexSteps();
+    const pins = new PinSet();
+    let yFrom: number;
+    let yTo: number;
+    let zFrom = 0;
+    let zTo = 0;
+    try {
+      const loadingY = triples.ensureYRange(fromSubject, to, pins);
+      if (loadingY) {
+        yield loadingY;
+      }
+      yFrom = triples.yStart(fromSubject);
+      yTo = triples.yRangeEnd(fromSubject, to, yFrom);
+      if (!index) {
+        const loadingZ = triples.ensureZRange(yFrom, yTo, pins);
+        if (loadingZ) {
+          yield loadingZ;
+        }
+        zFrom = triples.zStart(yFrom);
+        zTo = triples.zRangeEnd(yFrom, yTo, zFrom);
+      }
+    } finally {
+      pins.release();
     }
-    const index = yield* this.indexSteps();
     if (!index) {
-      yield* this.searchSequential(triples.zStart(yFrom), triples.zStart(yTo), predicate, object, options);
+      yield* this.searchSequential(zFrom, zTo, predicate, object, options);
       return;
     }
 
     // Positions in the list of the pattern, of which the Y positions are sorted
-    const pins = new PinSet();
     let from: number;
     let end: number;
     try {
       if (!memo.list) {
         if (object > 0) {
           memo.list = yield* this.objectRangeSteps(index, object, predicate, pins);
+        } else if (predicate > index.predicateBitmap.ones) {
+          memo.list = [ 0, 0 ];
         } else {
-          memo.list = predicate > index.predicateBitmap.ones ? [ 0, 0 ] : this.predicateRange(index, predicate);
+          const loading = this.ensurePredicateRange(index, predicate, pins);
+          if (loading) {
+            yield loading;
+          }
+          memo.list = [ this.predicateStart(index, predicate), this.predicateStart(index, predicate + 1) ];
         }
       }
       const list = object > 0 ? index.objectArray : index.predicateArray;
@@ -307,8 +363,12 @@ export class TriplesSearcher {
     try {
       y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
       if (y >= 0) {
+        const loadingZ = triples.ensureZRange(y, y + 1, pins);
+        if (loadingZ) {
+          yield loadingZ;
+        }
         zFrom = triples.zStart(y);
-        zTo = triples.zEndFrom(zFrom);
+        zTo = triples.zRangeEnd(y, y + 1, zFrom);
       }
       if (y >= 0 && object > 0) {
         z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
@@ -338,7 +398,7 @@ export class TriplesSearcher {
     object: number,
     options: ISearchOptions,
   ): SearchSteps {
-    const { arrayY, arrayZ, bitmapY, bitmapZ } = this.triples;
+    const { arrayY, arrayZ, bitmapY, bitmapZ, paged } = this.triples;
     const deletions = this.deletions && this.deletions.countIn(zFrom, zTo) > 0 ? this.deletions : undefined;
     const filtering = predicate > 0 || object > 0 || deletions !== undefined;
     let z = filtering ? zFrom : zFrom + options.offset;
@@ -348,10 +408,23 @@ export class TriplesSearcher {
     }
     let skip = filtering ? options.offset : 0;
     let remaining = options.limit;
-    let y = this.triples.yOfZ(z);
-    let subject = this.triples.subjectOfY(y);
-    let zListEnd = bitmapZ.nextOne(z);
-    let yListEnd = bitmapY.nextOne(y);
+    let y: number;
+    let subject: number;
+    const startPins = this.triples.paged ? new PinSet() : undefined;
+    try {
+      const loadingZ = bitmapZ.ensureBits(Math.max(0, z - 1), z, startPins);
+      if (loadingZ) {
+        yield loadingZ;
+      }
+      y = this.triples.yOfZ(z);
+      const loadingY = bitmapY.ensureBits(Math.max(0, y - 1), y, startPins);
+      if (loadingY) {
+        yield loadingY;
+      }
+      subject = this.triples.subjectOfY(y);
+    } finally {
+      startPins?.release();
+    }
     let nextDeleted = deletions ? deletions.next(z) : Number.POSITIVE_INFINITY;
     const maxChunkSize = Math.min(options.batchSize, end - z);
     const sizer = options.sizer ?? { size: maxChunkSize };
@@ -365,13 +438,21 @@ export class TriplesSearcher {
       const chunkStart = z;
       const chunkEnd = Math.min(end, z + chunkSize);
       const yStart = y;
-      const yEnd = this.triples.yOfZ(chunkEnd - 1) + 1;
       const pins = new PinSet();
+      const loadingEndsZ = bitmapZ.ensureBits(Math.max(0, z - 1), chunkEnd, pins);
+      if (loadingEndsZ) {
+        yield loadingEndsZ;
+      }
+      const yEnd = this.triples.yOfZ(chunkEnd - 1) + 1;
       const loadingZ = arrayZ.ensure(z, chunkEnd, pins);
       const loadingY = arrayY.ensure(y, yEnd, pins);
-      if (loadingZ ?? loadingY) {
-        yield Promise.all([ loadingZ, loadingY ]).then(() => {});
+      const loadingEndsY = bitmapY.ensureBits(y, yEnd, pins);
+      if (loadingZ ?? loadingY ?? loadingEndsY) {
+        yield Promise.all([ loadingZ, loadingY, loadingEndsY ]).then(() => {});
       }
+      // List ends are only searched within the chunk, of which the bits are loaded
+      let zListEnd = bitmapZ.nextOneBefore(z, chunkEnd);
+      let yListEnd = bitmapY.nextOneBefore(y, yEnd);
       const objects = this.getBufferA(chunkSize);
       const predicates = this.getBufferB(chunkSize + 1);
       arrayZ.decode(chunkStart, chunkEnd, objects, 0);
@@ -398,10 +479,11 @@ export class TriplesSearcher {
         if (z === zListEnd) {
           if (y === yListEnd) {
             subject++;
-            yListEnd = bitmapY.nextOne(y + 1);
+            // Loaded bitmaps find the end directly, which can be beyond the chunk
+            yListEnd = paged ? bitmapY.nextOneBefore(y + 1, yEnd) : bitmapY.nextOne(y + 1);
           }
           y++;
-          zListEnd = bitmapZ.nextOne(z + 1);
+          zListEnd = paged ? bitmapZ.nextOneBefore(z + 1, chunkEnd) : bitmapZ.nextOne(z + 1);
           currentPredicate = predicates[y - yStart];
         }
       }
@@ -437,7 +519,7 @@ export class TriplesSearcher {
         yield loading;
       }
       // Z lists of consecutive Y positions are consecutive
-      let zTo = this.triples.zStart(yFrom);
+      let zTo = this.triples.paged ? yield* this.loadZListsSteps(yFrom, yTo, pins) : this.triples.zStart(yFrom);
       for (let y = yFrom; y < yTo && remaining > 0; y++) {
         const zFrom = zTo;
         zTo = this.triples.zEndFrom(zFrom);
@@ -474,20 +556,71 @@ export class TriplesSearcher {
     if (predicate > index.predicateBitmap.ones) {
       return;
     }
-    const [ from, to ] = this.predicateRange(index, predicate);
+    const pins = new PinSet();
+    const loading = this.ensurePredicateRange(index, predicate, pins);
+    if (loading) {
+      try {
+        yield loading;
+      } finally {
+        pins.release();
+      }
+    }
+    const from = this.predicateStart(index, predicate);
+    const to = this.predicateStart(index, predicate + 1);
+    pins.release();
     yield* this.searchPredicateRange(index, predicate, from, to, options);
   }
 
   /**
-   * The range of positions in the predicate index of a predicate that occurs.
-   * @return Start (inclusive) and end (exclusive) positions.
+   * Make sure that the range of a predicate in the predicate index can be computed via `predicateStart`.
    */
-  protected predicateRange(index: TriplesIndex, predicate: number): [ number, number ] {
-    const { predicateBitmap } = index;
-    return [
-      predicate === 1 ? 0 : predicateBitmap.select1(predicate - 1) + 1,
-      predicateBitmap.select1(predicate) + 1,
-    ];
+  protected ensurePredicateRange(index: TriplesIndex, predicate: number, pins: PinSet): Promise<void> | undefined {
+    const starts = index.predicateBitmap.ensureSelect(predicate - 1, pins);
+    const ends = index.predicateBitmap.ensureSelect(predicate, pins);
+    return starts ?? ends ? Promise.all([ starts, ends ]).then(() => {}) : undefined;
+  }
+
+  /**
+   * The first position of a predicate in the predicate index, which is the end of the one before it.
+   */
+  protected predicateStart(index: TriplesIndex, predicate: number): number {
+    return predicate === 1 ? 0 : index.predicateBitmap.select1(predicate - 1) + 1;
+  }
+
+  /**
+   * Load the data of paged bitmaps for the Z lists of a range of Y positions, which are consecutive.
+   * @return The start of the first list.
+   */
+  protected* loadZListsSteps(yFrom: number, yTo: number, pins: PinSet): Steps<number> {
+    const loadingRange = this.triples.ensureZRange(yFrom, yTo, pins);
+    if (loadingRange) {
+      yield loadingRange;
+    }
+    const zStart = this.triples.zStart(yFrom);
+    const loadingEnds = this.triples.bitmapZ.ensureBits(zStart, this.triples.zRangeEnd(yFrom, yTo, zStart), pins);
+    if (loadingEnds) {
+      yield loadingEnds;
+    }
+    return zStart;
+  }
+
+  /**
+   * Decode Y positions of a list of an index, and load the data of paged bitmaps for their Z ranges and subjects.
+   * This is kept out of the loops that use them, so that those stay small enough to be optimized well.
+   * @return The Y positions, in the shared buffer A.
+   */
+  protected* decodePagedYsSteps(list: LogArray, from: number, to: number, pins: PinSet): Steps<Float64Array> {
+    let ys = this.getBufferA(to - from);
+    list.decode(from, to, ys, 0);
+    const loadingRanges = this.triples.ensureZRanges(ys, 0, to - from, pins);
+    const loadingSubjects = this.triples.ensureSubjects(ys, 0, to - from, pins);
+    if (loadingRanges ?? loadingSubjects) {
+      yield Promise.all([ loadingRanges, loadingSubjects ]).then(() => {});
+      // The shared buffer may have been used by other searches in the meantime
+      ys = this.getBufferA(to - from);
+      list.decode(from, to, ys, 0);
+    }
+    return ys;
   }
 
   /**
@@ -500,7 +633,7 @@ export class TriplesSearcher {
     to: number,
     options: ISearchOptions,
   ): SearchSteps {
-    const { arrayZ } = this.triples;
+    const { arrayZ, paged } = this.triples;
     const { deletions } = this;
     const { predicateArray } = index;
     const batchSize = Math.min(options.batchSize, options.limit);
@@ -535,12 +668,17 @@ export class TriplesSearcher {
         // Determine the Z ranges of this chunk, taking into account the offset
         ranges.length = 0;
         let rangesSize = 0;
-        const ys = this.getBufferA(chunkEnd - chunkStart);
-        predicateArray.decode(chunkStart, chunkEnd, ys, 0);
+        const ys = paged ?
+          yield* this.decodePagedYsSteps(predicateArray, chunkStart, chunkEnd, pins) :
+          this.getBufferA(chunkEnd - chunkStart);
+        if (!paged) {
+          predicateArray.decode(chunkStart, chunkEnd, ys, 0);
+        }
         for (; i < chunkEnd && rangesSize < remaining; i++) {
           const y = ys[i - chunkStart];
           const zFrom = this.triples.zStart(y);
-          const zTo = this.triples.zEndFrom(zFrom);
+          // The data of paged bitmaps is only loaded for the end of the list
+          const zTo = paged ? this.triples.bitmapZ.nextOneFrom(zFrom, y + 1) + 1 : this.triples.zEndFrom(zFrom);
           const deleted = deletions?.countIn(zFrom, zTo) ?? 0;
           if (skip >= zTo - zFrom - deleted) {
             skip -= zTo - zFrom - deleted;
@@ -680,14 +818,13 @@ export class TriplesSearcher {
       }
       let positions = this.getBufferA(count);
       objectArray.decode(i, chunkEnd, positions, 0);
-      if (predicate === 0) {
-        const loadingY = arrayY.ensureIndexes(positions, 0, count, pins);
-        if (loadingY) {
-          yield loadingY;
-          // The shared buffer may have been used by other searches in the meantime
-          positions = this.getBufferA(count);
-          objectArray.decode(i, chunkEnd, positions, 0);
-        }
+      const loadingY = predicate === 0 ? arrayY.ensureIndexes(positions, 0, count, pins) : undefined;
+      const loadingSubjects = this.triples.ensureSubjects(positions, 0, count, pins);
+      if (loadingY ?? loadingSubjects) {
+        yield Promise.all([ loadingY, loadingSubjects ]).then(() => {});
+        // The shared buffer may have been used by other searches in the meantime
+        positions = this.getBufferA(count);
+        objectArray.decode(i, chunkEnd, positions, 0);
       }
       for (let j = 0; j < count; j++) {
         const y = positions[j];
@@ -740,6 +877,10 @@ export class TriplesSearcher {
         // Not the shared buffer, since loading predicates may yield to other searches
         const ys = new Float64Array(chunkEnd - i);
         objectArray.decode(i, chunkEnd, ys, 0);
+        const loadingSubjects = this.triples.ensureSubjects(ys, 0, ys.length, pins);
+        if (loadingSubjects) {
+          yield loadingSubjects;
+        }
         for (const y of ys) {
           if (deletions.hasObject(y, object)) {
             continue;
@@ -784,6 +925,11 @@ export class TriplesSearcher {
   ): Steps<[number, number]> {
     if (object > index.objectBitmap.ones) {
       return [ 0, 0 ];
+    }
+    const starts = index.objectBitmap.ensureSelect(object - 1, pins);
+    const ends = index.objectBitmap.ensureSelect(object, pins);
+    if (starts ?? ends) {
+      yield Promise.all([ starts, ends ]).then(() => {});
     }
     const from = object === 1 ? 0 : index.objectBitmap.select1(object - 1) + 1;
     const to = index.objectBitmap.select1(object) + 1;
