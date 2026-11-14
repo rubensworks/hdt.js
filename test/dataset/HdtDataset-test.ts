@@ -340,6 +340,15 @@ describe('HdtDataset files and instances', () => {
     await expect(contents(result)).resolves.toHaveLength(15);
   });
 
+  it('isolates single updates as requested', async() => {
+    const dir = directory();
+    const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
+    // A held lock only blocks serializable updates
+    writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
+    await expect(dataset.update({ insert: [ quad(2, 2) ]}, { isolation: 'snapshot' })).resolves.toBe(true);
+    await expect(dataset.update({ insert: [ quad(3, 3) ]})).rejects.toThrow('Timed out');
+  });
+
   it('gives up after too many conflicts', async() => {
     const dir = directory();
     const first = await HdtDataset.create(dir, [ quad(1, 1) ], { maxRetries: 0, isolation: 'snapshot' });

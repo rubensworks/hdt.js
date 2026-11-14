@@ -320,10 +320,15 @@ export class HdtDataset {
    * @param quads The quads to delete and insert.
    * @param quads.insert The quads to insert.
    * @param quads.delete The quads to delete.
+   * @param options Options for this update.
+   * @param options.isolation The isolation of this update, which defaults to that of the dataset.
    * @return If the dataset changed.
    */
-  public update(quads: { insert?: QuadSource; delete?: QuadSource }): Promise<boolean> {
-    return this.write(() => this.locked(async() => {
+  public update(
+    quads: { insert?: QuadSource; delete?: QuadSource },
+    options: { isolation?: 'serializable' | 'snapshot' } = {},
+  ): Promise<boolean> {
+    return this.write(() => this.locked(options.isolation ?? this.options.isolation, async() => {
       // Quads are read under the lock, after the newest generation is loaded, so that they are based on it
       await this.refresh();
       const deleted = await collectQuads(quads.delete);
@@ -341,7 +346,7 @@ export class HdtDataset {
    * Delete all triples.
    */
   public clear(): Promise<void> {
-    return this.write(() => this.locked(async() => {
+    return this.write(() => this.locked(this.options.isolation, async() => {
       await this.retrying(async() => {
         await this.refresh();
         if (this.manifest.segments.length > 0) {
@@ -357,7 +362,7 @@ export class HdtDataset {
    * Merge all segments into one, leaving out deleted triples.
    */
   public compact(): Promise<void> {
-    return this.write(() => this.locked(async() => {
+    return this.write(() => this.locked(this.options.isolation, async() => {
       await this.retrying(async() => {
         await this.refresh();
         if (this.manifest.segments.length > 1 || this.manifest.segments.some(segment => segment.deleted > 0)) {
@@ -387,10 +392,10 @@ export class HdtDataset {
   }
 
   /**
-   * Run a task while holding the lock of the dataset, if updates are serializable.
+   * Run a task while holding the lock of the dataset, if it is serializable.
    */
-  protected async locked<T>(task: () => Promise<T>): Promise<T> {
-    if (this.options.isolation === 'snapshot') {
+  protected async locked<T>(isolation: 'serializable' | 'snapshot', task: () => Promise<T>): Promise<T> {
+    if (isolation === 'snapshot') {
       return task();
     }
     const release = await acquireLock(this.directory, this.options.lockTimeout);
