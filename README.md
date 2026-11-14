@@ -312,8 +312,9 @@ or if there are more than `maxSegments`.
 Queries over a few segments are about as fast as over a single file,
 but each additional segment makes patterns of terms in all segments slower to merge.
 
-Merging all segments into one takes time linear in the size of the dataset,
-so by default it runs in the background, while updates continue.
+Merging all segments into one takes time linear in the size of the dataset, during which the update that requires it,
+and the thread that runs it, wait. With `backgroundCompaction`, it runs in a worker thread instead,
+while queries and updates continue, which is worth it for long-running processes with large datasets.
 Once the merged segment is written, the triples that updates deleted from its segments meanwhile
 are deleted from it as well, after which it replaces them, and segments that updates inserted meanwhile are kept.
 Only one writer merges all segments at a time, and other writers do not merge its segments otherwise.
@@ -322,7 +323,7 @@ for example if another writer merged its segments in the meantime.
 `compact()` merges all segments into one and waits until it is done,
 and `idle()` waits for merges in the background, and throws the error of one that failed since the previous call.
 If a process stops during a merge, the merge is lost, and an update starts it again later.
-Merges in the background run in the same thread as queries, so queries are slower meanwhile.
+The worker uses another CPU core, so updates are slightly slower meanwhile.
 
 Updates are durable once their promise resolves: files are synchronized to disk
 before the manifest that uses them is published, by creating it exclusively.
@@ -342,7 +343,7 @@ Locks and exclusive creation of files are only reliable on local file systems.
 | `isolation` | `serializable` | `serializable` or `snapshot`, see above. |
 | `keepGenerations` | 2 | The number of recent generations whose files are kept for readers that have not caught up. |
 | `garbageDelay` | 60000 | Unused files are only removed once they are at least this many milliseconds old. Files of a merge in progress are kept recent every quarter of this delay. |
-| `backgroundCompaction` | `true` | If all segments are merged into one in the background, instead of during the update that requires it. |
+| `backgroundCompaction` | `false` | If all segments are merged into one in a worker thread in the background, see above. |
 
 ### Deleted triples
 

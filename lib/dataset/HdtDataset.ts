@@ -124,8 +124,10 @@ export interface IHdtDatasetOptions {
    */
   maxRetries?: number;
   /**
-   * If all segments are merged in the background, while updates continue, instead of during the update
-   * that requires it. Triples that updates delete in the meantime are deleted from the merged segment as well.
+   * If all segments are merged in a worker thread in the background, while queries and updates continue,
+   * instead of during the update that requires it, or during `compact`.
+   * Triples that updates delete in the meantime are deleted from the merged segment as well.
+   * This is worth it for long-running processes with large datasets, of which a merge takes long.
    */
   backgroundCompaction?: boolean;
 }
@@ -198,7 +200,7 @@ export class HdtDataset {
       isolation: options.isolation ?? 'serializable',
       lockTimeout: options.lockTimeout ?? 60_000,
       maxRetries: options.maxRetries ?? 50,
-      backgroundCompaction: options.backgroundCompaction ?? true,
+      backgroundCompaction: options.backgroundCompaction ?? false,
     };
     if (this.options.mergeFactor < 2) {
       throw new Error('The merge factor must be at least 2');
@@ -391,12 +393,23 @@ export class HdtDataset {
 
   /**
    * Merge all segments into one, leaving out deleted triples.
-   * Updates continue meanwhile, of which inserted segments are kept,
-   * and of which deleted triples are deleted from the merged segment.
-   * If another writer is merging all segments, this waits until it is done, and then merges them if needed.
+   * With `backgroundCompaction`, updates continue meanwhile, of which inserted segments are kept,
+   * and of which deleted triples are deleted from the merged segment,
+   * and if another writer is merging all segments, this waits until it is done, and then merges them if needed.
    */
   public async compact(): Promise<void> {
-    await this.compaction(true);
+    if (this.options.backgroundCompaction) {
+      return this.compaction(true);
+    }
+    await this.write(() => this.locked(this.options.isolation, async() => {
+      await this.retrying(async() => {
+        await this.refresh();
+        if (this.manifest.segments.length > 1 || this.manifest.segments.some(segment => segment.deleted > 0)) {
+          await this.mergeSegments(this.manifest.segments.map((segment, i) => i));
+        }
+      });
+      await this.collectGarbage();
+    }));
   }
 
   /**
@@ -591,16 +604,16 @@ export class HdtDataset {
       segments[largest].deleted;
     // Segments that are being merged into one are not merged otherwise
     const merging = await this.mergingSegments();
-    if (segments.length > this.options.maxSegments || changes > this.options.compactionRatio * live[largest]) {
+    // All segments are not merged while a writer is merging them in the background
+    if (!merging &&
+      (segments.length > this.options.maxSegments || changes > this.options.compactionRatio * live[largest])) {
       if (!this.options.backgroundCompaction) {
         await this.mergeSegments(segments.map((segment, i) => i));
         return true;
       }
-      if (!merging) {
-        // eslint-disable-next-line ts/no-floating-promises
-        this.compaction(false);
-        return false;
-      }
+      // eslint-disable-next-line ts/no-floating-promises
+      this.compaction(false);
+      return false;
     }
     // Other segments of a similar size are merged with each other
     const tiers = new Map<number, number[]>();

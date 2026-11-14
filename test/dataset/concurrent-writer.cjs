@@ -1,4 +1,5 @@
-// Updates a dataset concurrently with other processes: node concurrentWriter.js <dir> <id> <count> <isolation> <mode>
+// Updates a dataset concurrently with other processes:
+// node concurrent-writer.cjs <dir> <id> <count> <isolation> <mode> [background]
 // With mode counter, each update reads the counter of the dataset and increments it,
 // and with mode insert, each update inserts a triple of its own and deletes one that all writers insert.
 const { DataFactory } = require('rdf-data-factory');
@@ -6,12 +7,17 @@ const { HdtDataset } = require('../../lib/dataset/HdtDataset');
 
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
-const [ directory, id, count, isolation, mode ] = process.argv.slice(2);
+const [ directory, id, count, isolation, mode, background ] = process.argv.slice(2);
 const counter = DF.namedNode(`${EX}counter`);
 const value = DF.namedNode(`${EX}value`);
 
 (async() => {
-  const dataset = await HdtDataset.open(directory, { mergeFactor: 2, minimumMergeSize: 2, lockTimeout: 120_000 });
+  const dataset = await HdtDataset.open(directory, {
+    mergeFactor: 2,
+    minimumMergeSize: 2,
+    lockTimeout: 120_000,
+    backgroundCompaction: background === 'background',
+  });
   for (let i = 0; i < Number(count); i++) {
     if (mode === 'counter') {
       let current = 0;

@@ -312,20 +312,26 @@ describe('HdtDataset', () => {
     count: number,
     isolation: string,
     mode: string,
+    compaction = 'inline',
   ): Promise<void> {
     const script = join(__dirname, 'concurrent-writer.cjs');
     await Promise.all(Array.from({ length: writers }, (value, id) => new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, [ script, dir, String(id), String(count), isolation, mode ], {
+      const child = spawn(process.execPath, [ script, dir, String(id), String(count), isolation, mode, compaction ], {
         stdio: [ 'ignore', 'ignore', 'inherit' ],
       });
       child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Writer ${id} exited with ${code}`)));
     })));
   }
 
-  it.each([ 'serializable', 'snapshot' ])('keeps updates of concurrent processes with %s', async(isolation) => {
+  it.each([
+    [ 'serializable', 'inline' ],
+    [ 'serializable', 'background' ],
+    [ 'snapshot', 'inline' ],
+    [ 'snapshot', 'background' ],
+  ])('keeps updates of concurrent processes with %s isolation and %s compaction', async(isolation, compaction) => {
     const dir = directory();
     await HdtDataset.create(dir, [ quad(0, 0) ]);
-    await runWriters(dir, 4, 8, isolation, 'insert');
+    await runWriters(dir, 4, 8, isolation, 'insert', compaction);
     const dataset = await HdtDataset.open(dir);
     const items = (await dataset.source.match(undefined, DF.namedNode(`${EX}item`)).toArray()).map(key);
     for (let id = 0; id < 4; id++) {
@@ -683,7 +689,8 @@ describe('HdtDataset files and instances', () => {
 
 describe('HdtDataset compaction', () => {
   const base = Array.from({ length: 30 }, (value, i) => quad(i, i));
-  const manual = { compactionRatio: 100, maxSegments: 100 };
+  const manual = { compactionRatio: 100, maxSegments: 100, backgroundCompaction: true };
+  const automatic = { compactionRatio: 0.2, backgroundCompaction: true };
 
   async function expectContents(dataset: HdtDataset, model: Map<string, RDF.Quad>): Promise<void> {
     await expect(contents(dataset)).resolves.toEqual([ ...model.keys() ].sort());
@@ -795,10 +802,16 @@ describe('HdtDataset compaction', () => {
     expect(readdirSync(dir).filter(name => name.startsWith(file))).toEqual([]);
   });
 
-  it('merges other segments while compacting', async() => {
+  it.each([ true, false ])('merges other segments while compacting, if others compact in the background: %s', async(
+    backgroundCompaction,
+  ) => {
     const dir = directory();
     const options = { mergeFactor: 2, minimumMergeSize: 1, compactionRatio: 0, maxSegments: 100 };
-    const dataset = await HdtDataset.create(dir, base, { ...options, compactionRatio: 100 });
+    const dataset = await HdtDataset.create(dir, base, {
+      ...options,
+      compactionRatio: 100,
+      backgroundCompaction: true,
+    });
     await dataset.update({ insert: [ quad(100, 1) ]});
     const pause = pauseCompaction(dataset);
     const compaction = dataset.compact();
@@ -806,7 +819,7 @@ describe('HdtDataset compaction', () => {
     const inputs = new Set(dataset.segments.map(segment => segment.file));
     await expect((<any> dataset).mergingSegments()).resolves.toEqual(inputs);
     // Another writer reads the segments of the compaction from its lock, and leaves them and the compaction alone
-    const other = await HdtDataset.open(dir, options);
+    const other = await HdtDataset.open(dir, { ...options, backgroundCompaction });
     await expect((<any> other).mergingSegments()).resolves.toEqual(inputs);
     const merged: string[][] = [];
     for (const writer of [ dataset, other ]) {
@@ -839,11 +852,15 @@ describe('HdtDataset compaction', () => {
       .resolves.toEqual(new Set(dataset.segments.map(segment => segment.file)));
     await compaction;
     await expect((<any> dataset).mergingSegments()).resolves.toBeUndefined();
+    // A single segment without deleted triples is not merged again
+    const generation = dataset.generation;
+    await dataset.compact();
+    expect(dataset.generation).toBe(generation);
   });
 
   it('compacts in the background once the merge policy requires it', async() => {
     const dir = directory();
-    const dataset = await HdtDataset.create(dir, base, { compactionRatio: 0.2 });
+    const dataset = await HdtDataset.create(dir, base, automatic);
     await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
     await dataset.idle();
     expect(dataset.segments).toEqual([ expect.objectContaining({ triples: 37, deleted: 0 }) ]);
@@ -855,7 +872,7 @@ describe('HdtDataset compaction', () => {
   });
 
   it('reports failed compactions in the background when idle', async() => {
-    const dataset = await HdtDataset.create(directory(), base, { compactionRatio: 0.2 });
+    const dataset = await HdtDataset.create(directory(), base, automatic);
     const spy = jest.spyOn(<any> dataset, 'mergeInWorker').mockRejectedValueOnce(new Error('merge input failed'));
     await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
     await expect(dataset.idle()).rejects.toThrow('merge input failed');
@@ -987,7 +1004,7 @@ describe('HdtDataset compaction', () => {
 
     it('leaves compactions in the background to other writers', async() => {
       const dir = directory();
-      const dataset = await HdtDataset.create(dir, base, { compactionRatio: 0.2 });
+      const dataset = await HdtDataset.create(dir, base, automatic);
       lock(dir, { pid: process.pid, host: hostname() });
       const compact = jest.spyOn(<any> dataset, 'compaction');
       await dataset.update({ insert: Array.from({ length: 7 }, (value, i) => quad(100 + i, i)) });
