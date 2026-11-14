@@ -478,11 +478,13 @@ Only HDT files with the default format of hdt-cpp, hdt-java, and the Rust hdt cr
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
 Compressed (`.hdt.gz`) files must be decompressed first.
 
-Merging HDT files loads the triples completely into memory,
-so it is not yet possible for files with more triples than fit in memory.
-Generating an index keeps the index in memory, and reads the triples in chunks.
+Merging HDT files loads the bitmaps of the inputs, and keeps the new id of every term of every input in memory,
+which takes 4 bytes per term (8 beyond 2^31 terms), while the result is written to a `storage` if one is given.
+Generating an index in memory keeps the index in memory, and reads the triples in chunks.
 Besides the index, it needs the predicates of the triples, a position per object, and at most 1 GiB to sort,
 which for the 1.25 billion triples of WDBench, with an index of 8 GB, peaks at 12 GB.
+Generating it on disk, with `generateIndexFile` or by `fromFile` beyond `indexMemoryLimit`,
+peaks at 2.9 GB for WDBench with the default budget of 1 GiB.
 
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results,
