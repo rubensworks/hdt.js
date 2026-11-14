@@ -153,6 +153,9 @@ export class HdtDataset {
   private directoryTime = -1;
   private refreshing: Promise<boolean> | undefined;
   private writing: Promise<unknown> = Promise.resolve();
+  // Small segments that this instance wrote, which are opened from memory instead of their files
+  private readonly written = new Map<string, Uint8Array>();
+  private lastGarbageCollection = Number.NEGATIVE_INFINITY;
 
   protected constructor(directory: string, options: IHdtDatasetOptions) {
     this.directory = directory;
@@ -167,7 +170,7 @@ export class HdtDataset {
       garbageDelay: options.garbageDelay ?? 60_000,
       isolation: options.isolation ?? 'serializable',
       lockTimeout: options.lockTimeout ?? 60_000,
-      maxRetries: options.maxRetries ?? 10,
+      maxRetries: options.maxRetries ?? 50,
     };
     if (this.options.mergeFactor < 2) {
       throw new Error('The merge factor must be at least 2');
@@ -417,6 +420,7 @@ export class HdtDataset {
         if (!(error instanceof ConcurrentCommitError) || attempt >= this.options.maxRetries) {
           throw error;
         }
+        await backOff(attempt);
       }
     }
   }
@@ -473,7 +477,8 @@ export class HdtDataset {
       }
       // Segments of which all triples are deleted are left out
     }
-    const segment = await this.writeSegment(generation, serializeHdt(inserted.values()));
+    // Inserted triples are distinct, since their terms are
+    const segment = await this.writeSegment(generation, serializeHdt(inserted.values()), inserted.size);
     if (segment) {
       next.push(segment);
     }
@@ -520,9 +525,10 @@ export class HdtDataset {
         }
       } catch (error: unknown) {
         // Another writer committed first, after which the policy is applied to the newest generation
-        if (!(error instanceof ConcurrentCommitError) || conflicts++ >= this.options.maxRetries) {
+        if (!(error instanceof ConcurrentCommitError) || conflicts >= this.options.maxRetries) {
           throw error;
         }
+        await backOff(conflicts++);
         await this.refresh();
       }
     }
@@ -571,7 +577,9 @@ export class HdtDataset {
     const generation = this.manifest.generation + 1;
     const views = inputs.map(input => this.viewOf(segments[input]));
     // Segments of which all triples are deleted are left out by updates, so merged segments contain triples
-    const merged = (await this.writeSegment(generation, catHdt(views)))!;
+    // Segments contain different triples, so the merged segment contains all their live triples
+    const triples = inputs.reduce((sum, input) => sum + segments[input].triples - segments[input].deleted, 0);
+    const merged = (await this.writeSegment(generation, catHdt(views), triples))!;
     const next = [ ...segments.filter((segment, i) => !inputs.includes(i)), merged ];
     // The largest segment comes first
     next.sort((left, right) => (right.triples - right.deleted) - (left.triples - left.deleted));
@@ -581,15 +589,29 @@ export class HdtDataset {
 
   /**
    * Write an HDT file as a segment of the given generation, with an index if it is large enough.
+   * Small segments are kept in memory as well, so that they can be opened without reading them.
+   * @param generation The generation.
+   * @param chunks The bytes of the HDT file.
+   * @param known The number of triples of the file, if it is known.
    * @return The segment, or undefined if it contains no triples, in which case nothing is written.
    */
   protected async writeSegment(
     generation: number,
     chunks: AsyncIterable<Uint8Array>,
+    known?: number,
   ): Promise<IDatasetSegment | undefined> {
+    if (known === 0) {
+      return undefined;
+    }
     const file = `seg-${pad(generation)}-${token()}.hdt`;
     const path = join(this.directory, file);
-    await writeDurably(path, chunks);
+    const parts: Uint8Array[] = [];
+    const small = known !== undefined && known < this.options.indexThreshold;
+    await writeDurably(path, small ? collectChunks(chunks, parts) : chunks);
+    if (small) {
+      this.written.set(file, concatenate(parts));
+      return { file, triples: known, deletions: [], deleted: 0 };
+    }
     const document = await HdtDocument.fromFile(path, { index: false });
     try {
       const triples = document.triples.numTriples;
@@ -673,11 +695,15 @@ export class HdtDataset {
     const documents = await Promise.all(manifest.segments.map(async(segment) => {
       let document = this.documents.get(segment.file);
       if (!document) {
+        const bytes = this.written.get(segment.file);
+        this.written.delete(segment.file);
         // Indexes are loaded upfront, so that they can not be removed before they are needed
-        document = await HdtDocument.fromFile(join(this.directory, segment.file), {
-          ...this.options.document,
-          eagerIndex: Boolean(segment.index),
-        });
+        document = bytes ?
+          await HdtDocument.fromBuffer(bytes, this.options.document) :
+          await HdtDocument.fromFile(join(this.directory, segment.file), {
+            ...this.options.document,
+            eagerIndex: Boolean(segment.index),
+          });
         this.documents.set(segment.file, document);
       }
       return document;
@@ -720,6 +746,12 @@ export class HdtDataset {
    * if they are old enough.
    */
   protected async collectGarbage(): Promise<void> {
+    // Files can only be removed once they are old enough, so collecting more often does not remove more
+    const now = Date.now();
+    if (now - this.lastGarbageCollection < this.options.garbageDelay / 2) {
+      return;
+    }
+    this.lastGarbageCollection = now;
     const names = await readdir(this.directory);
     const generations = names.map(name => MANIFEST.exec(name)).filter(Boolean).map(match => Number(match![1]))
       .sort((left, right) => right - left);
@@ -739,7 +771,6 @@ export class HdtDataset {
         }
       }
     }
-    const now = Date.now();
     for (const name of names) {
       const manifest = MANIFEST.exec(name);
       const data = DATA_FILE.exec(name);
@@ -791,6 +822,37 @@ async function writeDurably(path: string, chunks: AsyncIterable<Uint8Array> | It
     throw error;
   }
   await handle.close();
+}
+
+/**
+ * Wait before retrying after a conflict, for a random time that grows with the number of attempts,
+ * so that writers that conflicted do not conflict again right away.
+ */
+function backOff(attempt: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, Math.random() * Math.min(2 ** attempt, 100)));
+}
+
+/**
+ * Pass on chunks, while also collecting them.
+ */
+async function* collectChunks(chunks: AsyncIterable<Uint8Array>, parts: Uint8Array[]): AsyncGenerator<Uint8Array> {
+  for await (const chunk of chunks) {
+    parts.push(new Uint8Array(chunk));
+    yield chunk;
+  }
+}
+
+/**
+ * Concatenate chunks of bytes.
+ */
+function concatenate(parts: Uint8Array[]): Uint8Array {
+  const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
 }
 
 /**

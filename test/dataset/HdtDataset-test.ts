@@ -220,7 +220,11 @@ describe('HdtDataset', () => {
     // Old enough files are removed
     const past = new Date(Date.now() - 120_000);
     utimesSync(join(dir, 'seg-0000000001-00aa11bb.hdt'), past, past);
+    // Garbage is collected at most every half delay
     await dataset.update({ insert: [ quad(3, 3) ]});
+    expect(readdirSync(dir)).toContain('seg-0000000001-00aa11bb.hdt');
+    (<any> dataset).lastGarbageCollection = Number.NEGATIVE_INFINITY;
+    await dataset.update({ insert: [ quad(4, 4) ]});
     expect(readdirSync(dir)).not.toContain('seg-0000000001-00aa11bb.hdt');
   });
 
@@ -230,6 +234,50 @@ describe('HdtDataset', () => {
     writeFileSync(join(dir, 'manifest-0000000002.json'), JSON.stringify({ version: 2, generation: 2, segments: []}));
     await expect(HdtDataset.open(dir)).rejects.toThrow('Unsupported dataset manifest');
   });
+
+  async function runWriters(
+    dir: string,
+    writers: number,
+    count: number,
+    isolation: string,
+    mode: string,
+  ): Promise<void> {
+    const script = join(__dirname, 'concurrentWriter.js');
+    await Promise.all(Array.from({ length: writers }, (value, id) => new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, [ script, dir, String(id), String(count), isolation, mode ], {
+        stdio: [ 'ignore', 'ignore', 'inherit' ],
+      });
+      child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Writer ${id} exited with ${code}`)));
+    })));
+  }
+
+  it.each([ 'serializable', 'snapshot' ])('keeps updates of concurrent processes with %s', async(isolation) => {
+    const dir = directory();
+    await HdtDataset.create(dir, [ quad(0, 0) ]);
+    await runWriters(dir, 4, 8, isolation, 'insert');
+    const dataset = await HdtDataset.open(dir);
+    const items = (await dataset.source.match(undefined, DF.namedNode(`${EX}item`)).toArray()).map(key);
+    for (let id = 0; id < 4; id++) {
+      for (let i = 0; i < 8; i++) {
+        expect(items).toContain(`${EX}writer${id} ${EX}item "${i}"`);
+      }
+    }
+    // Only earlier items of all writers are deleted
+    expect(items).toContain(`${EX}shared ${EX}item "7"`);
+    expect(new Set(items).size).toBe(items.length);
+    expect(dataset.segments.reduce((sum, segment) => sum + segment.triples - segment.deleted, 0))
+      .toBe((await dataset.source.match().toArray()).length);
+  }, 120_000);
+
+  it('runs serializable updates that read the dataset in multiple processes one after another', async() => {
+    const dir = directory();
+    await HdtDataset.create(dir, [ DF.quad(DF.namedNode(`${EX}counter`), DF.namedNode(`${EX}value`), DF.literal('0')) ]);
+    await runWriters(dir, 4, 5, 'serializable', 'counter');
+    const dataset = await HdtDataset.open(dir);
+    // No increment is lost
+    await expect(dataset.source.match(DF.namedNode(`${EX}counter`)).toArray()).resolves
+      .toEqual([ DF.quad(DF.namedNode(`${EX}counter`), DF.namedNode(`${EX}value`), DF.literal('20')) ]);
+  }, 120_000);
 
   it('survives writers that crash at any moment', async() => {
     const dir = directory();
