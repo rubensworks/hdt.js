@@ -506,6 +506,15 @@ HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd
 Like other HDT libraries, triple patterns produce these as separate results,
 but nodes and distinct terms only produce them once.
 
+## Development
+
+`yarn test` runs the tests in Node.js.
+`yarn test-browser` checks that the package works in browsers as it is published:
+it bundles it with webpack and vite without configuring them for it,
+and runs tests of both bundles in Chromium via [Playwright](https://playwright.dev/).
+Other browsers can be tested once they are installed, such as via
+`npx playwright install firefox webkit` and `yarn test-browser firefox webkit`.
+
 ## License
 This software is written by [Ruben Taelman](http://rubensworks.net/).
 
