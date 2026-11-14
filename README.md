@@ -407,6 +407,18 @@ and segments that they insert are kept.
 and `idle()` waits for merges in the background, and throws the error of one that failed since the previous call.
 A merge that is interrupted, for example because the process stops, is lost, and started again by a later update.
 
+#### Batching updates
+
+Every update writes and synchronizes its files and publishes a generation,
+so its cost hardly depends on how many quads it changes.
+On a Linux VM with an SSD, an update of one quad of a dataset of 100,000 quads takes about 12 ms,
+including the merges of small segments that updates cause,
+while a single update that inserts 1,000 quads and deletes 1,000 others takes about 30 ms in total.
+Streams of changes, such as the recent changes of Wikidata, are therefore best applied in batches,
+for example once a second or every 10,000 changes,
+in which only the last change of each quad is kept, since an update deletes its quads before it inserts its quads.
+Concurrent updates are not combined, but run one after another, so batching is up to the caller.
+
 #### Durability and multiple processes
 
 An update is durable once its promise resolves, even if the process or machine crashes afterwards,
