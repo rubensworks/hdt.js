@@ -10,6 +10,7 @@ import { BitmapWriter, catHdt, createIdMap, findTripleOf, LogArrayWriter, Triple
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
+import { PlainIdMap } from '../../lib/write/IdMap';
 import { serializeHdt } from '../../lib/write/serializeHdt';
 import type { IBitmapTriplesParts } from '../../lib/write/TriplesBuilder';
 import { readAsset } from '../util';
@@ -50,6 +51,8 @@ describe('catHdt', () => {
       for (const storage of storages) {
         await expect(collect(catHdt(documents, { issued, storage }))).resolves.toEqual(expected);
       }
+      // With compressed maps of ids
+      await expect(collect(catHdt(documents, { issued, memoryBudget: 0 }))).resolves.toEqual(expected);
     }
     for (const storage of storages) {
       await storage?.close();
@@ -113,8 +116,10 @@ describe('catHdt', () => {
       const expected = await collect(serializeHdt(quads, { issued }));
       const documents = await Promise.all(parts.map(async part =>
         HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
-      await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted })))
-        .resolves.toEqual(expected);
+      for (const memoryBudget of [ undefined, 0 ]) {
+        await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted, memoryBudget })))
+          .resolves.toEqual(expected);
+      }
     }
 
     it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('edits parts of %s like writing the result', async(name) => {
@@ -272,7 +277,11 @@ describe('TriplesOutput', () => {
       zEndFrom: (z: number) => (z === 0 ? 2 : 4),
     };
     const identity = Int32Array.from({ length: 10 }, (value, i) => i);
-    output.addSubjectTriples(triples, 0, 2, identity, identity, identity, 10);
+    const map = new PlainIdMap(10, 10);
+    for (let i = 1; i <= 10; i++) {
+      map.add(i, 0, i);
+    }
+    output.addSubjectTriples(triples, 0, 2, identity, map.build(0), map, 10);
     output.endSubject();
     const parts = <IBitmapTriplesParts> await output.build();
     expect(parts.numTriples).toBe(3);

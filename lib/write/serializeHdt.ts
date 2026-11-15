@@ -15,7 +15,8 @@ import type { IHdtHeaderOptions } from './writeHdt';
 export interface ISerializeHdtOptions extends IHdtHeaderOptions {
   /**
    * An approximate maximum number of bytes of memory for collecting quads.
-   * Once more are needed, the collected quads are written to a chunk, and all chunks are merged at the end.
+   * Once more are needed, the collected quads are written to a chunk, and all chunks are merged at the end,
+   * of which the maps of ids are compressed if they would take more, as `memoryBudget` of `catHdt`.
    * Defaults to half of the maximum size of the JavaScript heap, or to 1 GiB if that is unknown.
    */
   memoryBudget?: number;
@@ -118,7 +119,7 @@ async function* mergeChunks(
       const group = level.slice(i, i + factor);
       if (group.length > 1) {
         const documents = await open(group);
-        const merged = await storage.store(catHdt(documents, { storage }));
+        const merged = await storage.store(catHdt(documents, { storage, memoryBudget: budget }));
         await release(group, documents);
         chunks.push(merged);
       }
@@ -127,7 +128,7 @@ async function* mergeChunks(
   const group = [ ...chunks ];
   const documents = await open(group);
   try {
-    yield* catHdt(documents, { ...options, storage });
+    yield* catHdt(documents, { ...options, storage, memoryBudget: budget });
   } finally {
     await release(group, documents);
   }

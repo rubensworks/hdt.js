@@ -62,7 +62,7 @@ export async function mergeSegmentFiles(task: IMergeTask): Promise<IDatasetSegme
       storage = new ChunkStorageFile(task.temporaryDirectory);
     }
     const path = join(task.directory, task.output);
-    await writeDurably(path, catHdt(views, { storage }));
+    await writeDurably(path, catHdt(views, { storage, memoryBudget: task.memoryLimit }));
     const segment: IDatasetSegment = { file: task.output, triples: task.triples, deletions: [], deleted: 0 };
     if (task.triples >= task.indexThreshold) {
       const merged = await HdtDocument.fromFile(path, { index: false });

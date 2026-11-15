@@ -101,6 +101,7 @@ export interface IHdtDatasetOptions {
   /**
    * Merged segments and index files that would take more than this many bytes of memory to build
    * are built via temporary files and on disk instead, within a bounded amount of memory, which is slower.
+   * Merges also compress their maps of ids if these would take more, as `memoryBudget` of `catHdt`.
    * Defaults to half of the memory of the system.
    */
   memoryLimit?: number;
@@ -666,7 +667,8 @@ export class HdtDataset {
       undefined;
     let merged: IDatasetSegment;
     try {
-      merged = (await this.writeSegment(segmentName(generation), catHdt(views, { storage }), triples))!;
+      const merging = catHdt(views, { storage, memoryBudget: this.options.memoryLimit });
+      merged = (await this.writeSegment(segmentName(generation), merging, triples))!;
     } finally {
       await storage?.close();
     }

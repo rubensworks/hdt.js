@@ -248,7 +248,8 @@ The result is the same either way.
 Chunks are temporary files in Node.js, and are kept in memory otherwise,
 or can be stored elsewhere via `chunkStorage`.
 Merges write the parts of their result to the same storage until it is complete,
-so that the memory of the final merge does not grow with the size of the result.
+so that the memory of the final merge does not grow with the size of the result,
+and compress their maps of ids if these would exceed the budget, as described below.
 For example, 11M triples of WatDiv take 43 s and 0.9 GiB at once,
 and 58 s within a budget of 64 MiB, which also succeeds with a heap of 256 MiB.
 
@@ -268,6 +269,9 @@ Equal terms are merged, including blank nodes with the same label,
 so blank nodes of different files must have different labels to stay apart.
 The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv,
 unless a `storage` is given, such as `new ChunkStorageFile()` in Node.js, to which its parts are written meanwhile.
+Merging also maps the ids of each document to the ids of the result, with 4 or 8 bytes per term per document.
+If that would take more than the `memoryBudget` option, which defaults to 1 GiB, these maps are compressed
+into 1 to 2 bytes per term per document, which makes merging 5 to 10% slower.
 
 Quads can be deleted and inserted while merging, which is how a single HDT file can be updated:
 

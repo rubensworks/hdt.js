@@ -14,6 +14,8 @@ import type { QuadSource } from './buildHdt';
 import { addQuad, buildHdt, consumeQuads } from './buildHdt';
 import type { IChunkStorage, ITemporaryFile } from './ChunkStorage';
 import { DictionaryBuilder } from './DictionaryBuilder';
+import type { IIdMap, IIdMapBuilder } from './IdMap';
+import { CompactIdMap, PlainIdMap } from './IdMap';
 import { compareBytes, PfcCursor } from './PfcCursor';
 import { PfcWriter } from './PfcWriter';
 import { BitmapStream, LogArrayStream } from './StreamedParts';
@@ -21,11 +23,6 @@ import type { IBitmapTriplesParts } from './TriplesBuilder';
 import { TriplesBuilder } from './TriplesBuilder';
 import type { IDictionaryWriters, IHdtHeaderOptions, ISerializedTriples } from './writeHdt';
 import { writeHdt } from './writeHdt';
-
-/**
- * Maps 1-based local ids of a dictionary section of an input to ids of the merged dictionary.
- */
-export type IdMap = Int32Array | Float64Array;
 
 /**
  * The merged dictionary, and per input how its ids map to merged ids.
@@ -36,13 +33,17 @@ interface IMergedDictionary {
   numSubjects: number;
   numObjects: number;
   numPredicates: number;
-  shared: IdMap[];
-  subjects: IdMap[];
-  objects: IdMap[];
-  predicates: IdMap[];
+  shared: IIdMap[];
+  subjects: IIdMap[];
+  objects: IIdMap[];
+  /**
+   * Predicates are few, so their maps are arrays.
+   */
+  predicates: (Int32Array | Float64Array)[];
 }
 
 const TWO_POW_32 = 4_294_967_296;
+const DEFAULT_MEMORY_BUDGET = 1_073_741_824;
 // Predicates scanned per load when finding which terms are still used
 const USAGE_CHUNK = 65_536;
 const SHARED = 0;
@@ -53,6 +54,10 @@ interface ICursorEntry {
   cursor: PfcCursor;
   input: number;
   kind: number;
+  /**
+   * If the current term is used by the document.
+   */
+  used: boolean;
 }
 
 /**
@@ -74,6 +79,13 @@ export interface ICatHdtOptions extends IHdtHeaderOptions {
    * so that memory does not grow with the size of the result. By default, they are kept in memory.
    */
   storage?: IChunkStorage;
+  /**
+   * An approximate maximum number of bytes of memory for mapping the ids of the documents to the ids of the result,
+   * of which there is one per term per document.
+   * If arrays of 4 or 8 bytes per id would take more, the maps are compressed into about 1 to 2 bytes per id,
+   * which makes merging about 5 to 10% slower. Defaults to 1 GiB.
+   */
+  memoryBudget?: number;
 }
 
 /**
@@ -124,7 +136,8 @@ export async function* catHdt(
     } :
     undefined;
   try {
-    const dictionary = await mergeDictionaries(inputs, usages, create);
+    const compact = idMapBytes(inputs) > (options.memoryBudget ?? DEFAULT_MEMORY_BUDGET);
+    const dictionary = await mergeDictionaries(inputs, usages, create, compact);
     const parts = await mergeTriples(inputs, dictionary, deletions, usages, create);
     yield* writeHdt(dictionary.writers, parts, options);
   } finally {
@@ -132,6 +145,15 @@ export async function* catHdt(
       await file.remove();
     }
   }
+}
+
+/**
+ * The number of bytes of the maps of the ids of documents to merged ids, if they are arrays.
+ */
+export function idMapBytes(documents: HdtDocument[]): number {
+  const total = documents.reduce((sum, { dictionary }) =>
+    sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
+  return total * PlainIdMap.bytesPerId(total);
 }
 
 /**
@@ -337,11 +359,13 @@ async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promi
  * @param documents The documents.
  * @param usages Per document, the terms that are still used, or undefined if all are.
  * @param create Creates temporary files for the merged sections, or undefined to keep them in memory.
+ * @param compact If the maps of ids are compressed.
  */
 export async function mergeDictionaries(
   documents: HdtDocument[],
   usages: (IUsage | undefined)[],
-  create?: () => Promise<ITemporaryFile>,
+  create: (() => Promise<ITemporaryFile>) | undefined,
+  compact: boolean,
 ): Promise<IMergedDictionary> {
   const sections: PfcWriter[] = [];
   for (let section = 0; section < 4; section++) {
@@ -350,61 +374,69 @@ export async function mergeDictionaries(
   const writers = <IDictionaryWriters> sections;
   const total = documents.reduce((sum, { dictionary }) =>
     sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
-  const createMap = (length: number): IdMap => createIdMap(length, total);
-  const maps: IdMap[][] = [[], [], []];
-  const predicates: IdMap[] = [];
+  // Shared terms of a document can only become terms of one role if triples are deleted
+  const createMap = (length: number, kinds: number): IIdMapBuilder => compact ?
+    new CompactIdMap(length, kinds) :
+    new PlainIdMap(length, total);
+  const maps: IIdMapBuilder[][] = [[], [], []];
+  const predicates: (Int32Array | Float64Array)[] = [];
   const nodeEntries: ICursorEntry[] = [];
   const predicateEntries: ICursorEntry[] = [];
   for (const [ input, { dictionary }] of documents.entries()) {
     for (const [ kind, section ] of [ dictionary.shared, dictionary.subjects, dictionary.objects ].entries()) {
-      maps[kind].push(createMap(section.numStrings));
-      nodeEntries.push({ cursor: new PfcCursor(section), input, kind });
+      maps[kind].push(createMap(section.numStrings, kind === SHARED ? (usages[input] ? 3 : 1) : 2));
+      nodeEntries.push({ cursor: new PfcCursor(section), input, kind, used: true });
     }
-    predicates.push(createMap(dictionary.predicates.numStrings));
-    predicateEntries.push({ cursor: new PfcCursor(dictionary.predicates), input, kind: 0 });
+    predicates.push(createIdMap(dictionary.predicates.numStrings, total));
+    predicateEntries.push({ cursor: new PfcCursor(dictionary.predicates), input, kind: 0, used: true });
   }
 
   // A term is shared if it is a subject in any document and an object in any document.
-  // Ids of terms that are not shared are stored negatively until the number of shared terms is known.
+  // Ids of terms that are not shared count the terms of their section until the number of shared terms is known.
   let numShared = 0;
   let numSubjects = 0;
   let numObjects = 0;
   await mergeCursors(nodeEntries, (bytes, group) => {
     let subject = false;
     let object = false;
-    for (const { cursor, input, kind } of group) {
+    for (const entry of group) {
+      const { cursor, input, kind } = entry;
       const usage = usages[input];
       // Ids of shared terms are the same for subjects and objects, and others follow them
       const id = kind === SHARED ? cursor.id : documents[input].dictionary.numShared + cursor.id;
-      subject ||= kind !== OBJECTS && (!usage || usage.subjects[id] === 1);
-      object ||= kind !== SUBJECTS && (!usage || usage.objects[id] === 1);
+      const asSubject = kind !== OBJECTS && (!usage || usage.subjects[id] === 1);
+      const asObject = kind !== SUBJECTS && (!usage || usage.objects[id] === 1);
+      entry.used = asSubject || asObject;
+      subject ||= asSubject;
+      object ||= asObject;
     }
-    let id: number;
     if (!subject && !object) {
       // Only used by deleted triples
       return;
     }
+    let id: number;
+    let role: number;
     if (subject && object) {
       writers[0].add(bytes);
       id = ++numShared;
+      role = SHARED;
     } else if (subject) {
       writers[1].add(bytes);
-      id = -(++numSubjects);
+      id = ++numSubjects;
+      role = SUBJECTS;
     } else {
       writers[3].add(bytes);
-      id = -(++numObjects);
+      id = ++numObjects;
+      role = OBJECTS;
     }
-    for (const { cursor, input, kind } of group) {
-      maps[kind][input][cursor.id] = id;
-    }
-  });
-  for (const map of [ ...maps[SHARED], ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
-    for (let i = 1; i < map.length; i++) {
-      if (map[i] < 0) {
-        map[i] = numShared - map[i];
+    for (const { cursor, input, kind, used } of group) {
+      // Terms that are only used by deleted triples of a document are not mapped, as the ids of a kind must increase,
+      // while maps of subjects and objects only have one kind of terms that are not shared
+      if (used) {
+        maps[kind][input].add(cursor.id, kind === SHARED ? role : Math.min(role, 1), id);
       }
     }
-  }
+  });
 
   let numPredicates = 0;
   await mergeCursors(predicateEntries, (bytes, group) => {
@@ -418,25 +450,15 @@ export async function mergeDictionaries(
     }
   });
 
-  return {
-    writers,
-    numShared,
-    numSubjects,
-    numObjects,
-    numPredicates,
-    shared: maps[SHARED],
-    subjects: maps[SUBJECTS],
-    objects: maps[OBJECTS],
-    predicates,
-  };
+  const [ shared, subjects, objects ] = maps.map(kind => kind.map(map => map.build(numShared)));
+  return { writers, numShared, numSubjects, numObjects, numPredicates, shared, subjects, objects, predicates };
 }
 
 /**
- * Create a map of 1-based local ids to merged ids, which are smaller than the given maximum.
- * Ids that are not shared are stored as negative numbers while merging.
+ * Create an array that maps 1-based local ids to merged ids, which are smaller than the given maximum.
  */
-export function createIdMap(length: number, maximum: number): IdMap {
-  return maximum < 2_147_483_647 ? new Int32Array(length + 1) : new Float64Array(length + 1);
+export function createIdMap(length: number, maximum: number): Int32Array | Float64Array {
+  return PlainIdMap.bytesPerId(maximum) === 4 ? new Int32Array(length + 1) : new Float64Array(length + 1);
 }
 
 /**
@@ -509,9 +531,9 @@ interface ISubjectCursor {
   merged: number;
   end: number;
   /**
-   * The local ids of the subjects and their merged ids, or undefined for shared subjects.
+   * The merged ids of the subjects.
    */
-  map: IdMap;
+  map: IIdMap;
   offset: number;
   /**
    * If the merged ids must be shared, or not, or either.
@@ -628,7 +650,7 @@ function advanceSubject(cursor: ISubjectCursor, numShared: number): boolean {
     if (used && used[cursor.subject] === 0) {
       continue;
     }
-    const merged = map[cursor.subject - offset];
+    const merged = map.get(cursor.subject - offset);
     if (shared === undefined || (merged <= numShared) === shared) {
       cursor.merged = merged;
       return true;
@@ -709,9 +731,9 @@ export class TriplesOutput {
     triples: BitmapTriples,
     yFrom: number,
     yTo: number,
-    predicateMap: IdMap,
-    sharedMap: IdMap,
-    objectMap: IdMap,
+    predicateMap: Int32Array | Float64Array,
+    sharedMap: IIdMap,
+    objectMap: IIdMap,
     numShared: number,
     deleted?: TripleDeletions,
   ): void {
@@ -733,7 +755,7 @@ export class TriplesOutput {
         }
         const object = arrayZ.get(z);
         this.predicates[this.length] = predicate;
-        this.objects[this.length++] = object <= numShared ? sharedMap[object] : objectMap[object - numShared];
+        this.objects[this.length++] = object <= numShared ? sharedMap.get(object) : objectMap.get(object - numShared);
       }
     }
   }
