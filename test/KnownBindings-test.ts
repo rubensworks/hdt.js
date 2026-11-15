@@ -56,6 +56,25 @@ describe('HdtDocument lookups of terms with known ids', () => {
     }
   });
 
+  it('looks up subjects and predicates without steps', () => {
+    // Only the ids of IRIs are known without looking them up
+    const quad = quads
+      .find(({ subject, object }) => subject.termType === 'NamedNode' && object.termType === 'NamedNode')!;
+    const expected = viaSteps(quad.subject, quad.predicate, o, g);
+    const expectedUnused = viaSteps(quad.subject, quad.predicate, o, undefined, [ o ]);
+    const expectedObject = viaSteps(quad.subject, quad.predicate, quad.object);
+    viaGetBindings(quad.subject, quad.predicate, quad.object);
+    const spy = jest.spyOn(document.searcher, 'searchSteps');
+    try {
+      expect(viaGetBindings(quad.subject, quad.predicate, o, g)).toEqual(expected);
+      expect(viaGetBindings(quad.subject, quad.predicate, o, undefined, [ o ])).toEqual(expectedUnused);
+      expect(viaGetBindings(quad.subject, quad.predicate, quad.object)).toEqual(expectedObject);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('finds the same bindings with repeated, unused and graph variables', () => {
     const [ quad ] = quads;
     expect(viaGetBindings(s, p, s)).toEqual(viaSteps(s, p, s));
