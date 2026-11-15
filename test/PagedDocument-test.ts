@@ -107,10 +107,12 @@ describe('HdtDocument with bitmaps of many pages', () => {
         .toEqual(await resident.match(undefined, quad.predicate, quad.object).toArray());
     }
     await expect(document.termToIds(DF.literal('o-missing'), TripleComponentRole.object)).resolves.toEqual([]);
-    // Distinct subjects of predicates, from parts of the predicate index that are not loaded yet
+    // Distinct subjects and objects of predicates, from parts of the index that are not loaded yet
     for (let predicate = 1; predicate <= resident.dictionary.numPredicates; predicate++) {
       await expect(runSteps(document.searcher.countPredicateSubjectsSteps(predicate))).resolves
         .toBe(await runSteps(resident.searcher.countPredicateSubjectsSteps(predicate)));
+      await expect(runSteps(document.searcher.countPredicateObjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateObjectsSteps(predicate)));
     }
   }
 

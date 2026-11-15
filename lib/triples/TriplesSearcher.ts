@@ -8,6 +8,11 @@ import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
 import { createTripleIdBatch } from './TripleIdBatch';
 import type { TriplesIndex } from './TriplesIndex';
 
+// Entries of the object index that are read at once when counting distinct objects
+const OBJECT_COUNT_BATCH = 65_536;
+// Distinct objects per predicate id, for each index, which views of a document share
+const distinctObjectCounts = new WeakMap<TriplesIndex, Float64Array>();
+
 /**
  * Options for searching triples.
  */
@@ -600,6 +605,71 @@ export class TriplesSearcher {
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Count the distinct objects of a predicate, as steps.
+   * The first call counts them for all predicates in one pass over the object index,
+   * and the counts are kept for later calls.
+   * Deletions are not taken into account.
+   * @param predicate The id of a predicate.
+   * @return The count, or undefined if there is no index.
+   */
+  public* countPredicateObjectsSteps(predicate: number): Steps<number | undefined> {
+    const index = yield* this.indexSteps();
+    if (!index) {
+      return undefined;
+    }
+    let counts = distinctObjectCounts.get(index);
+    if (!counts) {
+      counts = yield* this.countObjectsPerPredicateSteps(index);
+      distinctObjectCounts.set(index, counts);
+    }
+    return counts[predicate] ?? 0;
+  }
+
+  /**
+   * Count the distinct objects of all predicates, as steps.
+   * The list of each object in the object index is sorted by predicate,
+   * so each predicate of an object starts a run of entries.
+   * @return The counts, by predicate id.
+   */
+  protected* countObjectsPerPredicateSteps(index: TriplesIndex): Steps<Float64Array> {
+    const { objectArray, objectBitmap } = index;
+    const { arrayY } = this.triples;
+    const counts = new Float64Array(index.predicateCount.length + 1);
+    const ys = new Float64Array(OBJECT_COUNT_BATCH);
+    // The predicate of the previous entry of the same object, or 0 at the start of an object
+    let previous = 0;
+    for (let from = 0; from < objectArray.length; from += OBJECT_COUNT_BATCH) {
+      const to = Math.min(objectArray.length, from + OBJECT_COUNT_BATCH);
+      const pins = new PinSet();
+      try {
+        const loadingList = objectArray.ensure(from, to, pins);
+        const loadingEnds = objectBitmap.ensureBits(from, to, pins);
+        if (loadingList ?? loadingEnds) {
+          yield Promise.all([ loadingList, loadingEnds ]).then(() => {});
+        }
+        objectArray.decode(from, to, ys, 0);
+        const loadingPredicates = arrayY.ensureIndexes(ys, 0, to - from, pins);
+        if (loadingPredicates) {
+          yield loadingPredicates;
+        }
+        for (let i = 0; i < to - from; i++) {
+          const predicate = arrayY.get(ys[i]);
+          if (predicate !== previous) {
+            counts[predicate]++;
+            previous = predicate;
+          }
+          if (objectBitmap.access(from + i)) {
+            previous = 0;
+          }
+        }
+      } finally {
+        pins.release();
+      }
+    }
+    return counts;
   }
 
   /**
