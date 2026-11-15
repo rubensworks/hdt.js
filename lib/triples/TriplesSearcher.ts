@@ -577,6 +577,32 @@ export class TriplesSearcher {
   }
 
   /**
+   * Count the distinct subjects of a predicate, which are its Y positions in the predicate index, as steps.
+   * Deletions are not taken into account.
+   * @param predicate The id of a predicate.
+   * @return The count, or undefined if there is no index.
+   */
+  public* countPredicateSubjectsSteps(predicate: number): Steps<number | undefined> {
+    const index = yield* this.indexSteps();
+    if (!index) {
+      return undefined;
+    }
+    if (predicate > index.predicateBitmap.ones) {
+      return 0;
+    }
+    const pins = new PinSet();
+    try {
+      const loading = this.ensurePredicateRange(index, predicate, pins);
+      if (loading) {
+        yield loading;
+      }
+      return this.predicateStart(index, predicate + 1) - this.predicateStart(index, predicate);
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
    * Make sure that the range of a predicate in the predicate index can be computed via `predicateStart`.
    */
   protected ensurePredicateRange(index: TriplesIndex, predicate: number, pins: PinSet): Promise<void> | undefined {

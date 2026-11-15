@@ -101,6 +101,14 @@ export class DistinctTerms {
           return triples.numTriples;
       }
     }
+    if (query.patterns.length === 1 && positions.includes(0) && pattern[0] === 0 && pattern[1] > 0 &&
+      pattern[2] === 0 && !positions.includes(2) && !this.document.deletions) {
+      // The predicate index has one entry per subject of a predicate
+      const subjects = runStepsSynchronously(this.document.searcher.countPredicateSubjectsSteps(pattern[1]));
+      if (subjects !== undefined) {
+        return subjects;
+      }
+    }
     let count = 0;
     for (const step of this.distinctIdSteps(query)) {
       count += (<number[][]> step).length;

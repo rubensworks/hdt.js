@@ -255,6 +255,7 @@ export class HdtDocument {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    indexDistinctSubjectCounts: boolean;
     unusedVariables: boolean;
   };
 
@@ -367,6 +368,9 @@ export class HdtDocument {
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
+      // Distinct subjects of a predicate are counted from the index, which deletions would make inexact
+      indexDistinctSubjectCounts: this.synchronous && !this.deletions &&
+        (this.generateIndex || Boolean(base?.sourceIndex?.index)),
       unusedVariables: true,
     };
     if (this.synchronous) {
@@ -477,6 +481,7 @@ export class HdtDocument {
       // Read an index upfront, so that all searches can be done synchronously.
       // If none exists, it is generated synchronously when needed.
       document.sourceIndex = { index: await document.readIndex() };
+      document.features.indexDistinctSubjectCounts ||= Boolean(document.sourceIndex.index);
       document.hasBlankNodes = document.containsBlankNodes();
     }
     if (options.eagerIndex) {
