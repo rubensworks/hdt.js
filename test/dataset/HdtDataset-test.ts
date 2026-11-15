@@ -8,6 +8,7 @@ import { parseDeletions, serializeDeletions } from '../../lib/dataset/DeletionFi
 import { ConcurrentCommitError, HdtDataset } from '../../lib/dataset/HdtDataset';
 import { TermConverter } from '../../lib/dictionary/TermConverter';
 import { HdtDocument } from '../../lib/HdtDocument';
+import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
 import { ASSETS, readAsset } from '../util';
 
 const DF = new DataFactory();
@@ -290,6 +291,27 @@ describe('HdtDataset', () => {
     await reference.close();
     expect(readFileSync(join(dataset.directory, segment.index!))).toEqual(Buffer.concat(index));
     expect(readdirSync(temporaryDirectory)).toEqual([]);
+  });
+
+  it('writes temporary files of merges to the directory of the dataset by default', async() => {
+    const quads = Array.from({ length: 30 }, (_, i) => quad(i, i));
+    const dataset = await HdtDataset.create(directory(), quads.slice(0, 20), { compactionRatio: 100, memoryLimit: 0 });
+    await dataset.update({ insert: quads.slice(20) });
+    const parents: string[] = [];
+    const createFile = ChunkStorageFile.prototype.createFile;
+    const spy = jest.spyOn(ChunkStorageFile.prototype, 'createFile').mockImplementation(function(this: any) {
+      parents.push(this.parent);
+      return createFile.call(this);
+    });
+    try {
+      await dataset.compact();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(parents.length).toBeGreaterThan(0);
+    expect(new Set(parents)).toEqual(new Set([ dataset.directory ]));
+    await expect(contents(dataset)).resolves.toEqual(quads.map(key).sort());
+    expect(readdirSync(dataset.directory).filter(name => name.startsWith('hdt-js-'))).toEqual([]);
   });
 
   it('removes files that kept generations do not use', async() => {

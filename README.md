@@ -443,7 +443,7 @@ Options are passed as the last argument of `create`, `import`, `open`, and `open
 | `maxSegments` | 10 | All segments are merged if there are more than this many. |
 | `indexThreshold` | 100000 | Segments of at least this many triples get an index file. |
 | `memoryLimit` | half of the memory of the system | Merges of segments whose files are larger than this write the parts of the merged segment to temporary files, and indexes that would take more memory to generate are generated on disk, which is slower but bounded in memory. |
-| `temporaryDirectory` | the one of the system | The directory of temporary files of merges. |
+| `temporaryDirectory` | the directory of the dataset | The directory of temporary files of merges, which is on the same disk as the data by default, while the directory of the system may be in memory. A merge that is interrupted, for example because the process stops, leaves a directory `hdt-js-*` there, which can be removed while no merge runs. |
 | `backgroundCompaction` | `false` | If all segments are merged in a worker thread in the background, see above. |
 | `isolation` | `serializable` | `serializable` or `snapshot`, see above, which can also be passed per update. |
 | `lockTimeout` | 60000 | The maximum time to wait for the lock, in milliseconds. |

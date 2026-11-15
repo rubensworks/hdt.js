@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { hostname, tmpdir } from 'node:os';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
@@ -105,7 +105,10 @@ export interface IHdtDatasetOptions {
    */
   memoryLimit?: number;
   /**
-   * The directory in which temporary files of merges are written. Defaults to the one of the system.
+   * The directory in which temporary files of merges are written.
+   * Defaults to the directory of the dataset, which is on the same disk as its data,
+   * while the directory of the system may be in memory.
+   * Merges that are interrupted, for example because the process stops, leave a directory `hdt-js-*` there.
    */
   temporaryDirectory?: string;
   /**
@@ -208,7 +211,7 @@ export class HdtDataset {
       maxSegments: options.maxSegments ?? 10,
       indexThreshold: options.indexThreshold ?? 100_000,
       memoryLimit: options.memoryLimit ?? totalMemory() / 2,
-      temporaryDirectory: options.temporaryDirectory ?? tmpdir(),
+      temporaryDirectory: options.temporaryDirectory ?? directory,
       keepGenerations: options.keepGenerations ?? 2,
       garbageDelay: options.garbageDelay ?? 60_000,
       isolation: options.isolation ?? 'serializable',
