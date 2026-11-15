@@ -198,10 +198,12 @@ export interface IMatchBindingsOptions {
 }
 
 /**
- * The variables of a pattern that are bound, which are its variables except the unused ones.
+ * The variables of the subject, predicate, and object of a pattern that are bound,
+ * which are all except unused ones that occur once, since the occurrences of a variable are compared.
  */
 function boundVariables(terms: RDF.Term[], unused: RDF.Variable[] | undefined): (RDF.Variable | undefined)[] {
-  return terms.map(term => term.termType === 'Variable' && !unused?.some(variable => variable.equals(term)) ?
+  return terms.map(term => term.termType === 'Variable' && !(unused?.some(variable => variable.equals(term)) &&
+    terms.filter(other => other.equals(term)).length === 1) ?
     term :
     undefined);
 }
@@ -1445,7 +1447,7 @@ export class HdtDocument {
     if (this.orderedBindings && matchesDefaultGraph(graph) &&
       !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
       // Bindings are not ordered on a variable that is not bound
-      const [ boundSubject, boundPredicate ] = boundVariables([ subject, predicate ], unused);
+      const [ boundSubject, boundPredicate ] = boundVariables([ subject, predicate, object ], unused);
       // The object index orders the triples of an object on predicate first
       if (boundSubject && !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
         return 'subject';

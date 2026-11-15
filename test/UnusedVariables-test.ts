@@ -76,6 +76,21 @@ describe('unused variables', () => {
       .toHaveLength(2);
   });
 
+  it('are bound if they occur more than once, since their occurrences are compared', async() => {
+    const person = DF.namedNode(`${EX}person00`);
+    const loop = await documentOf([ ...quads, DF.quad(person, knows, person) ]);
+    const x = DF.variable('x');
+    const options = { unusedVariables: [ x ]};
+    const expected = keys(loop.getBindings!(BF, x, knows, x, G));
+    expect(expected).toHaveLength(1);
+    expect(keys(loop.getBindings!(BF, x, knows, x, G, options))).toEqual(expected);
+    expect(keys(await loop.matchBindings(BF, x, knows, x, G, options).toArray())).toEqual(expected);
+    expect(loop.bindingsOrder(x, knows, x, G, [ x ])).toBe(loop.bindingsOrder(x, knows, x, G));
+    // No predicate is also a subject or object
+    expect(loop.getBindings!(BF, x, x, o, G, options)).toEqual([]);
+    await expect(loop.matchBindings(BF, s, x, x, G, options).toArray()).resolves.toEqual([]);
+  });
+
   it('are not bound by unions of documents', async() => {
     const union = new HdtUnion(await Promise.all([ 0, 1 ]
       .map(part => documentOf(quads.filter((quad, i) => i % 2 === part)))));
