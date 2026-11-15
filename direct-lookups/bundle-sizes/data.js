@@ -1,0 +1,72 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1794781022063,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Bundle sizes": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "43f80a64a12e5885f3587ddd386a823ea11b89f6",
+          "message": "Look up subjects and predicates without steps\n\nJoins mostly look up a subject and predicate, with or without an object.\nThese lookups went through the steps of searches, which create\ngenerators, pin sets and options for every lookup, also for documents of\nwhich all data loads synchronously.\n\nFor documents of which all data loads synchronously, without bitmaps in\npages or deletions, such lookups are now searched directly. Log arrays\nget a binary search that loads each probe synchronously, which also\nworks for arrays in pages, as of local files, which are not resident.\n\nWith Comunica over local files, in-process with both versions\nalternating per query, WatDiv 100 takes 0.947 times as long in geomean\n(3,410 ms instead of 3,542 ms in total), with F1 at 0.82, C2 at 0.85 and\nC1 at 0.88, and BSBM 10k takes 0.969 times as long (276 ms instead of\n296 ms). Results are identical.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-11-15T22:10:11Z",
+          "tree_id": "054415de7caf198917ebf973b58ff732ad4b078a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/43f80a64a12e5885f3587ddd386a823ea11b89f6"
+        },
+        "date": 1794781021770,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 168978,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 49872,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 172463,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 51689,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 169005,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 49883,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 172315,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 51608,
+            "unit": "bytes"
+          }
+        ]
+      }
+    ]
+  }
+}
