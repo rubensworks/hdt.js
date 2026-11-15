@@ -54,12 +54,15 @@ import {
   noSteps,
   runItemStepsSynchronously,
   runSteps,
+  loaded,
   runStepsSynchronously,
   valueSteps,
 } from './util/Steps';
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
+// The number of recently looked up terms per role that are recognized by reference, which is faster than by string
+const RECENT_TERMS = 8;
 // Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
 // Default cache size of local files, which are often queried repeatedly, so that their pages are not read again
@@ -308,6 +311,12 @@ export class HdtDocument {
   private sourceIndex: { index: TriplesIndex | undefined } | undefined;
 
   private readonly predicateTerms: RDF.Term[];
+  /**
+   * Recently looked up IRIs per role and their ids, as joins look up the same term objects repeatedly.
+   */
+  private readonly recentTerms: (RDF.Term | undefined)[][] = [[], [], []];
+  private readonly recentIds: number[][][] = [[], [], []];
+  private readonly recentNext = [ 0, 0, 0 ];
   private readonly subjectTermKeys: Float64Array;
   private readonly subjectTerms: RDF.Term[];
   private readonly objectTermKeys: Float64Array;
@@ -361,8 +370,10 @@ export class HdtDocument {
       unusedVariables: true,
     };
     if (this.synchronous) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => runItemStepsSynchronously(this
-        .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables));
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => this
+        .knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables) ??
+        runItemStepsSynchronously(this
+          .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
@@ -879,6 +890,73 @@ export class HdtDocument {
       repeated,
       batch => this.materializeBindingsSteps(batch, bindingsFactory, variables),
     );
+  }
+
+  /**
+   * Synchronously search bindings like `bindingsSteps`, without steps,
+   * if the ids of all terms are known without looking them up, as in most lookups of joins.
+   * @return The bindings, or undefined if a term must be looked up.
+   */
+  protected knownBindings(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term | undefined,
+    unused: RDF.Variable[] | undefined,
+  ): RDF.Bindings[] | undefined {
+    const subjects = this.knownIds(subject, TripleComponentRole.subject);
+    const predicates = this.knownIds(predicate, TripleComponentRole.predicate);
+    const objects = this.knownIds(object, TripleComponentRole.object);
+    if (subjects === null || predicates === null || objects === null) {
+      return undefined;
+    }
+    if (!matchesDefaultGraph(graph) ||
+      (graph?.termType === 'Variable' && (subject.equals(graph) || predicate.equals(graph) || object.equals(graph)))) {
+      // The default graph is not a subject, predicate, or object
+      return [];
+    }
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const bindings: RDF.Bindings[] = [];
+    for (const [ s, p, o ] of HdtDocument.idPatterns(subjects, predicates, objects)) {
+      for (const step of this.searcher.searchSteps(s, p, o, options)) {
+        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable)) {
+          bindings.push(item);
+        }
+      }
+    }
+    return bindings;
+  }
+
+  /**
+   * Convert a batch of triple ids into bindings like `materializeBindingsSteps`, of data that is loaded synchronously.
+   */
+  protected materializeBindings(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+  ): RDF.Bindings[] {
+    if (variables[0]?.equals(variables[2])) {
+      batch = this.filterEqualSubjectObject(batch);
+    }
+    const { length } = batch;
+    const ids = [ batch.subjects, batch.predicates, batch.objects ];
+    const pins = new PinSet();
+    try {
+      const terms: RDF.Term[][] = [];
+      for (let position = 0; position < 3; position++) {
+        // Terms of non-variables are not needed
+        terms.push(variables[position] ?
+          runStepsSynchronously(this.resolveTerms(ids[position], length, position, pins)) :
+            []);
+      }
+      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
+    } finally {
+      pins.release();
+    }
   }
 
   /**
@@ -1834,15 +1912,62 @@ export class HdtDocument {
     object: RDF.Term | null | undefined,
     pins: PinSet,
   ): Steps<[number, number, number][]> {
+    // Joins look up the same IRIs many times, which is faster without starting steps
+    const knownSubjects = this.knownIds(subject, TripleComponentRole.subject);
+    const knownPredicates = this.knownIds(predicate, TripleComponentRole.predicate);
+    const knownObjects = this.knownIds(object, TripleComponentRole.object);
+    if (knownSubjects !== null && knownPredicates !== null && knownObjects !== null) {
+      return HdtDocument.idPatterns(knownSubjects, knownPredicates, knownObjects);
+    }
     // Terms are looked up together, so that their data is loaded in parallel
     const ids = yield* allSteps([
       this.termToIdsSteps(subject, TripleComponentRole.subject, pins),
       this.termToIdsSteps(predicate, TripleComponentRole.predicate, pins),
       this.termToIdsSteps(object, TripleComponentRole.object, pins),
     ]);
-    const subjects = ids[0] ?? [ 0 ];
-    const predicates = ids[1] ?? [ 0 ];
-    const objects = ids[2] ?? [ 0 ];
+    return HdtDocument.idPatterns(ids[0], ids[1], ids[2]);
+  }
+
+  /**
+   * The ids of a term that are known without looking it up:
+   * undefined for a wildcard, the ids of an IRI that the dictionary cached, or null if it must be looked up.
+   */
+  protected knownIds(term: RDF.Term | null | undefined, role: TripleComponentRole): number[] | undefined | null {
+    if (!term || term.termType === 'Variable' || term.termType === 'DefaultGraph') {
+      return undefined;
+    }
+    if (term.termType !== 'NamedNode') {
+      return null;
+    }
+    const recentTerms = this.recentTerms[role];
+    for (let i = 0; i < RECENT_TERMS; i++) {
+      if (recentTerms[i] === term) {
+        return this.recentIds[role][i];
+      }
+    }
+    const id = this.dictionary.cachedId(term.value, role);
+    if (id === undefined) {
+      return null;
+    }
+    const ids = id > 0 ? [ id ] : [];
+    const slot = this.recentNext[role];
+    recentTerms[slot] = term;
+    this.recentIds[role][slot] = ids;
+    this.recentNext[role] = (slot + 1) % RECENT_TERMS;
+    return ids;
+  }
+
+  /**
+   * The patterns of ids of all combinations of the given ids, where undefined is a wildcard.
+   */
+  protected static idPatterns(
+    subjectIds: number[] | undefined,
+    predicateIds: number[] | undefined,
+    objectIds: number[] | undefined,
+  ): [number, number, number][] {
+    const subjects = subjectIds ?? [ 0 ];
+    const predicates = predicateIds ?? [ 0 ];
+    const objects = objectIds ?? [ 0 ];
     const patterns: [number, number, number][] = [];
     for (const s of subjects) {
       for (const p of predicates) {
@@ -1859,10 +1984,13 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
   ): boolean {
-    const variables = [ subject, predicate, object ]
-      .filter(term => term?.termType === 'Variable')
-      .map(term => term.value);
-    return new Set(variables).size < variables.length;
+    // Without allocating, as this is checked for every lookup
+    return HdtDocument.sameVariable(subject, predicate) || HdtDocument.sameVariable(subject, object) ||
+      HdtDocument.sameVariable(predicate, object);
+  }
+
+  protected static sameVariable(a: RDF.Term | null | undefined, b: RDF.Term | null | undefined): boolean {
+    return a?.termType === 'Variable' && b?.termType === 'Variable' && a.value === b.value;
   }
 
   protected static matchesRepeatedVariables(
