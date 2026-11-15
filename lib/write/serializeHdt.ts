@@ -96,12 +96,10 @@ async function* mergeChunks(
   options: ISerializeHdtOptions,
 ): AsyncGenerator<Uint8Array> {
   const factor = Math.max(2, options.mergeFactor ?? 20);
-  // Chunks are read once from start to end, so they need few pages in memory
-  const documentOptions = {
-    index: <const> false,
-    generateIndex: false,
-    cacheSize: Math.max(4_194_304, Math.floor(budget / (4 * factor))),
-  };
+  // Chunks are read once from start to end, so they need few pages in memory,
+  // and their bitmaps and block offsets are loaded in pages too, unless they fit in the cache
+  const cacheSize = Math.max(4_194_304, Math.floor(budget / (4 * factor)));
+  const documentOptions = { index: <const> false, generateIndex: false, cacheSize, residentSize: cacheSize };
   const open = (group: IStoredChunk[]): Promise<HdtDocument[]> =>
     Promise.all(group.map(chunk => chunk.open(documentOptions)));
   const release = async(group: IStoredChunk[], documents: HdtDocument[]): Promise<void> => {

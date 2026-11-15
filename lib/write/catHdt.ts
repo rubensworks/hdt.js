@@ -110,8 +110,8 @@ export async function* catHdt(
   documents: HdtDocument[],
   options: ICatHdtOptions = {},
 ): AsyncGenerator<Uint8Array> {
-  // All triples are read, so bitmaps are loaded completely
-  const inputs = await Promise.all(documents.map(document => document.withResidentTriples()));
+  // Triples are read in order, so bitmaps that are loaded in pages need few of them in memory
+  const inputs = [ ...documents ];
   // Triples that are deleted from views of documents are not merged either
   const deletions: (TripleDeletions | undefined)[] = documents.map(document => document.deletions);
   if (options.delete) {
@@ -301,9 +301,6 @@ function* findTripleSteps(
 }
 
 /**
- * If the triple at the given position is deleted.
- */
-/**
  * Find which terms of a document are still used by triples that are not deleted.
  */
 async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promise<IUsage> {
@@ -316,7 +313,6 @@ async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promi
   };
   const numY = arrayY.length;
   let subject = 1;
-  let yListEnd = bitmapY.nextOne(0);
   let z = 0;
   // The next deleted position, which deletions find faster than checking every position
   let nextDeleted = deleted.next(0);
@@ -324,15 +320,17 @@ async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promi
   try {
     for (let yFrom = 0; yFrom < numY; yFrom += USAGE_CHUNK) {
       const yTo = Math.min(numY, yFrom + USAGE_CHUNK);
-      const loadingY = arrayY.ensure(yFrom, yTo, pins);
-      const loadingZ = arrayZ.ensure(z, triples.zStart(yTo), pins);
-      if (loadingY ?? loadingZ) {
-        await Promise.all([ loadingY, loadingZ ]);
-      }
+      await both(bitmapY.ensureBits(yFrom, yTo, pins), bitmapZ.ensureSelect(yTo, pins));
+      const zTo = triples.zStart(yTo);
+      await Promise.all([
+        arrayY.ensure(yFrom, yTo, pins),
+        arrayZ.ensure(z, zTo, pins),
+        bitmapZ.ensureBits(z, zTo, pins),
+      ]);
       for (let y = yFrom; y < yTo; y++) {
         const predicate = arrayY.get(y);
-        const zTo = bitmapZ.nextOne(z) + 1;
-        for (; z < zTo; z++) {
+        const zEnd = bitmapZ.nextOne(z) + 1;
+        for (; z < zEnd; z++) {
           if (z === nextDeleted) {
             nextDeleted = deleted.next(z + 1);
           } else {
@@ -341,9 +339,9 @@ async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promi
             usage.objects[arrayZ.get(z)] = 1;
           }
         }
-        if (y === yListEnd) {
+        // The last list of a subject ends with a one
+        if (bitmapY.access(y)) {
           subject++;
-          yListEnd = bitmapY.nextOne(y + 1);
         }
       }
       pins.release();
@@ -605,9 +603,18 @@ export async function mergeTriples(
       }
       for (const cursor of group) {
         const { triples } = documents[cursor.input];
-        const yFrom = triples.yStart(cursor.subject);
-        const yTo = triples.yEndFrom(yFrom);
-        const loading = ensureSubject(triples, yFrom, yTo, pins);
+        const { subject } = cursor;
+        let loading: Promise<unknown> | undefined = triples.ensureYRange(subject, subject + 1, pins);
+        if (loading) {
+          await loading;
+        }
+        const yFrom = triples.yStart(subject);
+        const yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
+        loading = triples.ensureZRange(yFrom, yTo, pins);
+        if (loading) {
+          await loading;
+        }
+        loading = ensureSubject(triples, yFrom, yTo, pins);
         if (loading) {
           await loading;
         }
@@ -660,12 +667,25 @@ function advanceSubject(cursor: ISubjectCursor, numShared: number): boolean {
 }
 
 /**
- * Make sure the triples of a subject are loaded.
+ * Make sure the triples of a subject are loaded, of which the ranges of lists can be computed.
  */
 function ensureSubject(triples: BitmapTriples, yFrom: number, yTo: number, pins: PinSet): Promise<unknown> | undefined {
+  const zFrom = triples.zStart(yFrom);
+  const zTo = triples.zEnd(yTo - 1);
   const loadingY = triples.arrayY.ensure(yFrom, yTo, pins);
-  const loadingZ = triples.arrayZ.ensure(triples.zStart(yFrom), triples.zEnd(yTo - 1), pins);
-  return loadingY ?? loadingZ ? Promise.all([ loadingY, loadingZ ]) : undefined;
+  const loadingZ = triples.arrayZ.ensure(zFrom, zTo, pins);
+  // The ends of lists are found by scanning
+  const loadingBits = triples.bitmapZ.ensureBits(zFrom, zTo, pins);
+  return loadingY ?? loadingZ ?? loadingBits ? Promise.all([ loadingY, loadingZ, loadingBits ]) : undefined;
+}
+
+/**
+ * Wait for two loads, if any.
+ */
+async function both(first: Promise<void> | undefined, second: Promise<void> | undefined): Promise<void> {
+  if (first ?? second) {
+    await Promise.all([ first, second ]);
+  }
 }
 
 /**

@@ -81,6 +81,17 @@ describe('catHdt', () => {
     await expect(collect(catHdt(documents, { issued }))).resolves.toEqual(expected);
   });
 
+  it('merges documents of which the bitmaps are loaded in pages', async() => {
+    const quads = await quadsOf('synthetic');
+    const expected = await collect(serializeHdt(quads, { issued }));
+    const documents = await Promise.all([ 0, 1, 2 ].map(async(part) => {
+      const hdt = await collect(serializeHdt(quads.filter((quad, i) => i % 3 === part), { issued }));
+      return HdtDocument.fromBlob(new Blob([ hdt ]), { residentSize: 0, pageSize: 64, cacheSize: 8_192 });
+    }));
+    expect(documents.every(document => document.triples.paged)).toBe(true);
+    await expect(collect(catHdt(documents, { issued }))).resolves.toEqual(expected);
+  });
+
   it('rejects corrupt dictionary blocks', async() => {
     const document = await HdtDocument.fromBuffer(readAsset('writer.hdt'));
     const { text } = document.dictionary.objects;
@@ -121,6 +132,19 @@ describe('catHdt', () => {
           .resolves.toEqual(expected);
       }
     }
+
+    it('edits documents of which the bitmaps are loaded in pages', async() => {
+      const quads = await quadsOf('synthetic');
+      const deleted = quads.filter((quad, i) => i % 4 === 0);
+      const removed = new Set(deleted.map(key));
+      const expected = await collect(serializeHdt(quads.filter(quad => !removed.has(key(quad))), { issued }));
+      const documents = await Promise.all([ 0, 1, 2 ].map(async(part) => {
+        const hdt = await collect(serializeHdt(quads.filter((quad, i) => i % 3 === part), { issued }));
+        return HdtDocument.fromBlob(new Blob([ hdt ]), { residentSize: 0, pageSize: 64, cacheSize: 8_192 });
+      }));
+      expect(documents.every(document => document.triples.paged)).toBe(true);
+      await expect(collect(catHdt(documents, { issued, delete: deleted }))).resolves.toEqual(expected);
+    });
 
     it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('edits parts of %s like writing the result', async(name) => {
       const quads = await quadsOf(name);

@@ -120,6 +120,7 @@ describe('HdtDocument with bitmaps of many pages', () => {
     const loaded = await document.withResidentTriples();
     expect(loaded.triples.paged).toBe(false);
     await expect(search(loaded, 0, 0, 0, 100_000)).resolves.toEqual(await search(resident, 0, 0, 0, 100_000));
+    await expect(loaded.withResidentTriples()).resolves.toBe(loaded);
   }, 60_000);
 
   it('produces the same results with paged bitmaps and a generated index', async() => {

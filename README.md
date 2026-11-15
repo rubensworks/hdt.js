@@ -265,6 +265,8 @@ await pipeline(Readable.from(catHdt(documents)), createWriteStream('merged.hdt')
 ```
 
 Documents can come from any source, such as files, Blobs, or HTTP, and are read once from start to end.
+Bitmaps that are loaded in pages, which are those larger than the `residentSize` option of documents,
+are also read in pages while merging, so opening documents with a small `residentSize` bounds their memory.
 Equal terms are merged, including blank nodes with the same label,
 so blank nodes of different files must have different labels to stay apart.
 The merged file is kept in memory until it is written, which for example takes 0.3 GiB for 11M triples of WatDiv,
