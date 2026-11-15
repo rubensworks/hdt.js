@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794764255859,
+  "lastUpdate": 1794765817561,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "eca5f38b6c0daa21fc8d81a5bd45d8b58e0c84ca",
+          "message": "Count distinct objects of predicates in one pass over the object index\n\nSubject counts alone mislead planners such as Comunica: a lookup by\nsubject then has a known fanout, while a lookup by object is assumed to\ngive one result, so plans start following objects that actually give\nmany results. On WatDiv 100, that made C1 6.6 times slower.\n\nThe lists of the object index are sorted by predicate, so one pass over\nit counts the distinct objects of every predicate, with memory for one\ncount per predicate. That pass takes about 25 ns per triple (240 ms for\nWatDiv 100, 90 ms for BSBM 10k), once per index, after which counts are\nfree. The counts are exact for ids, like the scan they replace, and\ndocuments declare them with the indexDistinctObjectCounts feature under\nthe same conditions as subject counts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-11-15T18:02:09Z",
+          "tree_id": "ab7e713272f02559720609e0ab3548b432076310",
+          "url": "https://github.com/rubensworks/hdt.js/commit/eca5f38b6c0daa21fc8d81a5bd45d8b58e0c84ca"
+        },
+        "date": 1794765816969,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 938,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1079.3,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 210.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 66.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 115.9,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.5,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.236,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.727,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 28.577,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 25.096,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 13.685,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.3,
             "unit": "ms"
           }
         ]
