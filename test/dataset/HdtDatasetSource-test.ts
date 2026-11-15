@@ -37,7 +37,8 @@ describe('HdtDatasetSource', () => {
   });
 
   it('produces the current generation', async() => {
-    expect(source.features).toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false });
+    expect(source.features)
+      .toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, unusedVariables: true });
     expect(source.hasBlankNodes).toBeUndefined();
     await expect(source.match().toArray()).resolves.toHaveLength(50);
     expect(subjects(await source.matchBindings(BF, s, p1, o, G).toArray())).toHaveLength(50);

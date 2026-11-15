@@ -44,7 +44,8 @@ describe('HdtDocument as RDF/JS source', () => {
 
   it('has features', () => {
     expect(document.synchronous).toBe(true);
-    expect(document.features).toEqual({ quotedTripleFiltering: true, indexNodes: true, indexDistinctTerms: true });
+    expect(document.features)
+      .toEqual({ quotedTripleFiltering: true, indexNodes: true, indexDistinctTerms: true, unusedVariables: true });
     expect(blobDocument.synchronous).toBe(false);
     expect(blobDocument.features.indexDistinctTerms).toBe(false);
     expect(blobDocument.getBindings).toBeUndefined();
