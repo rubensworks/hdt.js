@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794746553898,
+  "lastUpdate": 1794750313757,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -63,6 +63,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 50409,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "3b76c15b7bbfc9eb44fb039a2be2c4fd707ccef3",
+          "message": "Bind unused variables that occur more than once in a pattern\n\nThe equality checks for a variable that is both the subject and predicate,\nor both the predicate and object, of a pattern only ran on bound variables.\nSo if such a variable was passed as unused, ?x ?x ?o matched every triple.\nA variable that occurs more than once is now bound anyway,\nsince its occurrences must be compared.\nComunica only passes variables that occur once in the whole query,\nso this only affected other callers.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-11-15T13:42:07Z",
+          "tree_id": "93da320fc3ac121e1bc46544e555a4fa6e7761fb",
+          "url": "https://github.com/rubensworks/hdt.js/commit/3b76c15b7bbfc9eb44fb039a2be2c4fd707ccef3"
+        },
+        "date": 1794750313454,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163971,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48788,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167556,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50497,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163998,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48798,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167407,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50419,
             "unit": "bytes"
           }
         ]
