@@ -515,6 +515,25 @@ HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd
 Like other HDT libraries, triple patterns produce these as separate results,
 but nodes and distinct terms only produce them once.
 
+### What JavaScript lacks
+
+hdt.js is slower than hdt-cpp where JavaScript lacks the following, as measured on WatDiv, BSBM and WDBench:
+
+- **Memory-mapped files.** JavaScript cannot map a file into memory, so hdt.js copies the pages it reads into
+  its own cache, next to the copy in the cache of the operating system.
+  Mapping files via a native addon made lookups up to 8 times faster once they touched more of WDBench than fits
+  in that cache, with a third of the private memory.
+- **Fast comparison of bytes.** Typed arrays have no native comparison like C's `memcmp` or `strcmp`,
+  which compare 16 to 32 bytes per instruction with SIMD.
+  `Buffer.compare` of Node.js is native, but calling it per comparison is 1.5 to 3 times slower than comparing
+  bytes in JavaScript, and it does not return where the bytes differ.
+  SIMD in JavaScript was abandoned for WebAssembly, which only works on its own memory.
+  Even over one contiguous copy of the dictionary, finding the id of a string takes 2 to 4 times as long as in hdt-cpp.
+- **Bit counting and 64-bit integers.** JavaScript has no instruction to count the ones of a word,
+  which bitmaps need for rank and select, and no 64-bit integers other than the slow `BigInt`.
+  Bitmaps are counted in WebAssembly when opening files, which is 4 times faster than in JavaScript,
+  and positions beyond 2^32 need floating-point arithmetic instead of bit operations.
+
 ## Development
 
 `yarn test` runs the tests in Node.js.
