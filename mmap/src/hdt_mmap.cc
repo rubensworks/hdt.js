@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -18,18 +19,41 @@
 
 namespace {
 
+struct Mapping;
+
+// The mappings of a Node.js environment, such as of a worker thread, that are not released yet
+struct Mappings {
+  std::unordered_set<Mapping *> live;
+};
+
 struct Mapping {
   void *base;
   size_t length;
   v8::Global<v8::ArrayBuffer> buffer;
+  Mappings *owner;
 };
+
+void Release(Mapping *mapping) {
+  mapping->buffer.Reset();
+  munmap(mapping->base, mapping->length);
+  delete mapping;
+}
 
 // The mapping is released once its ArrayBuffer is garbage collected, and thereby all views of it
 void Unmap(const v8::WeakCallbackInfo<Mapping> &info) {
   Mapping *mapping = info.GetParameter();
-  mapping->buffer.Reset();
-  munmap(mapping->base, mapping->length);
-  delete mapping;
+  mapping->owner->live.erase(mapping);
+  Release(mapping);
+}
+
+// Weak callbacks do not run when an environment stops, such as when a worker is terminated,
+// so its remaining mappings are released then, once no JavaScript can use them anymore
+void Cleanup(void *data) {
+  Mappings *mappings = static_cast<Mappings *>(data);
+  for (Mapping *mapping : mappings->live) {
+    Release(mapping);
+  }
+  delete mappings;
 }
 
 void Throw(v8::Isolate *isolate, const std::string &message, bool type = false) {
@@ -101,7 +125,9 @@ void Map(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(isolate, store);
   // Detaching, such as by transferring it to a worker, would let the mapping be released while in use
   buffer->SetDetachKey(v8::Object::New(isolate));
-  Mapping *mapping = new Mapping{ base, length, v8::Global<v8::ArrayBuffer>(isolate, buffer) };
+  Mappings *mappings = static_cast<Mappings *>(args.Data().As<v8::External>()->Value());
+  Mapping *mapping = new Mapping{ base, length, v8::Global<v8::ArrayBuffer>(isolate, buffer), mappings };
+  mappings->live.insert(mapping);
   mapping->buffer.SetWeak(mapping, Unmap, v8::WeakCallbackType::kParameter);
   args.GetReturnValue().Set(buffer);
 #endif
@@ -152,6 +178,11 @@ void Advise(const v8::FunctionCallbackInfo<v8::Value> &args) {
 }  // namespace
 
 NODE_MODULE_INIT() {
-  NODE_SET_METHOD(exports, "map", Map);
+  v8::Isolate *isolate = context->GetIsolate();
+  Mappings *mappings = new Mappings();
+  node::AddEnvironmentCleanupHook(isolate, Cleanup, mappings);
+  v8::Local<v8::Function> map =
+      v8::FunctionTemplate::New(isolate, Map, v8::External::New(isolate, mappings))->GetFunction(context).ToLocalChecked();
+  exports->Set(context, v8::String::NewFromUtf8Literal(isolate, "map"), map).Check();
   NODE_SET_METHOD(exports, "advise", Advise);
 }

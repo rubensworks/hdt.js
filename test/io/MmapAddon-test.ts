@@ -1,6 +1,7 @@
-import { closeSync, mkdtempSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { ByteSourceMapped, loadMmapAddon } from '../../lib/io/ByteSourceMapped';
 import { ASSETS, readExpected } from '../util';
@@ -26,6 +27,29 @@ describe('hdt-js-mmap', () => {
       closeSync(descriptor);
     }
   }
+
+  // The mappings of the process are only listed on Linux
+  (existsSync('/proc/self/maps') ? it : it.skip)('releases the mappings of workers that stop', async() => {
+    writeFileSync(join(directory, 'worker.bin'), new Uint8Array(65_536).fill(1));
+    // The mappings list resolved paths
+    const path = realpathSync(join(directory, 'worker.bin'));
+    const mappings = (): number => readFileSync('/proc/self/maps', 'utf8').split('\n')
+      .filter(line => line.includes(path)).length;
+    const worker = new Worker(`
+      const { closeSync, openSync } = require('node:fs');
+      const { parentPort, workerData } = require('node:worker_threads');
+      const descriptor = openSync(workerData.path, 'r');
+      globalThis.mapping = require(workerData.addon).map(descriptor, 16);
+      closeSync(descriptor);
+      parentPort.postMessage(new Uint8Array(globalThis.mapping)[0]);
+      // Runs until it is terminated
+      parentPort.on('message', () => {});
+    `, { eval: true, workerData: { addon: join(__dirname, '..', '..', 'mmap'), path }});
+    await expect(new Promise(resolve => worker.once('message', resolve))).resolves.toBe(1);
+    expect(mappings()).toBeGreaterThan(0);
+    await worker.terminate();
+    expect(mappings()).toBe(0);
+  });
 
   it.each([ 0, 1, 4_095, 4_096, 4_097, 65_536 ])('maps files of %d bytes followed by zeros', (size) => {
     const data = new Uint8Array(size).map((_, i) => (i % 251) + 1);
