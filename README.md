@@ -524,6 +524,12 @@ and runs tests of both bundles in Chromium via [Playwright](https://playwright.d
 Other browsers can be tested once they are installed, such as via
 `npx playwright install firefox webkit` and `yarn test-browser firefox webkit`.
 
+CI tracks performance and bundle sizes, which are stored per branch on the `gh-pages` branch,
+with alerts on regressions, and compared with their base commit in a comment on pull requests.
+`node perf/scale.js measure` times writing, merging, indexing, opening, searching, and updating
+a generated dataset of a million triples, after `yarn run build`.
+`node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
+
 ## License
 This software is written by [Ruben Taelman](http://rubensworks.net/).
 

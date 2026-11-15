@@ -116,3 +116,183 @@ jobs:
         # CodSpeed requires a token for private repositories
         if: env.CODSPEED_TOKEN == ''
         run: node perf/benchmark.js
+
+  bundle-sizes:
+    name: Bundle sizes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          path: head
+      - name: Check out the base commit of the pull request
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+        working-directory: head
+      - name: Measure bundle sizes
+        run: node head/test/browser/sizes.js measure head > bundle-sizes.json
+      - name: Install dependencies of the base commit
+        if: github.event_name == 'pull_request'
+        run: yarn install --frozen-lockfile
+        working-directory: base
+      - name: Measure bundle sizes of the base commit
+        # The script of the pull request is used, as the base commit may not have it yet
+        if: github.event_name == 'pull_request'
+        run: node head/test/browser/sizes.js measure base > bundle-sizes-base.json
+      - name: Compare with the base commit
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          node head/test/browser/sizes.js compare bundle-sizes.json bundle-sizes-base.json "$HEAD_SHA" "$BASE_SHA" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/gh-pages/$BASE_REF/bundle-sizes" > comparison.md
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the pull request
+        # Pull requests from forks have a read-only token
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: head/.github/scripts/sticky-comment.sh bundle-size-comparison comparison.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-sizes
+          path: bundle-sizes*.json
+
+  performance:
+    name: Performance
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          path: head
+      - name: Check out the base commit of the pull request
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: Install dependencies and build
+        run: yarn install --frozen-lockfile
+        working-directory: head
+      - name: Install dependencies and build the base commit
+        if: github.event_name == 'pull_request'
+        run: yarn install --frozen-lockfile
+        working-directory: base
+      - name: Run benchmarks
+        # Twice, alternating with the base commit of pull requests, of which the best runs are compared,
+        # as shared CI machines vary between runs. The script of the pull request also measures the base commit.
+        run: |
+          for run in 1 2; do
+            node head/perf/scale.js measure head > performance-$run.json
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              node head/perf/scale.js measure base > performance-base-$run.json
+            fi
+          done
+          node head/perf/scale.js min performance-1.json performance-2.json > performance.json
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            node head/perf/scale.js min performance-base-1.json performance-base-2.json > performance-base.json
+          fi
+      - name: Compare with the base commit
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          node head/perf/scale.js compare performance.json performance-base.json "$HEAD_SHA" "$BASE_SHA" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/gh-pages/$BASE_REF/performance" > comparison.md
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Comment on the pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: head/.github/scripts/sticky-comment.sh performance-comparison comparison.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: performance
+          path: performance*.json
+
+  store-results:
+    name: Store results
+    # Results of pull requests are compared with their base commit instead
+    if: github.event_name != 'pull_request'
+    needs:
+      - bundle-sizes
+      - performance
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Results are pushed to the gh-pages branch by one run at a time
+    concurrency:
+      group: store-results
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-sizes
+      - uses: actions/download-artifact@v8
+        with:
+          name: performance
+      - name: Create the branch of stored results if it does not exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ensure-results-branch.sh
+      - name: Store bundle sizes
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Bundle sizes
+          tool: customSmallerIsBetter
+          output-file-path: bundle-sizes.json
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          # Bundle sizes are deterministic, so any increase above this threshold is real
+          alert-threshold: '102%'
+          comment-on-alert: true
+          alert-comment-cc-users: '@rubensworks'
+          summary-always: true
+          gh-repository: github.com/${{ github.repository }}
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: ${{ github.ref_name }}/bundle-sizes
+      - name: Clean up the clone of stored results
+        run: rm -rf ./benchmark-data-repository
+      - name: Store performance
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Performance
+          tool: customSmallerIsBetter
+          output-file-path: performance.json
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          auto-push: true
+          # Shared CI machines vary between runs, so only large regressions are alerted
+          alert-threshold: '150%'
+          comment-on-alert: true
+          alert-comment-cc-users: '@rubensworks'
+          summary-always: true
+          gh-repository: github.com/${{ github.repository }}
+          gh-pages-branch: gh-pages
+          benchmark-data-dir-path: ${{ github.ref_name }}/performance
