@@ -1,0 +1,92 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1794731816260,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Performance": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "fa8fa325b3b19a58cf62b2694b54da009ab2a748",
+          "message": "Track performance and bundle sizes in CI\n\nLike Comunica, CI now keeps a history of performance and bundle sizes\nwith github-action-benchmark, which alerts on regressions, and compares\npull requests with their base commit in a comment. CodSpeed, the only\nperformance check so far, needs a token for private repositories, and\nits simulated benchmarks of the test files keep no history.\n\n- perf/scale.ts times writing, merging, indexing, opening, searching and\n  updating a generated dataset of a million triples, in about 15 s.\n  Shared machines vary between runs (by up to 25% here), so CI takes the\n  best of 2 runs, and alerts above 150%.\n- test/browser/sizes.js bundles the packed package with webpack and vite,\n  importing everything, or only HdtDocument, and measures the minified\n  and gzipped sizes: 164-167 kB and 49-50 kB. Both imports are equally\n  large, since bundlers can not leave out parts of a CommonJS package.\n  Sizes are deterministic, so CI alerts above 102%.\n- Pull requests measure their base commit with these scripts in the same\n  job, and update one comment per comparison.\n- Results are stored per branch on the gh-pages branch of this\n  repository, which CI creates if needed, by one job, so that two jobs\n  do not push at the same time.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-11-15T08:34:02Z",
+          "tree_id": "18d8faf72428788ff377111ea4cd9b57c5460e52",
+          "url": "https://github.com/rubensworks/hdt.js/commit/fa8fa325b3b19a58cf62b2694b54da009ab2a748"
+        },
+        "date": 1794731815991,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1641.7,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1921.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 390.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 121.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 164.6,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 13.562,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.572,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 55.063,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 48.281,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 25.13,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.8,
+            "unit": "ms"
+          }
+        ]
+      }
+    ]
+  }
+}
