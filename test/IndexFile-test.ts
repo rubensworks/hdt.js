@@ -111,6 +111,18 @@ describe('Index files of local HDT files', () => {
     await document.close();
   });
 
+  it('generates indexes on disk when opening, if they would not fit in the memory limit of the process', async() => {
+    // As in a container with a memory limit
+    const constrainedMemory = jest.spyOn(process, 'constrainedMemory').mockReturnValue(1);
+    try {
+      const document = await HdtDocument.fromFile(path, { indexMemoryBudget: 100 });
+      expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+      await document.close();
+    } finally {
+      constrainedMemory.mockRestore();
+    }
+  });
+
   it('does not generate indexes on disk if they fit in memory, or may not be written', async() => {
     const optionsList = [{}, { writeIndex: false, indexMemoryLimit: 0 }, { generateIndex: false, indexMemoryLimit: 0 }];
     for (const options of optionsList) {

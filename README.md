@@ -156,7 +156,8 @@ If it can not be written, such as in a read-only directory, the generated index 
 and `close` waits until it is. This can be disabled with `writeIndex: false`.
 
 Generating an index in memory needs about the size of the index and more, see [Limitations](#limitations).
-If that would take more than `indexMemoryLimit` (default half of the memory of the system),
+If that would take more than `indexMemoryLimit` (default half of the memory available to the process,
+which is that of the system, or the memory limit of a container if lower),
 `fromFile` instead generates the index on disk when opening, in bounded memory, writes it to `<file>.index.v1-1`,
 and reads it from there, as hdt-cpp's `mapIndexedHDT` does. If it can not be written, it is generated in memory.
 `document.generateIndexFile(path, { memoryBudget })` does the same explicitly, for any document in Node.js.
@@ -310,7 +311,7 @@ All methods to open HDT files accept the following options:
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
 `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given,
-`indexMemoryLimit` (default half of the memory of the system), beyond which an index is generated on disk when opening,
+`indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function and `headers`.
@@ -451,7 +452,7 @@ Options are passed as the last argument of `create`, `import`, `open`, and `open
 | `compactionRatio` | 0.1 | All segments are merged once the changes since the largest segment exceed this ratio of it. |
 | `maxSegments` | 10 | All segments are merged if there are more than this many. |
 | `indexThreshold` | 100000 | Segments of at least this many triples get an index file. |
-| `memoryLimit` | half of the memory of the system | Merges of segments whose files are larger than this write the parts of the merged segment to temporary files, and indexes that would take more memory to generate are generated on disk, which is slower but bounded in memory. |
+| `memoryLimit` | half of the memory available to the process, which respects memory limits of containers | Merges of segments whose files are larger than this write the parts of the merged segment to temporary files, and indexes that would take more memory to generate are generated on disk, which is slower but bounded in memory. |
 | `temporaryDirectory` | the directory of the dataset | The directory of temporary files of merges, which is on the same disk as the data by default, while the directory of the system may be in memory. A merge that is interrupted, for example because the process stops, leaves a directory `hdt-js-*` there, which can be removed while no merge runs. |
 | `backgroundCompaction` | `false` | If all segments are merged in a worker thread in the background, see above. |
 | `isolation` | `serializable` | `serializable` or `snapshot`, see above, which can also be passed per update. |
