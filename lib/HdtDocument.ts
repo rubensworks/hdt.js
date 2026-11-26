@@ -163,7 +163,8 @@ export interface IHdtFileOptions extends IHdtDocumentOptions {
   writeIndex?: boolean;
   /**
    * If generating an index in memory would take more than this many bytes, it is generated on disk instead,
-   * when opening, if it can be written. Defaults to half of the memory of the system.
+   * when opening, if it can be written. Defaults to half of the memory available to the process,
+   * which respects memory limits of containers.
    */
   indexMemoryLimit?: number;
   /**
