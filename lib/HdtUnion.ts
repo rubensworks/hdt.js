@@ -154,7 +154,8 @@ export class HdtUnion {
     const ordered = documents
       .map(document => document.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, unused));
     const [ first ] = ordered;
-    if (first && ordered.every(steps => steps && steps.order === first.order)) {
+    // Orders of ids of different documents can not be merged
+    if (first && ordered.every(steps => steps && steps.order === first.order && !steps.idOrder)) {
       const all = <IOrderedBindingsSteps[]> ordered;
       const merge = new KeyedStepsMerge(all);
       return new KeyedStepsIterator(merge.steps(), first.order, all.every(steps => steps.search) ? merge : undefined);

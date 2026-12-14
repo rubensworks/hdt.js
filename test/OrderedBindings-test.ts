@@ -4,7 +4,8 @@ import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
 import { HdtDocument } from '../lib/HdtDocument';
 import { HdtUnion } from '../lib/HdtUnion';
-import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
+import type { ISubjectGroup, ISubjectRun, KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
+import { SubjectOrderedSearch } from '../lib/SubjectOrderedSearch';
 import { compareTerms } from '../lib/util/compareTerms';
 import { serializeHdt } from '../lib/write/serializeHdt';
 import { ASSETS, BF } from './util';
@@ -391,5 +392,177 @@ describe('ordered bindings', () => {
     await read(iterator, 3);
     iterator.destroy();
     expect(iterator.done).toBe(true);
+  });
+});
+
+describe('bindings in the order of ids', () => {
+  let data: Uint8Array<ArrayBuffer>;
+  let parts: Uint8Array<ArrayBuffer>[];
+  let plain: HdtDocument;
+  let document: HdtDocument;
+
+  beforeAll(async() => {
+    const quads = createQuads();
+    parts = await createParts(quads);
+    data = await createHdt(quads);
+    plain = await HdtDocument.fromBuffer(data, { orderedBindings: false });
+    document = await HdtDocument.fromBuffer(data, { orderedBindings: 'ids', batchSize: 7 });
+  });
+
+  function expectIdOrdered(bindings: RDF.Bindings[], comparator: (left: RDF.Term, right: RDF.Term) => number): void {
+    for (let i = 1; i < bindings.length; i++) {
+      expect(comparator(term(bindings[i - 1], s), term(bindings[i], s))).toBeLessThanOrEqual(0);
+    }
+  }
+
+  const patterns: [string, RDF.Term, RDF.Term][] = [
+    [ '?s ?p ?o', p, o ],
+    [ '?s <p1> ?o', predicates[0], o ],
+    [ '?s <p2> "x"', predicates[1], DF.literal('x') ],
+    [ '?s <p4> <popular>', predicates[3], DF.namedNode(`${EX}popular`) ],
+    [ '?s <p1> ?s', predicates[0], s ],
+  ];
+
+  it.each(patterns)('produces %s in the order of subject ids, with their comparator', async(_, predicate, object) => {
+    const iterator = <KeyedStepsIterator> document.matchBindings(BF, s, predicate, object, G);
+    expect(iterator.resultOrder).toEqual([ 'subject' ]);
+    expect(iterator.termComparator).toBe(document.getIdOrder().comparator);
+    const bindings = await iterator.toArray();
+    expectIdOrdered(bindings, document.getIdOrder().comparator);
+    expect(sorted(bindings)).toEqual(sorted(await plain.matchBindings(BF, s, predicate, object, G).toArray()));
+  });
+
+  it.each(patterns)('skips ahead in %s', async(_, predicate, object) => {
+    const { comparator } = document.getIdOrder();
+    const all = await document.matchBindings(BF, s, predicate, object, G).toArray();
+    const targets = [
+      ...all.filter((__, i) => i % 5 === 0).map(bindings => term(bindings, s)),
+      // Objects that are not subjects, and terms that are not in the document
+      DF.literal('y', 'en'),
+      DF.namedNode(`${EX}obj`),
+      DF.namedNode(`${EX}zzz`),
+    ];
+    for (const target of targets) {
+      for (const before of [ 0, 2, Math.floor(all.length / 2) ]) {
+        const iterator = <KeyedStepsIterator> document.matchBindings(BF, s, predicate, object, G);
+        const first = await read(iterator, before);
+        iterator.seekTo!('subject', target);
+        iterator.seekTo!('subject', target);
+        const rest = await iterator.toArray();
+        expectIdOrdered([ ...first, ...rest ], comparator);
+        const expected = all.slice(first.length).filter(bindings => comparator(term(bindings, s), target) >= 0);
+        expect(sorted(rest.filter(bindings => comparator(term(bindings, s), target) >= 0)))
+          .toEqual(sorted(expected));
+      }
+    }
+  });
+
+  it('skips ahead repeatedly, also to subjects without bindings', async() => {
+    const { comparator } = document.getIdOrder();
+    const all = await document.matchBindings(BF, s, predicates[1], DF.literal('x'), G).toArray();
+    const targets = [ ...shared, ...subjectsOnly ].sort(comparator);
+    const iterator = <KeyedStepsIterator> document.matchBindings(BF, s, predicates[1], DF.literal('x'), G);
+    const produced: RDF.Bindings[] = [];
+    for (const target of targets) {
+      iterator.seekTo!('subject', target);
+      produced.push(...await read(iterator, 1));
+    }
+    expectIdOrdered(produced, comparator);
+    expect(sorted(produced)).toEqual(sorted(all));
+  });
+
+  it('skips ahead within the batches of several runs', () => {
+    const runIds = [[ 1, 2, 3, 4, 5, 6, 7, 8 ], [ 10, 11 ]];
+    const runs: ISubjectRun[] = runIds.map(() => ({
+      group: <ISubjectGroup> {},
+      predicate: 0,
+      object: 0,
+      memo: { positions: new Map() },
+      sizer: { size: 2 },
+    }));
+    const search = new SubjectOrderedSearch(
+      // eslint-disable-next-line require-yield
+      function* () {
+        return runs;
+      },
+      function* (run, from) {
+        const ids = runIds[runs.indexOf(run)].filter(id => id >= from);
+        yield { items: ids.map(id => () => BF.bindings([[ s, DF.namedNode(`${id}`) ]])), keys: [], ids };
+      },
+      () => {
+        throw new Error('Not needed in the order of ids');
+      },
+      100,
+      2,
+      key => Number(key.value),
+    );
+    const steps = search.steps();
+    const ids: number[] = [];
+    let step = steps.next();
+    ids.push(...(<{ ids: number[] }> step.value).ids);
+    search.seek(DF.namedNode('5'));
+    for (step = steps.next(); !step.done; step = steps.next()) {
+      ids.push(...(<{ ids: number[] }> step.value).ids);
+    }
+    expect(ids).toEqual([ 1, 2, 5, 6, 7, 8, 10, 11 ]);
+    expect(runs[0].sizer.size).toBe(2);
+  });
+
+  it('skips ahead to earlier targets without effect', async() => {
+    const all = await document.matchBindings(BF, s, predicates[0], o, G).toArray();
+    const iterator = <KeyedStepsIterator> document.matchBindings(BF, s, predicates[0], o, G);
+    iterator.seekTo!('subject', term(all.at(-1)!, s));
+    iterator.seekTo!('subject', term(all[0], s));
+    iterator.seekTo!('object', term(all[0], s));
+    const rest = await iterator.toArray();
+    expect(rest.map(bindings => bindingsString(bindings))).toContain(bindingsString(all.at(-1)!));
+    expect(rest.length).toBeLessThan(all.length);
+    iterator.seekTo!('subject', term(all[0], s));
+    expect(iterator.read()).toBeNull();
+  });
+
+  it('orders terms on their ids, with terms that are not in the document last', () => {
+    const { comparator, idOf } = document.getIdOrder();
+    const unknown = [ DF.namedNode(`${EX}zzz`), DF.namedNode(`${EX}aaa`) ];
+    expect(idOf(shared[0])).toBeLessThan(idOf(subjectsOnly[0]));
+    expect(idOf(subjectsOnly[0])).toBeLessThan(idOf(DF.namedNode(`${EX}popular`)));
+    expect(idOf(DF.namedNode(`${EX}popular`))).toBeLessThan(Number.POSITIVE_INFINITY);
+    expect(idOf(unknown[0])).toBe(Number.POSITIVE_INFINITY);
+    expect(comparator(shared[0], shared[0])).toBe(0);
+    expect(comparator(shared[0], subjectsOnly[0])).toBe(-1);
+    expect(comparator(unknown[0], shared[0])).toBe(1);
+    expect(comparator(unknown[0], unknown[1])).toBeGreaterThan(0);
+    expect(comparator(unknown[0], DF.namedNode(`${EX}zzz`))).toBe(0);
+  });
+
+  it('shares the order with views of the document', () => {
+    expect(document.withDeletions(undefined).getIdOrder()).toBe(document.getIdOrder());
+  });
+
+  it('orders unions of one matching document on its ids, and of several on terms or not at all', async() => {
+    const documents = await Promise.all(parts.map(part => HdtDocument.fromBuffer(part, { orderedBindings: 'ids' })));
+    const union = new HdtUnion(documents);
+    const several = <KeyedStepsIterator> union.matchBindings(BF, s, predicates[0], o, G);
+    expect(several.termComparator).toBeUndefined();
+    expect(sorted(await several.toArray()))
+      .toEqual(sorted(await plain.matchBindings(BF, s, predicates[0], o, G).toArray()));
+    const single = new HdtUnion([ documents[0] ]);
+    expect((<KeyedStepsIterator> single.matchBindings(BF, s, predicates[0], o, G)).termComparator)
+      .toBe(documents[0].getIdOrder().comparator);
+  });
+
+  it('orders asynchronous documents on terms', async() => {
+    const blob = await HdtDocument.fromBlob(new Blob([ data ]), { orderedBindings: 'ids' });
+    const iterator = <KeyedStepsIterator> blob.matchBindings(BF, s, predicates[0], o, G);
+    expect(iterator.resultOrder).toEqual([ 'subject' ]);
+    expect(iterator.termComparator).toBeUndefined();
+    expectOrdered(await iterator.toArray(), s);
+  });
+
+  it('keeps bindings of a subject in the term order of predicates', async() => {
+    const iterator = <KeyedStepsIterator> document.matchBindings(BF, shared[0], p, o, G);
+    expect(iterator.resultOrder).toEqual([ 'predicate' ]);
+    expect(iterator.termComparator).toBeUndefined();
+    expectOrdered(await iterator.toArray(), p);
   });
 });

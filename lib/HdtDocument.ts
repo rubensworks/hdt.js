@@ -24,6 +24,7 @@ import { readCrc } from './structure/PagedBitmap';
 import type { IRankDirectoryEntry } from './structure/RankDirectory';
 import { parseRankDirectory, serializeRankDirectory } from './structure/RankDirectory';
 import type {
+  IIdOrder,
   IKeyedBatch,
   IOrderedBindingsSteps,
   ISubjectGroup,
@@ -47,6 +48,7 @@ import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
+import { compareTerms } from './util/compareTerms';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -143,8 +145,11 @@ export interface IHdtDocumentOptions {
    * which lets query engines such as Comunica merge-join them.
    * Defaults to true for documents of which all data can be read synchronously,
    * since merge joins over other documents wait for data each time they skip ahead.
+   * With `'ids'`, bindings with a variable subject are instead ordered on the ids of their subjects,
+   * which streams declare with a `termComparator`, so that only Comunica's merge joins of the same document use it.
+   * This only applies to synchronous documents.
    */
-  orderedBindings?: boolean;
+  orderedBindings?: boolean | 'ids';
 }
 
 /**
@@ -233,7 +238,7 @@ interface IHdtDocumentArgs {
   residentSize: number;
   batchSize: number;
   synchronous: boolean;
-  orderedBindings: boolean;
+  orderedBindings: boolean | 'ids';
 }
 
 export class HdtDocument {
@@ -302,8 +307,12 @@ export class HdtDocument {
   private readonly pageSize: number;
   private readonly residentSize: number;
   private readonly batchSize: number;
-  private readonly orderedBindings: boolean;
+  private readonly orderedBindings: boolean | 'ids';
   private subjectGroups: ISubjectGroup[] | undefined;
+  /**
+   * The order of subject ids, if bindings are ordered on them.
+   */
+  private idOrder: IIdOrder | undefined;
   private indexPromise: Promise<TriplesIndex | undefined> | undefined;
   // Storing an index that was generated, which resolves to whether it succeeded
   private indexStoring: Promise<boolean> | undefined;
@@ -360,7 +369,7 @@ export class HdtDocument {
     this.pageSize = args.pageSize;
     this.residentSize = args.residentSize;
     this.batchSize = args.batchSize;
-    this.orderedBindings = args.orderedBindings;
+    this.orderedBindings = args.orderedBindings === 'ids' && !args.synchronous ? true : args.orderedBindings;
     this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
@@ -1495,7 +1504,7 @@ export class HdtDocument {
     const unused = options?.unusedVariables;
     const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, unused);
     if (ordered) {
-      return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
+      return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search, ordered.idOrder);
     }
     return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, unused));
   }
@@ -1516,7 +1525,8 @@ export class HdtDocument {
       case 'subject': {
         const search = this
           .subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph, unused);
-        return { steps: search.steps(), order: 'subject', search };
+        const idOrder = this.orderedBindings === 'ids' ? this.getIdOrder() : undefined;
+        return { steps: search.steps(), order: 'subject', search, ...idOrder && { idOrder }};
       }
       case 'predicate': {
         const steps = this
@@ -1612,13 +1622,62 @@ export class HdtDocument {
     const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const idOrder = this.orderedBindings === 'ids' ? this.getIdOrder() : undefined;
     return new SubjectOrderedSearch(
       () => this.subjectRunsSteps(predicate, object),
       (run, from) => this.subjectRunSteps(run, from, bindingsFactory, variables, graphVariable, options),
       (group, target, pins) => this.subjectLowerBoundSteps(group, target, pins),
       this.batchSize,
       INITIAL_BATCH_SIZE,
+      idOrder?.idOf,
     );
+  }
+
+  /**
+   * The order of ids of subjects and objects, which is shared by views of this document.
+   * Subjects and objects of the shared section have the same ids, and are first,
+   * followed by the other subjects, and then the other objects, so that a term has a single id in it.
+   * Terms that are not in the dictionary come last, in the term order.
+   */
+  public getIdOrder(): IIdOrder {
+    if (this.base) {
+      return this.base.getIdOrder();
+    }
+    if (!this.idOrder) {
+      const keyIds = new WeakMap<RDF.Term, number>();
+      const { numShared, numSubjects } = this.dictionary;
+      const idOf = (term: RDF.Term): number => {
+        let id = keyIds.get(term);
+        if (id === undefined) {
+          const pins = new PinSet();
+          try {
+            const subjects = runStepsSynchronously(this.termToIdsSteps(term, TripleComponentRole.subject, pins));
+            if (subjects && subjects.length > 0) {
+              id = subjects[0];
+            } else {
+              const objects = runStepsSynchronously(this.termToIdsSteps(term, TripleComponentRole.object, pins));
+              // Shared terms are subjects, so these are object-only ids
+              const object = objects?.[0];
+              id = object === undefined ? Number.POSITIVE_INFINITY : numSubjects + object - numShared;
+            }
+          } finally {
+            pins.release();
+          }
+          keyIds.set(term, id);
+        }
+        return id;
+      };
+      const comparator = (left: RDF.Term, right: RDF.Term): number => {
+        const leftId = idOf(left);
+        const rightId = idOf(right);
+        if (leftId !== rightId) {
+          return leftId < rightId ? -1 : 1;
+        }
+        return leftId === Number.POSITIVE_INFINITY ? compareTerms(left, right) : 0;
+      };
+      this.idOrder = { comparator, idOf, keyIds };
+    }
+    return this.idOrder;
   }
 
   /**
@@ -1629,7 +1688,7 @@ export class HdtDocument {
     try {
       const [ patterns, groups ] = yield* allSteps<[number, number, number][] | ISubjectGroup[]>([
         this.toIdPatternsSteps(undefined, predicate, object, pins),
-        this.subjectGroupsSteps(pins),
+        this.orderedBindings === 'ids' ? valueSteps(this.allSubjectsGroups()) : this.subjectGroupsSteps(pins),
       ]);
       const runs: ISubjectRun[] = [];
       for (const [ , p, o ] of <[number, number, number][]> patterns) {
@@ -1643,6 +1702,18 @@ export class HdtDocument {
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * A single group of all subjects, for bindings in the order of ids.
+   */
+  protected allSubjectsGroups(): ISubjectGroup[] {
+    return [{
+      termType: 'NamedNode',
+      section: this.dictionary.shared,
+      offset: 0,
+      ranges: [[ 1, this.dictionary.numSubjects + 1 ]],
+    }];
   }
 
   /**
@@ -1694,7 +1765,7 @@ export class HdtDocument {
   ): KeyedSteps {
     const steps = this.subjectRangesSteps(run, from, bindingsFactory, variables, graphVariable, options);
     // The strings of literals do not sort as their terms, so they are sorted entirely
-    return run.group.termType === 'Literal' ? steps : termOrderSteps(steps);
+    return run.group.termType === 'Literal' || this.orderedBindings === 'ids' ? steps : termOrderSteps(steps);
   }
 
   /**
