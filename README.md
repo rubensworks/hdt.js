@@ -138,7 +138,9 @@ All triples are in the default graph.
 const { count, exact } = await document.countTriples(null, DF.namedNode('http://example.org/p'), null);
 ```
 
-If `exact` is false, `count` is an estimate.
+Counts are exact, except for patterns with a repeated variable, such as `?x <p> ?x`,
+and for patterns of which the subject is a wildcard but the predicate or object is not, in documents without an index.
+Then `exact` is false, and `count` is an upper bound.
 
 ### Indexes
 
