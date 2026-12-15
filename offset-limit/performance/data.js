@@ -1,0 +1,92 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1797314676152,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Performance": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f36a3f0908f20949b6383dc29cf11a221131421e",
+          "message": "Accept offsets and limits in matchBindings\n\nComunica can now pass the OFFSET and LIMIT of a query of a single\npattern to RDF/JS sources that declare the offsetLimit feature.\nDocuments skip to the offset in their indexes, as searchTriples already\ndoes, instead of producing every skipped binding.\n\nThrough Comunica on WatDiv 100 (11M triples), median of 31 runs:\n- SELECT * { ?s ?p ?o } OFFSET 5000000 LIMIT 10: 7113 ms -> 2.0 ms\n- ?s friendOf ?o OFFSET 1000000 LIMIT 10: 1153 ms -> 4.2 ms\n- ?s a Role0 OFFSET 20000 LIMIT 10: 18 ms -> 1.1 ms\n- SELECT * { ?s ?p ?o } LIMIT 10: 1.3-1.5 ms -> 1.1 ms\n\nPaging through seven patterns, including a projection and ?x friendOf ?x,\nin pages of 7919 gives every binding exactly once.\n\nSliced bindings come in the order of the triple indexes, not in the\norder of orderedBindings, so the ordered and known-bindings paths are\nskipped for them. Patterns with only a predicate still skip per subject,\nand repeated variables and deletions count through the skipped triples.\nA union of several documents does not declare the feature, because it\nwould have to count its offset over all of them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-15T06:03:05Z",
+          "tree_id": "9a0f2ae52d5111b74db138545a1542d01dafa011",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f36a3f0908f20949b6383dc29cf11a221131421e"
+        },
+        "date": 1797314675790,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1643.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 2047.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 420.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 125.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 161.8,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 13.934,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.258,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 58.412,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 50.99,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 25.264,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      }
+    ]
+  }
+}
