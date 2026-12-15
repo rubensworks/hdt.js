@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import { HdtDataset } from '../lib/dataset/HdtDataset';
+import type { DeferredIterator } from '../lib/dataset/HdtDatasetSource';
 import { HdtDatasetSource } from '../lib/dataset/HdtDatasetSource';
 import { TermConverter } from '../lib/dictionary/TermConverter';
 import type { IMatchBindingsOptions } from '../lib/HdtDocument';
@@ -172,6 +173,17 @@ describe('offsets and limits of bindings', () => {
     expect(keys(await source.matchBindings(BF, s, knows, o, G, { offset: 5, limit: 2 }).toArray()))
       .toEqual(all.slice(5, 7));
     expect(keys(source.getBindings!(BF, s, knows, o, G, { offset: 5, limit: 2 }))).toEqual(all.slice(5, 7));
+
+    // While a newer generation loads, no order is predicted for sliced bindings
+    const stale = jest.spyOn(reader, 'isStale').mockReturnValue(true);
+    const refresh = jest.spyOn(reader, 'refresh').mockResolvedValue(false);
+    for (const options of [{ offset: 5, limit: 2 }, { limit: 2 }]) {
+      const iterator = <DeferredIterator<RDF.Bindings>> source.matchBindings(BF, s, knows, o, G, options);
+      expect(iterator.resultOrder).toBeUndefined();
+      expect(keys(await iterator.toArray())).toEqual(slice(all, options));
+    }
+    stale.mockRestore();
+    refresh.mockRestore();
     await reader.close();
     await writer.close();
   });
