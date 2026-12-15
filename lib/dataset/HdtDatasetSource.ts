@@ -88,9 +88,11 @@ export class HdtDatasetSource {
     if (!this.dataset.isStale()) {
       return this.dataset.source.matchBindings(bindingsFactory, subject, predicate, object, graph, options);
     }
-    // Segments order the bindings of a pattern the same way, so the order is known before they are loaded
-    const order = this.dataset.source.documents[0]
-      ?.bindingsOrder(subject, predicate, object, graph, options?.unusedVariables);
+    // Segments order the bindings of a pattern the same way, so the order is known before they are loaded,
+    // except with an offset or limit, which are applied to bindings that are not ordered
+    const order = options?.offset !== undefined || options?.limit !== undefined ?
+      undefined :
+      this.dataset.source.documents[0]?.bindingsOrder(subject, predicate, object, graph, options?.unusedVariables);
     return new DeferredIterator(
       this.newest().then(source => source.matchBindings(bindingsFactory, subject, predicate, object, graph, options)),
       order,

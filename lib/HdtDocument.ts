@@ -198,6 +198,22 @@ export interface IMatchBindingsOptions {
    * which are matched as wildcards without binding them, so that their terms are not decoded.
    */
   unusedVariables?: RDF.Variable[];
+  /**
+   * Number of matching bindings to skip, such as for the OFFSET of a query of a single pattern.
+   * Bindings with an offset or limit are not ordered.
+   */
+  offset?: number;
+  /**
+   * Maximum number of bindings to produce, such as for the LIMIT of a query of a single pattern.
+   */
+  limit?: number;
+}
+
+/**
+ * If the given options skip or limit bindings.
+ */
+function sliced(options: IMatchBindingsOptions | undefined): boolean {
+  return options?.offset !== undefined || options?.limit !== undefined;
 }
 
 /**
@@ -258,6 +274,7 @@ export class HdtDocument {
     indexDistinctSubjectCounts: boolean;
     indexDistinctObjectCounts: boolean;
     unusedVariables: boolean;
+    offsetLimit: boolean;
   };
 
   /**
@@ -376,12 +393,15 @@ export class HdtDocument {
       indexDistinctSubjectCounts: indexedCounts,
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
+      offsetLimit: true,
     };
     if (this.synchronous) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => this
-        .knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables) ??
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
+        (sliced(options) ?
+          undefined :
+          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables)) ??
         runItemStepsSynchronously(this
-          .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables));
+          .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
@@ -985,6 +1005,7 @@ export class HdtDocument {
     object: RDF.Term,
     graph: RDF.Term | undefined,
     unused?: RDF.Variable[],
+    options: ISearchTriplesOptions = {},
   ): ItemSteps<RDF.Bindings> {
     if (!matchesDefaultGraph(graph) ||
       (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
@@ -997,7 +1018,7 @@ export class HdtDocument {
       subject,
       predicate,
       object,
-      {},
+      { offset: options.offset, limit: options.limit },
       HdtDocument.hasRepeatedVariables(subject, predicate, object),
       batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable),
     );
@@ -1493,11 +1514,14 @@ export class HdtDocument {
     options?: IMatchBindingsOptions,
   ): AsyncIterator<RDF.Bindings> {
     const unused = options?.unusedVariables;
-    const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, unused);
+    // Offsets and limits are applied in the order of the index, which can skip over triples without reading them
+    const ordered = sliced(options) ?
+      undefined :
+      this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, unused);
     if (ordered) {
       return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
     }
-    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, unused));
+    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, unused, options));
   }
 
   /**

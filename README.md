@@ -130,6 +130,14 @@ and bindings of patterns with a bound subject and variable predicate in the term
 This lets Comunica merge-join them, such as the patterns of a star-shaped query,
 and the bindings of subjects can skip ahead to a given subject.
 
+Comunica can pass the `OFFSET` and `LIMIT` of a query of a single pattern to documents,
+such as `SELECT * { ?s ?p ?o } OFFSET 1000000 LIMIT 10`, as the `offset` and `limit` options of `matchBindings`.
+Documents then skip to the offset in their indexes instead of producing the skipped bindings,
+except that patterns with only a bound predicate skip per subject,
+and that patterns with a repeated variable, such as `?x <p> ?x`, and documents with deleted triples
+read the skipped triples.
+Bindings with an offset or limit are not ordered.
+
 All triples are in the default graph.
 
 ### Counting triples
