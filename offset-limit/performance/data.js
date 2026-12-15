@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797314676152,
+  "lastUpdate": 1797316287298,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "ba200539d03e5032659e3621435d7a44b823a3cd",
+          "message": "Test sliced bindings of datasets that are stale\n\nThe branch of datasets that predicts no order for sliced bindings was\nonly covered when a test happened to find its dataset stale, which\ndepends on the timing of directory changes. CI did not, and failed on\nbranch coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-15T06:30:00Z",
+          "tree_id": "60236ee0f63e9e2f91bb11a953c119ef3315192d",
+          "url": "https://github.com/rubensworks/hdt.js/commit/ba200539d03e5032659e3621435d7a44b823a3cd"
+        },
+        "date": 1797316286952,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1497.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1789.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 379.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 113.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 158.8,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 9.445,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.568,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 51.627,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 44.903,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 23.186,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.5,
             "unit": "ms"
           }
         ]
