@@ -72,8 +72,11 @@ describe('HdtUnion', () => {
       expect(count.exact).toBe(wholeCount.exact);
       expect(count.exact ? count.count : wholeCount.count).toBe(wholeCount.count);
       await expect(union.countQuads(subject, predicate, object, G)).resolves.toBe(count.count);
+      await expect(union.countQuadsCardinality(subject, predicate, object, G)).resolves
+        .toEqual({ type: count.exact ? 'exact' : 'estimate', value: count.count });
     }
     await expect(union.countQuads(s, p, o, DF.namedNode(`${EX}g`))).resolves.toBe(0);
+    await expect(union.countQuadsCardinality(s, s, o)).resolves.toMatchObject({ type: 'estimate' });
     await expect(union.match(s, p, o, DF.namedNode(`${EX}g`)).toArray()).resolves.toEqual([]);
   });
 

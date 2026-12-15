@@ -140,6 +140,11 @@ const { count, exact } = await document.countTriples(null, DF.namedNode('http://
 
 If `exact` is false, `count` is an estimate.
 
+`countQuadsCardinality` gives the same count as a cardinality, such as `{ type: 'estimate', value: 12 }`,
+which Comunica uses to tell exact counts from estimates.
+Comunica answers `COUNT(*)` queries from exact counts without producing the bindings,
+and takes the plain counts of `countQuads` to be exact.
+
 ### Indexes
 
 Patterns of which the subject is a wildcard, but the predicate or object is not, require an additional index.

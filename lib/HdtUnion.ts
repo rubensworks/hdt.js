@@ -180,7 +180,8 @@ export class HdtUnion {
   }
 
   /**
-   * Count the quads matching the given pattern, which is an estimate for some patterns.
+   * Count the quads matching the given pattern, which is an upper bound for some patterns,
+   * as `countTriples` says.
    * Variables and undefined terms are wildcards.
    */
   public async countQuads(
@@ -189,9 +190,26 @@ export class HdtUnion {
     object?: RDF.Term,
     graph?: RDF.Term,
   ): Promise<number> {
+    return (await this.countQuadsCardinality(subject, predicate, object, graph)).value;
+  }
+
+  /**
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate,
+   * which Comunica uses instead of `countQuads`.
+   * Variables and undefined terms are wildcards.
+   */
+  public async countQuadsCardinality(
+    subject?: RDF.Term,
+    predicate?: RDF.Term,
+    object?: RDF.Term,
+    graph?: RDF.Term,
+  ): Promise<RDF.QueryResultCardinality> {
     const counts = await Promise.all(this.candidates(subject, predicate, object)
-      .map(document => document.countQuads(subject, predicate, object, graph)));
-    return counts.reduce((sum, count) => sum + count, 0);
+      .map(document => document.countQuadsCardinality(subject, predicate, object, graph)));
+    return {
+      type: counts.every(count => count.type === 'exact') ? 'exact' : 'estimate',
+      value: counts.reduce((sum, count) => sum + count.value, 0),
+    };
   }
 
   /**

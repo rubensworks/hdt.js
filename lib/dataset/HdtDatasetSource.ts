@@ -99,7 +99,8 @@ export class HdtDatasetSource {
   }
 
   /**
-   * Count the quads matching the given pattern, which is an estimate for some patterns.
+   * Count the quads matching the given pattern, which is an upper bound for some patterns,
+   * as `countTriples` says.
    */
   public async countQuads(
     subject?: RDF.Term,
@@ -108,6 +109,19 @@ export class HdtDatasetSource {
     graph?: RDF.Term,
   ): Promise<number> {
     return (await this.newest()).countQuads(subject, predicate, object, graph);
+  }
+
+  /**
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate,
+   * which Comunica uses instead of `countQuads`.
+   */
+  public async countQuadsCardinality(
+    subject?: RDF.Term,
+    predicate?: RDF.Term,
+    object?: RDF.Term,
+    graph?: RDF.Term,
+  ): Promise<RDF.QueryResultCardinality> {
+    return (await this.newest()).countQuadsCardinality(subject, predicate, object, graph);
   }
 
   /**

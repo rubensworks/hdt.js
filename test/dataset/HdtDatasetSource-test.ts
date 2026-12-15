@@ -44,6 +44,7 @@ describe('HdtDatasetSource', () => {
     expect(source.getBindings!(BF, s, p1, o, G)).toHaveLength(50);
     expect(source.countDistinctTerms!([ 'subject' ])).toBe(50);
     await expect(source.countQuads(undefined, p1)).resolves.toBe(50);
+    await expect(source.countQuadsCardinality(undefined, p1)).resolves.toEqual({ type: 'exact', value: 50 });
     await expect(source.countTriples(undefined, p1)).resolves.toEqual({ count: 50, exact: true });
   });
 
