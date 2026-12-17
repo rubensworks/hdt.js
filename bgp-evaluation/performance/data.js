@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797508581189,
+  "lastUpdate": 1797511947420,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "2d5c6fa47c9c176a49e3394c2b585bb51b721f2f",
+          "message": "Plan basic graph patterns while their first pattern is scanned\n\nOver HTTP, planning took about 72 of the 177 round trips of the first\ninstances of the WatDiv 100 templates (50 ms round trips, 100 Mbit/s),\nand the first pattern only waited for it, even though its choice only\ndepends on the counts of the patterns. Now:\n\n- The counts and the statistics (distinct subjects, object samples) are\n  read in parallel. Once the counts are known, the first pattern is\n  scanned until its first bindings while the statistics still load, and\n  the rest of the plan is made once both are known. Patterns without\n  triples, or a first pattern without bindings, stop the statistics.\n- Counts of a predicate and a constant object stop searching the\n  predicates of the object's triples once the count is known within 25%,\n  which is enough for planning. For L2, the 4,266 triples of `likes\n  Product0` among its 18,129 triples took 5 round trips and 2.9 MB to\n  count exactly, and about 2 round trips within the tolerance.\n  Semi-joins read up to 25% more subjects per batch to compensate.\n- Semi-joins that the plan likely needs, given the estimated bindings of\n  the stage before, are read in the background, so that they overlap\n  with the stages before them. A stage waits for them only once it\n  needs the subjects, and their errors surface only then.\n- `matchBgp` starts evaluating right away, until its first solutions,\n  since Comunica waits for `countBgp` before reading bindings, which\n  otherwise left nothing to overlap with.\n\nhdt.js directly, first instance of each WatDiv 100 template, at 50 ms\nand 100 Mbit/s: geomean 740 -> 715 ms, round trips 177 -> 167.\nThe parts contribute separately: overlap only 721 ms, everything but the\ntolerance 718 ms, everything but background semi-joins 722 ms.\n\nComunica cold over HTTP, at 50 ms and 100 Mbit/s, geomean of all\ninstances:\n\n  WatDiv 100:   878 -> 859 ms (F1 0.76 -> 0.66 s, C1 2.04 -> 1.92 s,\n                C2 1.82 -> 1.71 s, L2 0.99 -> 0.92 s)\n  BSBM 10k:     889 -> 873 ms (Q07 1.31 -> 1.03 s)\n  WatDiv 1000: 2714 -> 2649 ms (L2 1.87 -> 1.56 s, S5 1.02 -> 0.91 s,\n                C3 7.00 -> 7.26 s)\n\nBytes stay the same (97, 98 and 697 MB), requests within 0.3%.\nWithout starting `matchBgp` early, Comunica gained nearly nothing\n(876, 894 and 2683 ms). Locally, timings are within noise, both via\nComunica and for hdt.js directly.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T12:50:49Z",
+          "tree_id": "e513c302a9e9931f9f1450396f6fb76682b5756e",
+          "url": "https://github.com/rubensworks/hdt.js/commit/2d5c6fa47c9c176a49e3394c2b585bb51b721f2f"
+        },
+        "date": 1797511947097,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1840.5,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1976,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 384,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 137.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 166.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 13.389,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.752,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 57.845,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 52.738,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 24.685,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.9,
             "unit": "ms"
           }
         ]
