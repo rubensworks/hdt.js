@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797484316382,
+  "lastUpdate": 1797485374268,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 5.4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "dcdc47dc727caed75a8ce1f62d29ebb709d110fb",
+          "message": "Check that the dictionary keys of a ranks file were made for the file, and test ranks files of version 2\n\nThe sampled dictionary keys of a ranks file are only valid for the exact\nHDT file they were made from. Before, a lookup only checked that a key is\na prefix of the first string of its block, which catches most stale\nfiles but not all of them, for example a file with the same dictionary\nlayout and other terms. Ranks files now store the size of the HDT file\nand the CRC of its start up to the end of its header, and the keys are\nonly used if both match. Opening already reads that part of the file, so\nthe check costs no extra read.\n\nAlso:\n- serializeRanks takes a sampleSpan option, so that tests can make keys\n  for small files.\n- loadSubjectSteps no longer starts a floating read of the Z values of\n  the whole subject after its Z range is known. The search requests the\n  Z values it needs right after, and a failure of the floating read was\n  dropped silently.\n- Tests for PrefetchingByteSource, ranks files of version 2, sampled\n  keys in PfcSection, and documents opened over HTTP with ranks files,\n  including a differential mode. Coverage stays at 100%.\n- The README describes what ranks files contain. For WatDiv (10.9M\n  triples), opening over HTTP takes 2 round trips instead of 10, and at\n  50 ms latency and 100 Mbit/s, opening plus one triple pattern takes\n  0.4 to 0.8 s instead of 0.9 to 2 s (medians per pattern shape).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T05:27:57Z",
+          "tree_id": "b1474543d0e926ca1701ddb8e2995252e1a5c4a4",
+          "url": "https://github.com/rubensworks/hdt.js/commit/dcdc47dc727caed75a8ce1f62d29ebb709d110fb"
+        },
+        "date": 1797485374001,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1307.3,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1516.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 296.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 92.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 168.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.681,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.058,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 44.665,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 44.774,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 20.032,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.2,
             "unit": "ms"
           }
         ]
