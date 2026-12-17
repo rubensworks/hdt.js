@@ -128,6 +128,8 @@ and each next pattern is joined by looking up the bound terms of a batch of solu
 so that over HTTP, the parts of the file that a batch needs are read together.
 A pattern with a constant predicate and object, of which the subject is bound, can instead be semi-joined:
 its subjects are read once via the index, which over HTTP takes fewer round trips than looking up each subject.
+Over HTTP, the first pattern is scanned while the statistics of the others are read,
+and semi-joins that the plan likely needs are read in the background.
 Solutions contain duplicates, as in SPARQL without `DISTINCT`.
 Variables that occur once and are not projected are counted instead of enumerated.
 A variable can not be both a predicate and a subject or object.
@@ -149,6 +151,8 @@ Documents also implement Comunica's extended RDF/JS source interface,
 which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
 Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
 evaluated and estimated by the document, as `queryBgp` does.
+The evaluation of `matchBgp` starts right away, until its first solutions,
+since an engine may wait for the estimate of `countBgp` before reading them.
 Distinct terms and blank node detection are only available for documents of which all data can be read synchronously,
 which is the case for buffers, and for files with `syncReads`.
 

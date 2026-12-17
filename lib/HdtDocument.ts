@@ -1429,6 +1429,7 @@ export class HdtDocument {
    * Evaluate a basic graph pattern, as an RDF/JS source extension for query engines such as Comunica.
    * Produces the terms of the projected variables per solution, or undefined if the patterns are not supported,
    * which is the case for patterns of named graphs and for variables that are both predicates and subjects or objects.
+   * Evaluation starts right away, until the first solutions, since engines may wait for `countBgp` before reading.
    * @param patterns Quad patterns, of which variables are RDF/JS variables.
    * @param projection Variables to produce.
    */
@@ -1437,7 +1438,7 @@ export class HdtDocument {
     projection: RDF.Variable[],
   ): AsyncIterator<(RDF.Term | undefined)[]> | undefined {
     const triples = HdtDocument.toBgpPatterns(patterns);
-    return triples && this.queryBgp(triples, projection);
+    return triples && new StepsIterator(new BgpEvaluator(this).evaluateSteps(triples, projection), true);
   }
 
   /**

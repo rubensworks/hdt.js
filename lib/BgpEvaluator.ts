@@ -9,7 +9,7 @@ import { PagedBitmap } from './structure/PagedBitmap';
 import type { ITripleIdBatch } from './triples/TripleIdBatch';
 import type { TriplesIndex } from './triples/TriplesIndex';
 import type { ItemSteps, Steps } from './util/Steps';
-import { allSteps, valueSteps } from './util/Steps';
+import { allSteps, runSteps, valueSteps } from './util/Steps';
 
 // Triples of a predicate that are read to estimate its number of distinct objects
 const SAMPLE_SIZE = 256;
@@ -19,6 +19,8 @@ const SEMI_JOIN_FACTOR = 4;
 // Round trips that lookups of subjects take, and that semi-joins take at most
 const LOOKUP_ROUNDS = 4;
 const SEMI_JOIN_ROUNDS = 2;
+// Relative error that planning allows in counts of a predicate and an object
+const COUNT_TOLERANCE = 0.25;
 
 /**
  * Options for evaluating basic graph patterns.
@@ -39,8 +41,8 @@ export interface IBgpOptions {
    */
   subjectPrefetch?: number;
   /**
-   * If triples of constant objects are counted per predicate when planning, instead of bounded by all their triples.
-   * Defaults to true.
+   * If triples of constant objects are counted per predicate when planning, within 25%,
+   * instead of bounded by all their triples. Defaults to true.
    */
   exactObjectCounts?: boolean;
   /**
@@ -105,9 +107,28 @@ interface IStage {
   outputs: number[];
   // Per position: position earlier in the pattern with the same new variable, or -1
   repeats: number[];
+  // Estimated bindings after this stage
+  estimate: number;
   stats: IBgpStageStats;
   // Per predicate and object, the subjects of a pattern that is semi-joined instead of looked up
   subjects?: Map<string, Set<number>>;
+  // Subjects that are read in the background, since the plan likely needs them
+  speculated?: Promise<Map<string, Set<number>>>;
+}
+
+// Planning that is done while the first pattern is scanned
+interface IPlanning {
+  patterns: IPattern[];
+  dangling: boolean[];
+  first?: IStage;
+  scan?: RowSteps;
+  // The first step of the scan that is not a load
+  head?: IteratorResult<IRows | Promise<void>, void>;
+  stages?: IStage[];
+  // If the patterns certainly have no solutions
+  empty: boolean;
+  // If the statistics of the patterns are known
+  estimated: boolean;
 }
 
 interface ILookup {
@@ -150,21 +171,78 @@ export class BgpEvaluator {
    * Variables that are not in the patterns are undefined.
    */
   public* evaluateSteps(patterns: BgpPattern[], projection: RDF.Variable[]): ItemSteps<(RDF.Term | undefined)[]> {
-    const { prepared, names, dangling } = yield* this.prepareAllSteps(patterns, projection);
+    const { prepared, names, dangling, shared } = yield* this.prepareAllSteps(patterns, projection);
     if (prepared.length === 0) {
       yield [ Array.from<undefined>({ length: projection.length }) ];
       return;
     }
-    const stages = this.plan(prepared, dangling);
-    let steps = this.scanSteps(stages[0]);
-    for (const stage of stages.slice(1)) {
-      steps = this.joinSteps(stage, steps);
-    }
+    const planning: IPlanning = { patterns: prepared, dangling, empty: false, estimated: false };
     try {
-      yield* this.decodeSteps(steps, projection.map(variable => names.get(variable.value) ?? -1));
+      // The first pattern only depends on the counts, so it is scanned while the other statistics load
+      yield* allSteps([
+        this.countAndScanSteps(planning),
+        untilSteps(this.estimateAndPlanSteps(planning, shared), () => planning.empty),
+      ]);
+      planning.stages ??= this.plan(prepared, dangling, planning.first);
+      const { scan, head, stages } = planning;
+      if (scan && head && !head.done) {
+        let steps = prependSteps(head.value, scan);
+        for (const stage of stages.slice(1)) {
+          steps = this.joinSteps(stage, steps);
+        }
+        yield* this.decodeSteps(steps, projection.map(variable => names.get(variable.value) ?? -1));
+      }
     } finally {
-      this.onStats?.(stages.map(stage => stage.stats));
+      planning.scan?.return();
+      if (planning.stages) {
+        this.onStats?.(planning.stages.map(stage => stage.stats));
+      }
     }
+  }
+
+  /**
+   * Count the triples of the patterns, and then produce the first bindings of the first pattern,
+   * while the plan is made if the statistics are already known.
+   */
+  protected* countAndScanSteps(planning: IPlanning): Steps<void> {
+    const { patterns, dangling } = planning;
+    yield* this.countsSteps(patterns);
+    if (patterns.some(pattern => pattern.count === 0)) {
+      planning.empty = true;
+      return;
+    }
+    const first = this.firstStage(patterns, dangling);
+    const scan = this.scanSteps(first);
+    planning.first = first;
+    planning.scan = scan;
+    const parallel = [ (function* scanHeadSteps(): Steps<void> {
+      planning.head = yield* headSteps(scan);
+      planning.empty = Boolean(planning.head.done);
+    })() ];
+    if (planning.estimated) {
+      parallel.push(this.planSteps(planning, first));
+    }
+    yield* allSteps(parallel);
+  }
+
+  /**
+   * Estimate the statistics of the patterns, and then make the plan if the first stage is already known.
+   */
+  protected* estimateAndPlanSteps(planning: IPlanning, shared: boolean[]): Steps<void> {
+    yield* this.statisticsSteps(planning.patterns, shared);
+    planning.estimated = true;
+    if (planning.first) {
+      yield* this.planSteps(planning, planning.first);
+    }
+  }
+
+  /**
+   * Plan the stages after the first, and start the semi-joins that they likely need.
+   */
+  protected* planSteps(planning: IPlanning, first: IStage): Steps<void> {
+    const stages = this.plan(planning.patterns, planning.dangling, first);
+    planning.stages = stages;
+    yield* this.speculateSemiJoinsSteps(stages);
   }
 
   /**
@@ -172,12 +250,13 @@ export class BgpEvaluator {
    * which is only 0 if a pattern has no triples, since patterns that match may well be correlated.
    */
   public* estimateSteps(patterns: BgpPattern[], projection: RDF.Variable[]): Steps<number> {
-    const { prepared, dangling } = yield* this.prepareAllSteps(patterns, projection);
-    if (prepared.some(pattern => pattern.count === 0)) {
-      return 0;
-    }
+    const { prepared, dangling, shared } = yield* this.prepareAllSteps(patterns, projection);
     if (prepared.length === 0) {
       return 1;
+    }
+    yield* allSteps([ this.countsSteps(prepared), this.statisticsSteps(prepared, shared) ]);
+    if (prepared.some(pattern => pattern.count === 0)) {
+      return 0;
     }
     const stages = this.plan(prepared, dangling);
     return Math.max(1, stages.at(-1)!.stats.estimate);
@@ -203,12 +282,13 @@ export class BgpEvaluator {
   }
 
   /**
-   * Look up the constants and the cardinalities of the patterns.
+   * Look up the constants of the patterns.
    */
   protected* prepareAllSteps(patterns: BgpPattern[], projection: RDF.Variable[]): Steps<{
     prepared: IPattern[];
     names: Map<string, number>;
     dangling: boolean[];
+    shared: boolean[];
   }> {
     const names = new Map<string, number>();
     const occurrences: number[] = [];
@@ -248,11 +328,10 @@ export class BgpEvaluator {
         allSteps(prepared.map(pattern => this.constantsSteps(pattern, pins))),
         ...prepared.some(({ vars }) => vars[0] >= 0) ? [ this.document.indexSteps() ] : [],
       ]);
-      yield* allSteps(prepared.map(pattern => this.prepareSteps(pattern, shared, pins)));
     } finally {
       pins.release();
     }
-    return { prepared, names, dangling };
+    return { prepared, names, dangling, shared };
   }
 
   /**
@@ -267,25 +346,56 @@ export class BgpEvaluator {
   }
 
   /**
-   * Estimate the cardinalities of a pattern of which the constants are looked up.
+   * Count the triples of the patterns of which the constants are looked up.
+   */
+  protected* countsSteps(patterns: IPattern[]): Steps<void> {
+    const pins = new PinSet();
+    try {
+      yield* allSteps(patterns.map(pattern => this.countPatternSteps(pattern, pins)));
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * Count the triples of a pattern of which the constants are looked up.
+   */
+  protected* countPatternSteps(pattern: IPattern, pins: PinSet): Steps<void> {
+    const counts = yield* allSteps(this.combinations(pattern).map(([ s, p, o ]) => {
+      if (s === 0 && p > 0 && o > 0) {
+        // Triples of a constant object bound those with its predicate, and need no searches of predicates,
+        // which otherwise only continue until their count is known well enough for planning
+        return this.exactObjectCounts ?
+          this.countSteps(0, p, o, pins, COUNT_TOLERANCE) :
+          this.countSteps(0, 0, o, pins);
+      }
+      return this.countSteps(s, p, o, pins);
+    }));
+    pattern.count = sum(counts);
+  }
+
+  /**
+   * Estimate the distinct subjects and objects of the patterns, which planning needs after the first pattern.
+   */
+  protected* statisticsSteps(patterns: IPattern[], shared: boolean[]): Steps<void> {
+    const pins = new PinSet();
+    try {
+      yield* allSteps(patterns.map(pattern => this.prepareSteps(pattern, shared, pins)));
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * Estimate the distinct subjects and objects of a pattern of which the triples are counted.
    */
   protected* prepareSteps(pattern: IPattern, shared: boolean[], pins: PinSet): Steps<void> {
     const { document } = this;
     const { vars } = pattern;
-    const combinations = this.combinations(pattern);
-    if (combinations.length === 0) {
-      pattern.count = 0;
-      return;
-    }
-    const needsIndex = vars[0] >= 0;
-    const index = needsIndex ? yield* document.indexSteps() : undefined;
+    const index = vars[0] >= 0 ? yield* document.indexSteps() : undefined;
     // Patterns of which the object variable may be bound before the subject need distinct objects
     const sampled = vars[0] >= 0 && vars[2] >= 0 && shared[vars[2]] && vars[1] < 0;
-    const [ counts, distinctSubjects, samples ] = yield* allSteps<number[]>([
-      // Triples of a constant object bound those with its predicate, and need no searches of predicates
-      allSteps(combinations.map(([ s, p, o ]) => s === 0 && o > 0 && !this.exactObjectCounts ?
-        this.countSteps(0, 0, o, pins) :
-        this.countSteps(s, p, o, pins))),
+    const [ distinctSubjects, samples ] = yield* allSteps<number[]>([
       vars[0] >= 0 && vars[1] < 0 && index ?
         allSteps(pattern.constants[1].map(p => this.distinctSubjectsSteps(index, p, pins))) :
         valueSteps([ document.dictionary.numSubjects ]),
@@ -293,7 +403,6 @@ export class BgpEvaluator {
         allSteps(pattern.constants[1].map(p => this.distinctObjectsSteps(p))) :
         valueSteps([ vars[0] < 0 ? Number.POSITIVE_INFINITY : document.dictionary.numObjects ]),
     ]);
-    pattern.count = sum(counts);
     pattern.subjects = sum(distinctSubjects);
     pattern.objects = Math.min(pattern.count, sum(samples));
   }
@@ -339,9 +448,10 @@ export class BgpEvaluator {
   /**
    * Count the triples of a pattern of ids exactly.
    */
-  protected* countSteps(s: number, p: number, o: number, pins: PinSet): Steps<number> {
-    const { count, exact } = yield* this.document.searcher.countSteps(s, p, o, pins);
-    if (exact) {
+  protected* countSteps(s: number, p: number, o: number, pins: PinSet, tolerance = 0): Steps<number> {
+    const { count, exact } = yield* this.document.searcher.countSteps(s, p, o, pins, tolerance);
+    // With an index, counts of a predicate and an object are only inexact within the tolerance
+    if (exact || (tolerance > 0 && (yield* this.document.indexSteps()))) {
       return count;
     }
     let total = 0;
@@ -370,8 +480,11 @@ export class BgpEvaluator {
   /**
    * Order the patterns greedily by their estimated number of resulting bindings.
    * Estimates assume that the values of a variable are contained in those of the pattern with fewer distinct values.
+   * @param patterns The patterns, of which the triples are counted and the statistics estimated.
+   * @param dangling Per variable, if it is only counted.
+   * @param first The first stage, if it was already chosen.
    */
-  protected plan(patterns: IPattern[], dangling: boolean[]): IStage[] {
+  protected plan(patterns: IPattern[], dangling: boolean[], first?: IStage): IStage[] {
     const bound = new Set<number>();
     // Estimated distinct values per variable
     const domains = new Map<number, number>();
@@ -379,64 +492,91 @@ export class BgpEvaluator {
     const stages: IStage[] = [];
     let rows = 1;
     while (remaining.length > 0) {
-      let best = -1;
-      let bestEstimate = Number.POSITIVE_INFINITY;
-      let bestRank = 0;
-      let bestKind: IStage['kind'] = 'scan';
-      for (const [ i, pattern ] of remaining.entries()) {
-        const { kind, estimate } = this.estimate(pattern, stages.length === 0, bound, domains, dangling, rows);
-        // Counts and lookups by subject are cheaper, so they win ties
-        const rank = kind === 'count' ? 0 : (pattern.vars[0] >= 0 && bound.has(pattern.vars[0]) ? 1 : 2);
-        if (best < 0 || estimate < bestEstimate * 0.999 || (estimate <= bestEstimate * 1.001 && rank < bestRank)) {
-          best = i;
-          bestEstimate = estimate;
-          bestRank = rank;
-          bestKind = kind;
-        }
-      }
-      const [ pattern ] = remaining.splice(best, 1);
-      const { vars } = pattern;
-      const inputs = vars.map(v => v >= 0 && bound.has(v) ? v : -1);
-      const first = vars.map((v, position) => v >= 0 && !bound.has(v) && vars.indexOf(v) === position);
-      const outputs = vars.map((v, position) => first[position] && !dangling[v] ? v : -1);
-      const repeats = vars.map((v, position) => v >= 0 && !bound.has(v) && !first[position] ? vars.indexOf(v) : -1);
-      for (const [ position, v ] of vars.entries()) {
+      const stage = stages.length === 0 && first ?
+        first :
+        this.choose(remaining, stages.length === 0, bound, domains, dangling, rows);
+      remaining.splice(remaining.indexOf(stage.pattern), 1);
+      const { pattern } = stage;
+      for (const [ position, v ] of pattern.vars.entries()) {
         if (v >= 0) {
-          if (first[position]) {
-            this.roles[v] = position;
-          }
           domains.set(v, Math.min(
             domains.get(v) ?? Number.POSITIVE_INFINITY,
             this.distinct(pattern, position),
-            Math.max(1, bestEstimate),
+            Math.max(1, stage.estimate),
           ));
         }
       }
-      for (const v of vars) {
+      for (const v of pattern.vars) {
         if (v >= 0) {
           bound.add(v);
         }
       }
-      rows = Math.max(bestEstimate, 1e-3);
-      stages.push({
-        pattern,
-        kind: bestKind,
-        inputs,
-        outputs,
-        repeats,
-        stats: {
-          pattern: pattern.terms.map(term => term.termType === 'Variable' ? `?${term.value}` : `<${term.value}>`)
-            .join(' '),
-          kind: bestKind,
-          estimate: Math.round(bestEstimate),
-          inputRows: 0,
-          outputRows: 0,
-          lookups: 0,
-          batches: 0,
-        },
-      });
+      rows = Math.max(stage.estimate, 1e-3);
+      stages.push(stage);
     }
     return stages;
+  }
+
+  /**
+   * The first stage of the plan, which only depends on the numbers of triples of the patterns.
+   */
+  protected firstStage(patterns: IPattern[], dangling: boolean[]): IStage {
+    return this.choose(patterns, true, new Set(), new Map(), dangling, 1);
+  }
+
+  /**
+   * The stage of the pattern with the fewest estimated resulting bindings.
+   */
+  protected choose(
+    patterns: IPattern[],
+    first: boolean,
+    bound: Set<number>,
+    domains: Map<number, number>,
+    dangling: boolean[],
+    rows: number,
+  ): IStage {
+    let best = patterns[0];
+    let bestEstimate = 0;
+    let bestRank = 0;
+    let bestKind: IStage['kind'] = 'scan';
+    for (const [ i, pattern ] of patterns.entries()) {
+      const { kind, estimate } = this.estimate(pattern, first, bound, domains, dangling, rows);
+      // Counts and lookups by subject are cheaper, so they win ties
+      const rank = kind === 'count' ? 0 : (pattern.vars[0] >= 0 && bound.has(pattern.vars[0]) ? 1 : 2);
+      if (i === 0 || estimate < bestEstimate * 0.999 || (estimate <= bestEstimate * 1.001 && rank < bestRank)) {
+        best = pattern;
+        bestEstimate = estimate;
+        bestRank = rank;
+        bestKind = kind;
+      }
+    }
+    const { vars } = best;
+    const inputs = vars.map(v => v >= 0 && bound.has(v) ? v : -1);
+    const isFirst = vars.map((v, position) => v >= 0 && !bound.has(v) && vars.indexOf(v) === position);
+    const outputs = vars.map((v, position) => isFirst[position] && !dangling[v] ? v : -1);
+    const repeats = vars.map((v, position) => v >= 0 && !bound.has(v) && !isFirst[position] ? vars.indexOf(v) : -1);
+    for (const [ position, v ] of vars.entries()) {
+      if (isFirst[position]) {
+        this.roles[v] = position;
+      }
+    }
+    return {
+      pattern: best,
+      kind: bestKind,
+      inputs,
+      outputs,
+      repeats,
+      estimate: bestEstimate,
+      stats: {
+        pattern: best.terms.map(term => term.termType === 'Variable' ? `?${term.value}` : `<${term.value}>`).join(' '),
+        kind: bestKind,
+        estimate: Math.round(bestEstimate),
+        inputRows: 0,
+        outputRows: 0,
+        lookups: 0,
+        batches: 0,
+      },
+    };
   }
 
   /**
@@ -647,6 +787,11 @@ export class BgpEvaluator {
     const counting = stage.kind === 'count';
     let results: (ILookup | number)[];
     const { vars } = stage.pattern;
+    if (stage.speculated && !stage.subjects) {
+      yield stage.speculated.then((subjects) => {
+        stage.subjects = subjects;
+      });
+    }
     if (stage.subjects ?? (yield* this.semiJoinsSteps(stage, keys.length))) {
       stage.subjects ??= yield* this.subjectsOfSteps(stage);
       const { subjects } = stage;
@@ -713,10 +858,29 @@ export class BgpEvaluator {
   }
 
   /**
+   * Start reading the subjects of the stages that will likely be semi-joined, given their estimated bindings,
+   * in the background for documents that read remotely, so that this overlaps with the stages before them.
+   */
+  protected* speculateSemiJoinsSteps(stages: IStage[]): Steps<void> {
+    if (!this.document.triples.arrayZ.region.source.readCost) {
+      return;
+    }
+    for (const [ i, stage ] of stages.entries()) {
+      if (i > 0 && (yield* this.semiJoinsSteps(stage, Math.max(1, Math.round(stages[i - 1].estimate))))) {
+        stage.speculated = runSteps(this.subjectsOfSteps(stage));
+        // Errors surface when the stage needs the subjects, if it does
+        stage.speculated.catch(() => {});
+      }
+    }
+  }
+
+  /**
    * The subjects of a pattern with a constant predicate and object, per predicate and object.
    */
   protected* subjectsOfSteps(stage: IStage): Steps<Map<string, Set<number>>> {
-    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: Math.max(1, stage.pattern.count) };
+    // Counts may be too low by the tolerance
+    const batchSize = Math.max(1, Math.ceil(stage.pattern.count * (1 + COUNT_TOLERANCE)));
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize };
     const combinations = this.combinations(stage.pattern);
     const subjects = yield* allSteps(combinations.map(([ , p, o ]) => this.collectSubjectsSteps(p, o, options)));
     stage.stats.lookups += combinations.length;
@@ -1118,6 +1282,49 @@ function all(loads: (Promise<void> | undefined)[]): Promise<void> | undefined {
  */
 function both(first: Promise<void> | undefined, second: Promise<void> | undefined): Promise<void> | undefined {
   return first ?? second ? Promise.all([ first, second ]).then(() => {}) : undefined;
+}
+
+/**
+ * Steps until the first item of item steps, or their end, after which the remaining steps can continue.
+ */
+function* headSteps<T>(steps: Generator<T | Promise<void>, void, undefined>):
+Steps<IteratorResult<T | Promise<void>, void>> {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) {
+      return step;
+    }
+    if (!(step.value instanceof Promise)) {
+      return step;
+    }
+    yield step.value;
+  }
+}
+
+/**
+ * The given item followed by the remaining items of steps.
+ */
+function* prependSteps<T>(
+  item: T | Promise<void>,
+  rest: Generator<T | Promise<void>, void, undefined>,
+): Generator<T | Promise<void>, void, undefined> {
+  yield item;
+  yield* rest;
+}
+
+/**
+ * Steps that stop at the first load after which the given condition holds.
+ */
+function* untilSteps(steps: Steps<void>, stop: () => boolean): Steps<void> {
+  let step = steps.next();
+  while (!step.done) {
+    yield step.value;
+    if (stop()) {
+      steps.return();
+      return;
+    }
+    step = steps.next();
+  }
 }
 
 function sameRow(ids: Float64Array, a: number, b: number, width: number): boolean {

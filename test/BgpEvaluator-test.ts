@@ -2,12 +2,15 @@ import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import type { BgpPattern, IBgpOptions, IBgpStageStats } from '../lib/BgpEvaluator';
 import { BgpEvaluator } from '../lib/BgpEvaluator';
+import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import { TermConverter } from '../lib/dictionary/TermConverter';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceBlob } from '../lib/io/ByteSourceBlob';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
 import { PinSet } from '../lib/io/PageCache';
+import { StepsIterator } from '../lib/StepsIterator';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
+import type { Steps } from '../lib/util/Steps';
 import { runSteps } from '../lib/util/Steps';
 import { serializeHdt } from '../lib/write/serializeHdt';
 import { createFetch, readAsset } from './util';
@@ -391,6 +394,84 @@ describe('BgpEvaluator', () => {
       const document = await createDocument(2_000, bytes => HdtDocument.fromBuffer(bytes));
       await expect(lookups(document, 'many', 100)).resolves.toBe(1);
       await expect(lookups(document, 'few', 3)).resolves.toBe(3);
+    });
+  });
+
+  describe('with an object of many triples of several predicates', () => {
+    const [ a, b, c, link, type, O, T ] = [ 'a', 'b', 'c', 'link', 'type', 'O', 'T' ]
+      .map(local => DF.namedNode(`${EX}${local}`));
+    const [ x, y ] = [ DF.variable('x'), DF.variable('y') ];
+    const source = DF.namedNode(`${EX}source`);
+
+    // Subjects of which the first, second and third thousand link to O with a, b and c, all of type T,
+    // and a subject that links to every tenth of them
+    async function createDocument(open: (bytes: Uint8Array<ArrayBuffer>) => Promise<HdtDocument>):
+    Promise<HdtDocument> {
+      const quads: RDF.Quad[] = [];
+      for (let i = 0; i < 3_000; i++) {
+        const subject = DF.namedNode(`${EX}s${String(i).padStart(4, '0')}`);
+        quads.push(DF.quad(subject, [ a, b, c ][Math.floor(i / 1_000)], O), DF.quad(subject, type, T));
+        if (i % 10 === 0) {
+          quads.push(DF.quad(source, link, subject));
+        }
+      }
+      return open(await collect(serializeHdt(quads, { issued })));
+    }
+
+    it('counts the triples of a predicate and the object within a tolerance over HTTP', async() => {
+      // Requests that cost little keep the predicates of all triples of the object from being read at once
+      const document = await createDocument(bytes => httpDocument(bytes, 1));
+      const [ p ] = (await document.termToIds(b, TripleComponentRole.predicate))!;
+      const [ o ] = (await document.termToIds(O, TripleComponentRole.object))!;
+      const pins = new PinSet();
+      const estimated = await runSteps(document.searcher.countSteps(0, p, o, pins, 0.25));
+      expect(estimated.exact).toBe(false);
+      expect(estimated.count).toBeGreaterThan(800);
+      expect(estimated.count).toBeLessThan(1_250);
+      await expect(runSteps(document.searcher.countSteps(0, p, o, pins)))
+        .resolves.toEqual({ count: 1_000, exact: true });
+      pins.release();
+      const stats: IBgpStageStats[][] = [];
+      const remote = await createDocument(bytes => httpDocument(bytes, 1));
+      await expect(evaluate(remote, [[ x, b, O ], [ x, type, T ]], [ x ], { onStats: stages => stats.push(stages) }))
+        .resolves.toHaveLength(1_000);
+      expect(stats[0][0].pattern).toBe(`?x <${EX}b> <${EX}O>`);
+      expect(stats[0][0].estimate).not.toBe(1_000);
+    });
+
+    it('semi-joins patterns of inexact counts in the background over HTTP', async() => {
+      for (const options of [{ semiJoins: true }, {}]) {
+        const document = await createDocument(bytes => httpDocument(bytes, 1));
+        const stats: IBgpStageStats[][] = [];
+        await expect(evaluate(document, [[ source, link, x ], [ x, b, O ], [ x, type, T ], [ x, link, y ]], [ x ], {
+          ...options,
+          onStats: stages => stats.push(stages),
+        })).resolves.toEqual([]);
+        await expect(evaluate(document, [[ source, link, x ], [ x, b, O ]], [ x ], options)).resolves.toHaveLength(100);
+      }
+    });
+
+    it('emits errors of semi-joins in the background once they are needed', async() => {
+      const document = await createDocument(bytes => httpDocument(bytes, 1));
+      const evaluator = <any> new BgpEvaluator(document, { semiJoins: true });
+      // eslint-disable-next-line require-yield
+      evaluator.subjectsOfSteps = function* (): Steps<never> {
+        throw new Error('fail');
+      };
+      await expect(new StepsIterator(evaluator.evaluateSteps([[ source, link, x ], [ x, b, O ]], [ x ])).toArray())
+        .rejects.toThrow('fail');
+    });
+
+    it('emits errors of counting without statistics of stages', async() => {
+      const onStats = jest.fn();
+      const evaluator = <any> new BgpEvaluator(await createDocument(bytes => httpDocument(bytes, 1)), { onStats });
+      // eslint-disable-next-line require-yield
+      evaluator.countsSteps = function* (): Steps<never> {
+        throw new Error('fail');
+      };
+      await expect(new StepsIterator(evaluator.evaluateSteps([[ source, link, x ], [ x, b, O ]], [ x ])).toArray())
+        .rejects.toThrow('fail');
+      expect(onStats).not.toHaveBeenCalled();
     });
   });
 
