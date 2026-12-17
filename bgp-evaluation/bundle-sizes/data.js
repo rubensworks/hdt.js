@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797511945740,
+  "lastUpdate": 1797512971350,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -255,6 +255,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 60088,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "8175c7455597b0b0cd1c0d1a257b2829bfcff460",
+          "message": "Close the rank files of documents, and of documents that fail to open\n\nThe tests on Node.js 26 crashed in CI with \"A FileHandle object was\nclosed during garbage collection\", which Node.js 26 made an error. The\nhandle was of a segment that a dataset test opened with asynchronous\nreads and never closed.\n\nFiles that are not closed are closed by a FinalizationRegistry of\n`ByteSourceFile`. Jest loads modules once per test file, so once a test\nfile is done, its registry can be garbage collected along with the\nhandles it holds, which Node.js then closes itself, failing whichever\ntest file runs next in the same worker. Tracking the handles that each\ntest file leaves open found two causes besides tests that did not close\ntheir documents:\n\n- `close` did not close the sources of rank directories.\n- `fromFile` did not close the files it opened if opening failed, such\n  as for a corrupt rank directory.\n\nNow `close` closes them, `fromFile` closes its files when it fails, and\nthe tests close what they open. No test file leaves a handle open, and\nthe suite passes on Node.js 26 locally.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T13:07:54Z",
+          "tree_id": "d9115b6b6ff3c6c72553afc1a48d7b61f7bf25f7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/8175c7455597b0b0cd1c0d1a257b2829bfcff460"
+        },
+        "date": 1797512970981,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 195125,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 58267,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 198198,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 60247,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 195152,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 58279,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 198052,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 60161,
             "unit": "bytes"
           }
         ]
