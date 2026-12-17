@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797511947420,
+  "lastUpdate": 1797512973214,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -335,6 +335,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.9,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "8175c7455597b0b0cd1c0d1a257b2829bfcff460",
+          "message": "Close the rank files of documents, and of documents that fail to open\n\nThe tests on Node.js 26 crashed in CI with \"A FileHandle object was\nclosed during garbage collection\", which Node.js 26 made an error. The\nhandle was of a segment that a dataset test opened with asynchronous\nreads and never closed.\n\nFiles that are not closed are closed by a FinalizationRegistry of\n`ByteSourceFile`. Jest loads modules once per test file, so once a test\nfile is done, its registry can be garbage collected along with the\nhandles it holds, which Node.js then closes itself, failing whichever\ntest file runs next in the same worker. Tracking the handles that each\ntest file leaves open found two causes besides tests that did not close\ntheir documents:\n\n- `close` did not close the sources of rank directories.\n- `fromFile` did not close the files it opened if opening failed, such\n  as for a corrupt rank directory.\n\nNow `close` closes them, `fromFile` closes its files when it fails, and\nthe tests close what they open. No test file leaves a handle open, and\nthe suite passes on Node.js 26 locally.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T13:07:54Z",
+          "tree_id": "d9115b6b6ff3c6c72553afc1a48d7b61f7bf25f7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/8175c7455597b0b0cd1c0d1a257b2829bfcff460"
+        },
+        "date": 1797512972834,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1591.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 2096.5,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 408.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 140,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 186.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.9,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 15.427,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.268,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 54.807,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 53.585,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 23.74,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 5.6,
             "unit": "ms"
           }
         ]
