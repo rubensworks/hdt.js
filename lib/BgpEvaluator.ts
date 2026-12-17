@@ -27,6 +27,15 @@ export interface IBgpOptions {
    */
   countDangling?: boolean;
   /**
+   * Maximum number of Z values of a subject that are loaded along with its Y values. Defaults to 0.
+   */
+  subjectPrefetch?: number;
+  /**
+   * If triples of constant objects are counted per predicate when planning, instead of bounded by all their triples.
+   * Defaults to true.
+   */
+  exactObjectCounts?: boolean;
+  /**
    * Receives the statistics of each stage of the plan once evaluation ends.
    */
   onStats?: (stages: IBgpStageStats[]) => void;
@@ -99,6 +108,8 @@ export class BgpEvaluator {
   private readonly batchSize: number;
   private readonly countDangling: boolean;
   private readonly onStats: ((stages: IBgpStageStats[]) => void) | undefined;
+  private readonly subjectPrefetch: number;
+  private readonly exactObjectCounts: boolean;
   private readonly numShared: number;
   private width = 0;
   // Role of the ids of each variable
@@ -110,6 +121,8 @@ export class BgpEvaluator {
     this.batchSize = options.batchSize ?? (document.synchronous ? 4_096 : 65_536);
     this.countDangling = options.countDangling ?? true;
     this.onStats = options.onStats;
+    this.subjectPrefetch = options.subjectPrefetch ?? 0;
+    this.exactObjectCounts = options.exactObjectCounts ?? true;
     this.numShared = document.dictionary.numShared;
   }
 
@@ -203,7 +216,10 @@ export class BgpEvaluator {
     // Patterns of which the object variable may be bound before the subject need distinct objects
     const sampled = vars[0] >= 0 && vars[2] >= 0 && shared[vars[2]] && vars[1] < 0;
     const [ counts, distinctSubjects, samples ] = yield* allSteps<number[]>([
-      allSteps(combinations.map(([ s, p, o ]) => this.countSteps(s, p, o, pins))),
+      // Triples of a constant object bound those with its predicate, and need no searches of predicates
+      allSteps(combinations.map(([ s, p, o ]) => s === 0 && o > 0 && !this.exactObjectCounts ?
+        this.countSteps(0, 0, o, pins) :
+        this.countSteps(s, p, o, pins))),
       vars[0] >= 0 && vars[1] < 0 && index ?
         allSteps(pattern.constants[1].map(p => this.distinctSubjectsSteps(index, p, pins))) :
         valueSteps([ document.dictionary.numSubjects ]),
@@ -671,7 +687,26 @@ export class BgpEvaluator {
         yRanges.push(0, 0);
       }
     }
-    const loadingArrayY = arrayY.ensureRanges(nonEmpty(yRanges), pins);
+    // Z values of small subjects are loaded along with their Y values if their range is known,
+    // since they are usually in the same pages as the needed ones
+    const wantsZ = !(counting && !objectKnown);
+    const subjectZRanges: number[] = [];
+    if (wantsZ && !triples.paged && this.subjectPrefetch > 0) {
+      for (let i = 0; i < n; i++) {
+        if (yRanges[2 * i] < yRanges[(2 * i) + 1]) {
+          const zFrom = triples.zStart(yRanges[2 * i]);
+          const zTo = triples.zStart(yRanges[(2 * i) + 1]);
+          if (zTo - zFrom <= this.subjectPrefetch) {
+            subjectZRanges.push(zFrom, zTo);
+          }
+        }
+      }
+    }
+    const loadingArrayY = all([
+      arrayY.ensureRanges(nonEmpty(yRanges), pins),
+      subjectZRanges.length > 0 ? arrayZ.ensureRanges(subjectZRanges, pins) : undefined,
+      triples.paged ? bitmapZ.ensureSelects(yRanges, 0, yRanges.length, 0, pins) : undefined,
+    ]);
     if (loadingArrayY) {
       yield loadingArrayY;
     }
@@ -926,6 +961,14 @@ function nonEmpty(ranges: number[]): number[] {
     }
   }
   return result;
+}
+
+/**
+ * A promise of all given loads, if any.
+ */
+function all(loads: (Promise<void> | undefined)[]): Promise<void> | undefined {
+  const pending = loads.filter(Boolean);
+  return pending.length > 0 ? Promise.all(pending).then(() => {}) : undefined;
 }
 
 /**
