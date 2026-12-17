@@ -2,13 +2,14 @@ import type * as RDF from '@rdfjs/types';
 import { TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { HdtDocument } from './HdtDocument';
 import { PinSet } from './io/PageCache';
+import type { LogArray } from './structure/LogArray';
 import type { ITripleIdBatch } from './triples/TripleIdBatch';
 import type { TriplesIndex } from './triples/TriplesIndex';
 import type { ItemSteps, Steps } from './util/Steps';
 import { allSteps, valueSteps } from './util/Steps';
 
 // Triples of a predicate that are read to estimate its number of distinct objects
-const SAMPLE_SIZE = 1_024;
+const SAMPLE_SIZE = 256;
 const UNBOUNDED = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: 4_096 };
 
 /**
@@ -16,7 +17,8 @@ const UNBOUNDED = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: 4_096
  */
 export interface IBgpOptions {
   /**
-   * Number of bindings of which the lookups of a pattern are done together. Defaults to 4096.
+   * Number of bindings of which the lookups of a pattern are done together.
+   * Defaults to 4096 for documents that load synchronously, and 65536 otherwise.
    */
   batchSize?: number;
   /**
@@ -104,7 +106,8 @@ export class BgpEvaluator {
 
   public constructor(document: HdtDocument, options: IBgpOptions = {}) {
     this.document = document;
-    this.batchSize = options.batchSize ?? 4_096;
+    // Remote documents need fewer round trips with larger batches
+    this.batchSize = options.batchSize ?? (document.synchronous ? 4_096 : 65_536);
     this.countDangling = options.countDangling ?? true;
     this.onStats = options.onStats;
     this.numShared = document.dictionary.numShared;
@@ -148,6 +151,11 @@ export class BgpEvaluator {
 
     const pins = new PinSet();
     try {
+      // The index loads while constants are looked up
+      yield* allSteps<unknown>([
+        allSteps(prepared.map(pattern => this.constantsSteps(pattern, pins))),
+        prepared.some(({ vars }) => vars[0] >= 0) ? this.document.indexSteps() : valueSteps(undefined),
+      ]);
       yield* allSteps(prepared.map(pattern => this.prepareSteps(pattern, shared, pins)));
     } finally {
       pins.release();
@@ -169,15 +177,22 @@ export class BgpEvaluator {
   }
 
   /**
-   * Look up the constants of a pattern, and estimate its cardinalities.
+   * Look up the constants of a pattern.
+   */
+  protected* constantsSteps(pattern: IPattern, pins: PinSet): Steps<void> {
+    const { terms, vars } = pattern;
+    const ids = yield* allSteps(terms.map((term, position) => vars[position] < 0 ?
+      this.document.termToIdsSteps(term, position, pins) :
+      valueSteps(undefined)));
+    pattern.constants = ids.map(values => values ?? []);
+  }
+
+  /**
+   * Estimate the cardinalities of a pattern of which the constants are looked up.
    */
   protected* prepareSteps(pattern: IPattern, shared: boolean[], pins: PinSet): Steps<void> {
     const { document } = this;
-    const { terms, vars } = pattern;
-    const ids = yield* allSteps(terms.map((term, position) => vars[position] < 0 ?
-      document.termToIdsSteps(term, position, pins) :
-      valueSteps(undefined)));
-    pattern.constants = ids.map(values => values ?? []);
+    const { vars } = pattern;
     const combinations = this.combinations(pattern);
     if (combinations.length === 0) {
       pattern.count = 0;
@@ -205,17 +220,8 @@ export class BgpEvaluator {
    * The number of subjects of a predicate, which is its number of entries in the predicate index.
    */
   protected* distinctSubjectsSteps(index: TriplesIndex, predicate: number, pins: PinSet): Steps<number> {
-    const bitmap = index.predicateBitmap;
-    if (predicate > bitmap.ones) {
-      return 0;
-    }
-    const starts = predicate > 1 ? bitmap.ensureSelect(predicate - 1, pins) : undefined;
-    const ends = bitmap.ensureSelect(predicate, pins);
-    if (starts ?? ends) {
-      yield Promise.all([ starts, ends ]).then(() => {});
-    }
-    const start = predicate === 1 ? 0 : bitmap.select1(predicate - 1) + 1;
-    return bitmap.select1(predicate) + 1 - start;
+    const [ from, to ] = yield* this.predicateRangeSteps(index, predicate, pins);
+    return to - from;
   }
 
   /**
@@ -400,7 +406,13 @@ export class BgpEvaluator {
    * Produce the bindings of the first pattern.
    */
   protected* scanSteps(stage: IStage): RowSteps {
-    const out = new RowBuffer(this.width, this.batchSize);
+    const { vars } = stage.pattern;
+    if (vars[0] >= 0 && vars[1] < 0 && vars[2] >= 0 && stage.outputs[0] >= 0 && stage.outputs[2] < 0 &&
+      stage.repeats[2] < 0 && !this.document.deletions) {
+      yield* this.subjectsScanSteps(stage);
+      return;
+    }
+    const out = new RowBuffer(this.width, 16);
     for (const [ s, p, o ] of this.combinations(stage.pattern)) {
       stage.stats.lookups++;
       for (const step of this.document.searcher.searchSteps(s, p, o, UNBOUNDED)) {
@@ -419,6 +431,77 @@ export class BgpEvaluator {
       stage.stats.outputRows += out.length;
       yield out.take();
     }
+  }
+
+  /**
+   * Produce the subjects of a predicate with their number of objects, via the predicate index,
+   * for a pattern of which the object variable is only counted.
+   */
+  protected* subjectsScanSteps(stage: IStage): RowSteps {
+    const { document } = this;
+    const { triples } = document;
+    const index = yield* document.indexSteps();
+    if (!index) {
+      throw new Error('Scans of subjects need an index');
+    }
+    const subject = stage.outputs[0];
+    const width = this.width;
+    for (const predicate of stage.pattern.constants[1]) {
+      stage.stats.lookups++;
+      const pins = new PinSet();
+      let from: number;
+      let to: number;
+      try {
+        [ from, to ] = yield* this.predicateRangeSteps(index, predicate, pins);
+      } finally {
+        pins.release();
+      }
+      for (let start = from; start < to; start += this.batchSize) {
+        const end = Math.min(to, start + this.batchSize);
+        const chunkPins = new PinSet();
+        try {
+          const loading = index.predicateArray.ensure(start, end, chunkPins);
+          if (loading) {
+            yield loading;
+          }
+          const ys = new Float64Array(end - start);
+          index.predicateArray.decode(start, end, ys, 0);
+          const loadingBits = both(
+            triples.ensureSubjects(ys, 0, ys.length, chunkPins),
+            triples.ensureZRanges(ys, 0, ys.length, chunkPins),
+          );
+          if (loadingBits) {
+            yield loadingBits;
+          }
+          const out = new RowBuffer(width, ys.length);
+          for (const y of ys) {
+            const zFrom = triples.zStart(y);
+            out.ids[(out.length * width) + subject] = triples.subjectOfY(y);
+            out.weights[out.length++] = triples.zRangeEnd(y, y + 1, zFrom) - zFrom;
+          }
+          stage.stats.outputRows += out.length;
+          yield out.take();
+        } finally {
+          chunkPins.release();
+        }
+      }
+    }
+  }
+
+  /**
+   * The range of a predicate in the predicate index.
+   */
+  protected* predicateRangeSteps(index: TriplesIndex, predicate: number, pins: PinSet): Steps<[number, number]> {
+    const bitmap = index.predicateBitmap;
+    if (predicate > bitmap.ones) {
+      return [ 0, 0 ];
+    }
+    const loading = both(predicate > 1 ? bitmap.ensureSelect(predicate - 1, pins) : undefined,
+      bitmap.ensureSelect(predicate, pins));
+    if (loading) {
+      yield loading;
+    }
+    return [ predicate === 1 ? 0 : bitmap.select1(predicate - 1) + 1, bitmap.select1(predicate) + 1 ];
   }
 
   // Hot loops are kept out of generators, which V8 optimizes less well
@@ -483,17 +566,21 @@ export class BgpEvaluator {
     const counting = stage.kind === 'count';
     const pins = new PinSet();
     let results: (ILookup | number)[];
+    const { vars } = stage.pattern;
+    const bySubject = (vars[0] < 0 || stage.inputs[0] >= 0) && vars[1] < 0 && !this.document.deletions;
     try {
-      results = yield* allSteps<ILookup | number>(keys.map(([ s, p, o ]) => counting ?
-        this.countSteps(s, p, o, pins) :
-        this.collectSteps(s, p, o, stage)));
+      results = bySubject ?
+        yield* this.subjectLookupsSteps(keys, stage, counting, pins) :
+        yield* allSteps<ILookup | number>(keys.map(([ s, p, o ]) => counting ?
+          this.countSteps(s, p, o, pins) :
+          this.collectSteps(s, p, o, stage)));
     } finally {
       pins.release();
     }
     const combinations = lookupOf.length / Math.max(1, rows.length);
     const cursor = { row: 0, combination: 0, offset: 0 };
     while (cursor.row < rows.length) {
-      const out = new RowBuffer(this.width, this.batchSize);
+      const out = new RowBuffer(this.width, Math.min(this.batchSize, rows.length));
       if (counting) {
         this.emitCounted(rows, lookupOf, combinations, <number[]> results, out, cursor);
       } else {
@@ -553,6 +640,87 @@ export class BgpEvaluator {
   }
 
   /**
+   * Look up the triples of known subjects and predicates together:
+   * the Y lists of all subjects are loaded at once, and then only the Z lists that are needed.
+   * @return Counts if counting, or otherwise the objects if the object is not known.
+   */
+  protected* subjectLookupsSteps(
+    keys: number[][],
+    stage: IStage,
+    counting: boolean,
+    pins: PinSet,
+  ): Steps<(ILookup | number)[]> {
+    const { triples } = this.document;
+    const { bitmapY, bitmapZ, arrayY, arrayZ } = triples;
+    const n = keys.length;
+    const objectKnown = stage.pattern.vars[2] < 0 || stage.inputs[2] >= 0;
+    const subjects = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      subjects[i] = keys[i][0] <= triples.numSubjects ? keys[i][0] : 0;
+    }
+    const loadingY = both(bitmapY.ensureSelects(subjects, 0, n, -1, pins), bitmapY.ensureSelects(subjects, 0, n, 0, pins));
+    if (loadingY) {
+      yield loadingY;
+    }
+    const yRanges: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (subjects[i] > 0) {
+        const yFrom = triples.yStart(subjects[i]);
+        yRanges.push(yFrom, triples.yRangeEnd(subjects[i], subjects[i] + 1, yFrom));
+      } else {
+        yRanges.push(0, 0);
+      }
+    }
+    const loadingArrayY = arrayY.ensureRanges(nonEmpty(yRanges), pins);
+    if (loadingArrayY) {
+      yield loadingArrayY;
+    }
+    // Y positions of the predicate, and their Z ranges
+    const ys = new Float64Array(n).fill(-1);
+    const found: number[] = [];
+    for (let i = 0; i < n; i++) {
+      ys[i] = findLoaded(arrayY, keys[i][1], yRanges[2 * i], yRanges[(2 * i) + 1]);
+      if (ys[i] >= 0) {
+        found.push(ys[i]);
+      }
+    }
+    const loadingZ = both(bitmapZ.ensureSelects(found, 0, found.length, 0, pins),
+      bitmapZ.ensureSelects(found, 0, found.length, 1, pins));
+    if (loadingZ) {
+      yield loadingZ;
+    }
+    const zRanges: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (ys[i] >= 0) {
+        const zFrom = triples.zStart(ys[i]);
+        zRanges.push(zFrom, triples.zRangeEnd(ys[i], ys[i] + 1, zFrom));
+      } else {
+        zRanges.push(0, 0);
+      }
+    }
+    if (counting && !objectKnown) {
+      return keys.map((_, i) => zRanges[(2 * i) + 1] - zRanges[2 * i]);
+    }
+    const loadingArrayZ = arrayZ.ensureRanges(nonEmpty(zRanges), pins);
+    if (loadingArrayZ) {
+      yield loadingArrayZ;
+    }
+    return keys.map((key, i): ILookup | number => {
+      const zFrom = zRanges[2 * i];
+      const zTo = zRanges[(2 * i) + 1];
+      if (objectKnown) {
+        const z = zTo > zFrom ? findLoaded(arrayZ, key[2], zFrom, zTo) : -1;
+        return counting ? z >= 0 ? 1 : 0 : { length: z >= 0 ? 1 : 0, columns: EMPTY_COLUMNS };
+      }
+      const objects = new Float64Array(zTo - zFrom);
+      if (zTo > zFrom) {
+        arrayZ.decode(zFrom, zTo, objects, 0);
+      }
+      return { length: zTo - zFrom, columns: [ EMPTY, EMPTY, objects ]};
+    });
+  }
+
+  /**
    * Collect the ids of the new variables of the triples of a pattern of ids.
    */
   protected* collectSteps(s: number, p: number, o: number, stage: IStage): Steps<ILookup> {
@@ -599,7 +767,6 @@ export class BgpEvaluator {
     cursor: { row: number; combination: number; offset: number },
   ): void {
     const width = this.width;
-    out.ensure(this.batchSize);
     for (; cursor.row < rows.length && out.length < this.batchSize; cursor.row++) {
       let weight = 0;
       for (let c = 0; c < combinations; c++) {
@@ -607,6 +774,7 @@ export class BgpEvaluator {
         weight += index < 0 ? 0 : counts[index];
       }
       if (weight > 0) {
+        out.ensure(out.length + 1);
         out.ids.set(rows.ids.subarray(cursor.row * width, (cursor.row + 1) * width), out.length * width);
         out.weights[out.length++] = rows.weights[cursor.row] * weight;
       }
@@ -624,7 +792,6 @@ export class BgpEvaluator {
   ): void {
     const { outputs, repeats } = stage;
     const width = this.width;
-    out.ensure(this.batchSize);
     while (cursor.row < rows.length && out.length < this.batchSize) {
       const index = cursor.combination < combinations ? lookupOf[(cursor.row * combinations) + cursor.combination] : -1;
       const result = index >= 0 ? results[index] : undefined;
@@ -640,6 +807,7 @@ export class BgpEvaluator {
       const weight = rows.weights[cursor.row];
       const { columns } = result;
       const end = Math.min(result.length, cursor.offset + this.batchSize - out.length);
+      out.ensure(out.length + end - cursor.offset);
       for (let j = cursor.offset; j < end; j++) {
         if (!this.repeatsMatch(repeats, columns, j)) {
           continue;
@@ -717,11 +885,54 @@ class RowBuffer {
 
   public take(): IRows {
     const rows = { ids: this.ids, weights: this.weights, length: this.length };
-    this.ids = new Float64Array(this.ids.length);
-    this.weights = new Float64Array(this.weights.length);
+    this.ids = new Float64Array(Math.max(1, this.width) * 16);
+    this.weights = new Float64Array(16);
     this.length = 0;
     return rows;
   }
+}
+
+const EMPTY = new Float64Array(0);
+const EMPTY_COLUMNS = [ EMPTY, EMPTY, EMPTY ];
+
+/**
+ * The index of a value in a sorted, loaded range of an array, or -1.
+ */
+function findLoaded(array: LogArray, value: number, from: number, to: number): number {
+  let low = from;
+  let high = to - 1;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const current = array.get(mid);
+    if (current < value) {
+      low = mid + 1;
+    } else if (current > value) {
+      high = mid - 1;
+    } else {
+      return mid;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The ranges, as consecutive start and end pairs, that are not empty.
+ */
+function nonEmpty(ranges: number[]): number[] {
+  const result: number[] = [];
+  for (let r = 0; r < ranges.length; r += 2) {
+    if (ranges[r] < ranges[r + 1]) {
+      result.push(ranges[r], ranges[r + 1]);
+    }
+  }
+  return result;
+}
+
+/**
+ * A promise of two loads, if any.
+ */
+function both(first: Promise<void> | undefined, second: Promise<void> | undefined): Promise<void> | undefined {
+  return first ?? second ? Promise.all([ first, second ]).then(() => {}) : undefined;
 }
 
 function sameRow(ids: Float64Array, a: number, b: number, width: number): boolean {
