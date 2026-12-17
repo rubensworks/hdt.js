@@ -1,5 +1,6 @@
 import { parseControlInformation } from '../format/ControlInformation';
 import type { PageCache, PinSet } from '../io/PageCache';
+import { speculate } from '../io/speculate';
 import type { WindowReader } from '../io/WindowReader';
 import type { IBitmap } from '../structure/Bitmap';
 import { Bitmap } from '../structure/Bitmap';
@@ -154,12 +155,11 @@ export class BitmapTriples {
   }
 
   /**
-   * Start loading the subjects of the given Y positions, if that costs less than another read of the source.
+   * Start loading the subjects of the given Y positions, if the speculative reads of the turn allow it.
    */
   public speculateSubjectsOf(ys: Float64Array, pins: PinSet): Promise<void> | undefined {
     const { bitmapY } = this;
-    const cost = this.arrayY.region.source.readCost;
-    if (!cost || !(bitmapY instanceof PagedBitmap)) {
+    if (!this.arrayY.region.source.readCost || !(bitmapY instanceof PagedBitmap)) {
       return undefined;
     }
     const { region } = bitmapY;
@@ -170,7 +170,9 @@ export class BitmapTriples {
         pages.add(page);
       }
     }
-    return pages.size * region.pageSize <= cost ? this.ensureSubjects(ys, 0, ys.length, pins) : undefined;
+    return speculate(region.source, pages.size * region.pageSize) ?
+      this.ensureSubjects(ys, 0, ys.length, pins) :
+      undefined;
   }
 
   /**
@@ -190,13 +192,12 @@ export class BitmapTriples {
 
   /**
    * Start loading the Y values and the part of the Z bitmap that a range of subjects can span,
-   * while its Y range is loaded, if that costs less than another read of the source.
+   * while its Y range is loaded, if the speculative reads of the turn allow it.
    * Searches of subjects usually need them next.
    */
   protected speculateSubjects(fromSubject: number, toSubject: number, pins?: PinSet): Promise<void> | undefined {
     const { bitmapY, bitmapZ, arrayY } = this;
-    const cost = arrayY.region.source.readCost;
-    if (!cost || !(bitmapY instanceof PagedBitmap)) {
+    if (!arrayY.region.source.readCost || !(bitmapY instanceof PagedBitmap)) {
       return undefined;
     }
     const yFrom = bitmapY.selectBounds(fromSubject - 1)[0] + 1;
@@ -206,7 +207,7 @@ export class BitmapTriples {
     if (speculateZ) {
       bytes += bitmapZ.selectRangeBytes(yFrom, yTo);
     }
-    if (bytes > cost) {
+    if (!speculate(arrayY.region.source, bytes)) {
       return undefined;
     }
     return both(arrayY.ensure(yFrom, yTo, pins), speculateZ ? bitmapZ.ensureSelectRange(yFrom, yTo, pins) : undefined);

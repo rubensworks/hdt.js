@@ -1,4 +1,5 @@
 import { PinSet } from '../io/PageCache';
+import { speculate } from '../io/speculate';
 import type { LogArray } from '../structure/LogArray';
 import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
@@ -974,27 +975,27 @@ export class TriplesSearcher {
 
   /**
    * Start loading the part of the object index that an object can span, while its range is loaded,
-   * if that costs less than another read of the source.
+   * if the speculative reads of the turn allow it.
    */
   protected speculateObject(index: TriplesIndex, object: number, pins: PinSet): Promise<void> | undefined {
     const { objectBitmap, objectArray } = index;
-    const cost = objectArray.region.source.readCost;
-    if (!cost || !(objectBitmap instanceof PagedBitmap)) {
+    if (!objectArray.region.source.readCost || !(objectBitmap instanceof PagedBitmap)) {
       return undefined;
     }
     const from = objectBitmap.selectBounds(object - 1)[0] + 1;
     const to = Math.min(objectArray.length, objectBitmap.selectBounds(object)[1] + 1);
-    return ((to - from) * objectArray.bits) / 8 <= cost ? objectArray.ensure(from, to, pins) : undefined;
+    return speculate(objectArray.region.source, ((to - from) * objectArray.bits) / 8) ?
+      objectArray.ensure(from, to, pins) :
+      undefined;
   }
 
   /**
    * If the predicates of all given positions of the object index can be loaded at once
-   * for less than the cost of another read, which is checked only if the entries are loaded.
+   * as a speculative read of the turn, which is checked only if the entries are loaded.
    */
   protected cheapPredicates(objectArray: LogArray, from: number, to: number): boolean {
     const { arrayY } = this.triples;
-    const cost = arrayY.region.source.readCost;
-    if (!cost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
+    if (!arrayY.region.source.readCost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
       return false;
     }
     const { region } = arrayY;
@@ -1008,12 +1009,12 @@ export class TriplesSearcher {
         pages.add(page);
       }
     }
-    return pages.size * region.pageSize <= cost;
+    return speculate(region.source, pages.size * region.pageSize);
   }
 
   /**
    * Start loading the subjects of the positions that can still match, from the first to the last remaining position,
-   * if their index entries are loaded, and if that costs less than another read.
+   * if their index entries are loaded, and if the speculative reads of the turn allow it.
    * Searches of the matches need them next.
    */
   protected speculateMatchSubjects(
