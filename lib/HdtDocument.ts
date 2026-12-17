@@ -208,6 +208,7 @@ interface IHdtDocumentArgs {
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
   indexSource: IByteSource | undefined;
+  ranks: IByteSource | undefined;
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
@@ -276,6 +277,7 @@ export class HdtDocument {
   ) => AsyncIterator<RDF.Term[]>;
 
   private readonly indexSource: IByteSource | undefined;
+  private readonly ranks: IByteSource | undefined;
   private readonly indexRanks: IByteSource | undefined;
   private readonly generateIndex: boolean;
   private readonly residentCache: PageCache;
@@ -328,6 +330,7 @@ export class HdtDocument {
     this.dataFactory = args.dataFactory;
     this.converter = new TermConverter(args.dataFactory);
     this.indexSource = args.indexSource;
+    this.ranks = args.ranks;
     this.indexRanks = args.indexRanks;
     this.generateIndex = args.generateIndex;
     this.residentCache = args.residentCache;
@@ -454,6 +457,7 @@ export class HdtDocument {
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
       indexSource,
+      ranks: options.ranks === false ? undefined : options.ranks,
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       storeIndex: options.storeIndex,
@@ -510,13 +514,21 @@ export class HdtDocument {
   public static async fromFile(path: string, options: IHdtFileOptions = {}): Promise<HdtDocument> {
     let index = options.index;
     let indexRanks = options.indexRanks;
+    // Sources that are opened here, which are closed if the document can not be opened
+    const opened: IByteSource[] = [];
     if (index === undefined) {
       for (const indexPath of [ `${path}.index.v1-1`, `${path}.index` ]) {
         if (await fileExists(indexPath)) {
           index = options.loadIntoMemory ?
             new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
             new ByteSourceFile(indexPath, { sync: options.syncReads ?? true });
-          indexRanks ??= await optionalFile(`${indexPath}.ranks`, options);
+          opened.push(index);
+          if (indexRanks === undefined) {
+            indexRanks = await optionalFile(`${indexPath}.ranks`, options);
+            if (indexRanks) {
+              opened.push(indexRanks);
+            }
+          }
           break;
         }
       }
@@ -524,19 +536,32 @@ export class HdtDocument {
     const source = options.loadIntoMemory ?
       new ByteSourceBuffer(await readFileToBuffer(path)) :
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
-    const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
+    opened.push(source);
+    let ranks = options.ranks;
+    if (ranks === undefined) {
+      ranks = await optionalFile(`${path}.ranks`, options);
+      if (ranks) {
+        opened.push(ranks);
+      }
+    }
     const writeIndex = index === undefined && (options.writeIndex ?? true);
-    const document = await HdtDocument.fromSource(source, {
-      ...options,
-      cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
-      residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
-      index,
-      ranks,
-      indexRanks,
-      storeIndex: options.storeIndex ?? (writeIndex ?
-        chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
-        undefined),
-    });
+    let document: HdtDocument;
+    try {
+      document = await HdtDocument.fromSource(source, {
+        ...options,
+        cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
+        residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
+        index,
+        ranks,
+        indexRanks,
+        storeIndex: options.storeIndex ?? (writeIndex ?
+          chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
+          undefined),
+      });
+    } catch (error: unknown) {
+      await Promise.all(opened.map(opening => opening.close()));
+      throw error;
+    }
     if (writeIndex && !options.storeIndex && (options.generateIndex ?? true) &&
       TriplesIndex.estimateGenerationBytes(document.triples, document.dictionary.numObjects) >
       (options.indexMemoryLimit ?? totalMemory() / 2)) {
@@ -1900,12 +1925,14 @@ export class HdtDocument {
   }
 
   /**
-   * Close the underlying sources.
+   * Close the underlying sources, including those of rank directories.
    */
   public async close(): Promise<void> {
     await this.indexStored();
     await this.source.close();
     await this.indexSource?.close();
+    await this.ranks?.close();
+    await this.indexRanks?.close();
   }
 
   /**
