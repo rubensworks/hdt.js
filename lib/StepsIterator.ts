@@ -1,6 +1,18 @@
 import { AsyncIterator } from 'asynciterator';
 import type { ItemSteps } from './util/Steps';
 
+// Items after which the iterator waits for other tasks
+const YIELD_ITEMS = 4_096;
+
+// Browsers have no setImmediate, and timers there wait for other tasks as well
+function scheduleMacrotask(callback: () => void): void {
+  if (typeof setImmediate === 'function') {
+    setImmediate(callback);
+  } else {
+    setTimeout(callback, 0);
+  }
+}
+
 /**
  * An async iterator over steps that produce arrays of items.
  * Items are read synchronously, and the iterator only waits when the steps must load data.
@@ -10,6 +22,7 @@ export class StepsIterator<T> extends AsyncIterator<T> {
   private items: T[] = [];
   private index = 0;
   private waiting = false;
+  private produced = 0;
 
   public constructor(steps: ItemSteps<T>) {
     super();
@@ -20,6 +33,17 @@ export class StepsIterator<T> extends AsyncIterator<T> {
   public override read(): T | null {
     while (this.index >= this.items.length) {
       if (!this.steps || this.waiting) {
+        return null;
+      }
+      if (this.produced >= YIELD_ITEMS) {
+        // Let consumers that handle items asynchronously catch up, as data that is loaded produces items without end
+        this.produced = 0;
+        this.waiting = true;
+        this.readable = false;
+        scheduleMacrotask(() => {
+          this.waiting = false;
+          this.readable = true;
+        });
         return null;
       }
       let step: IteratorResult<T[] | Promise<void>, void>;
@@ -47,6 +71,7 @@ export class StepsIterator<T> extends AsyncIterator<T> {
       }
       this.items = step.value;
       this.index = 0;
+      this.produced += step.value.length;
     }
     return this.items[this.index++];
   }

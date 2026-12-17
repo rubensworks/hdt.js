@@ -27,6 +27,39 @@ describe('StepsIterator', () => {
     await expect(new StepsIterator(steps()).toArray()).rejects.toThrow('load');
   });
 
+  it('waits for other tasks after producing many items', async() => {
+    function* steps(): ItemSteps<number> {
+      for (let i = 0; i < 3; i++) {
+        yield Array.from({ length: 4_096 }, (value, j) => (i * 4_096) + j);
+      }
+    }
+    const iterator = new StepsIterator(steps());
+    const items: number[] = [];
+    for (let item = iterator.read(); item !== null; item = iterator.read()) {
+      items.push(item);
+    }
+    expect(items).toHaveLength(4_096);
+    expect(iterator.readable).toBe(false);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(iterator.readable).toBe(true);
+    await expect(iterator.toArray()).resolves.toEqual(Array.from({ length: 8_192 }, (value, i) => 4_096 + i));
+  });
+
+  it('waits with a timer where setImmediate is not available', async() => {
+    const { setImmediate } = globalThis;
+    function* steps(): ItemSteps<number> {
+      yield Array.from({ length: 4_096 }, (value, i) => i);
+      yield [ 4_096 ];
+    }
+    try {
+      (<any> globalThis).setImmediate = undefined;
+      const iterator = new StepsIterator(steps());
+      await expect(iterator.toArray()).resolves.toHaveLength(4_097);
+    } finally {
+      globalThis.setImmediate = setImmediate;
+    }
+  });
+
   it('finishes steps when destroyed', async() => {
     const finished = jest.fn();
     function* steps(): ItemSteps<number> {
