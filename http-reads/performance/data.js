@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797485374268,
+  "lastUpdate": 1797488716326,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -167,6 +167,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "0ff5a5662ac966187e8628375b51dc1142d0606b",
+          "message": "Retry conflicting commits fewer times in a test of concurrent writers\n\nThe test mocks refresh, so every retry of the first writer conflicts\nagain, and the commit only fails after the default of 50 retries with\nrandom backoff. That took about 2.5 s locally (on master as well), and\nexceeded the 5 s timeout of a CI runner with Node 24, after which the\nnext test failed too, as the fs.link mock of the timed out test stayed\nin place. With 2 retries, the test takes 40 ms and checks the same.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T06:22:03Z",
+          "tree_id": "d96d0eadca9e742905e0caa1612a54debb29d99a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/0ff5a5662ac966187e8628375b51dc1142d0606b"
+        },
+        "date": 1797488715912,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1095.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1072.2,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 205.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 74.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 109.3,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.5,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 7.883,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.794,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 29.928,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 27.982,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.051,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.5,
             "unit": "ms"
           }
         ]
