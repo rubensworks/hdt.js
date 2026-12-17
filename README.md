@@ -107,6 +107,31 @@ Undefined and `null` terms are wildcards that are not bound.
 Repeated variables are bound once, and only match equal terms.
 Bindings can also be consumed in batches via `searchBindingBatches`.
 
+### Evaluating basic graph patterns
+
+Triple patterns can be joined within the document, on term ids,
+so that only the terms of the projected variables are created:
+
+```typescript
+const person = DF.variable('person');
+const name = DF.variable('name');
+for await (const [ personTerm, nameTerm ] of document.queryBgp([
+  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/knows'), DF.namedNode('http://example.org/alice') ],
+  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/name'), name ],
+], [ person, name ])) {
+  console.log(personTerm, nameTerm);
+}
+```
+
+Patterns are ordered by their estimated number of solutions,
+and each next pattern is joined by looking up the bound terms of a batch of solutions at once,
+so that over HTTP, the parts of the file that a batch needs are read together.
+Solutions contain duplicates, as in SPARQL without `DISTINCT`.
+Variables that occur once and are not projected are counted instead of enumerated.
+A variable can not be both a predicate and a subject or object.
+Projected variables that are not in the patterns are `undefined`.
+The options of the third argument are documented by `IBgpOptions`.
+
 ### Querying with SPARQL
 
 Documents are [RDF/JS sources](https://rdf.js.org/stream-spec/#source-interface), so they can be queried with [Comunica](https://comunica.dev/):
@@ -120,6 +145,8 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 
 Documents also implement Comunica's extended RDF/JS source interface,
 which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
+Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
+evaluated and estimated by the document, as `queryBgp` does.
 Distinct terms and blank node detection are only available for documents of which all data can be read synchronously,
 which is the case for buffers, and for files with `syncReads`.
 

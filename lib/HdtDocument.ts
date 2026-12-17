@@ -1,6 +1,8 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
+import type { BgpPattern, IBgpOptions } from './BgpEvaluator';
+import { BgpEvaluator } from './BgpEvaluator';
 import { totalMemory, writeAtomically, writeAtomicallyAt } from './dataset/files';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { PfcSection } from './dictionary/PfcSection';
@@ -237,6 +239,7 @@ export class HdtDocument {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    bgp: boolean;
   };
 
   /**
@@ -341,6 +344,7 @@ export class HdtDocument {
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
+      bgp: true,
     };
     if (this.synchronous) {
       this.getBindings = (bindingsFactory, subject, predicate, object, graph) =>
@@ -1403,6 +1407,58 @@ export class HdtDocument {
       this.objectTerms[slot] = term;
     }
     return term;
+  }
+
+  /**
+   * Evaluate a basic graph pattern, producing the terms of the projected variables per solution,
+   * with duplicates, as SPARQL does without DISTINCT.
+   * Joins are done on ids, and only projected variables are converted to terms.
+   * @param patterns Triple patterns, of which variables are RDF/JS variables.
+   * @param projection Variables to produce.
+   * @param options Options.
+   */
+  public queryBgp(
+    patterns: BgpPattern[],
+    projection: RDF.Variable[],
+    options?: IBgpOptions,
+  ): AsyncIterator<(RDF.Term | undefined)[]> {
+    return new StepsIterator(new BgpEvaluator(this, options).evaluateSteps(patterns, projection));
+  }
+
+  /**
+   * Evaluate a basic graph pattern, as an RDF/JS source extension for query engines such as Comunica.
+   * Produces the terms of the projected variables per solution, or undefined if the patterns are not supported,
+   * which is the case for patterns of named graphs and for variables that are both predicates and subjects or objects.
+   * @param patterns Quad patterns, of which variables are RDF/JS variables.
+   * @param projection Variables to produce.
+   */
+  public matchBgp(
+    patterns: RDF.BaseQuad[],
+    projection: RDF.Variable[],
+  ): AsyncIterator<(RDF.Term | undefined)[]> | undefined {
+    const triples = HdtDocument.toBgpPatterns(patterns);
+    return triples && this.queryBgp(triples, projection);
+  }
+
+  /**
+   * Estimate the number of solutions of a basic graph pattern that `matchBgp` supports.
+   * @param patterns Quad patterns, of which variables are RDF/JS variables.
+   * @param projection Variables that will be produced.
+   */
+  public async countBgp(patterns: RDF.BaseQuad[], projection: RDF.Variable[]): Promise<number> {
+    const triples = HdtDocument.toBgpPatterns(patterns);
+    if (!triples) {
+      throw new Error('Unsupported basic graph pattern');
+    }
+    return runSteps(new BgpEvaluator(this).estimateSteps(triples, projection));
+  }
+
+  protected static toBgpPatterns(patterns: RDF.BaseQuad[]): BgpPattern[] | undefined {
+    if (patterns.some(pattern => pattern.graph.termType !== 'DefaultGraph')) {
+      return undefined;
+    }
+    const triples = patterns.map((pattern): BgpPattern => [ pattern.subject, pattern.predicate, pattern.object ]);
+    return BgpEvaluator.supports(triples) ? triples : undefined;
   }
 
   /**

@@ -1,3 +1,4 @@
+export * from './lib/BgpEvaluator';
 export * from './lib/dictionary/FourSectionDictionary';
 export * from './lib/dictionary/PfcSection';
 export * from './lib/dictionary/TermConverter';

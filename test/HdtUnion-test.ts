@@ -83,7 +83,10 @@ describe('HdtUnion', () => {
     expect(union.matchDistinctTerms).toBeUndefined();
     expect(union.countNodes).toBeUndefined();
     expect(union.matchNodes).toBeUndefined();
-    expect(union.features).toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false });
+    expect(union.features)
+      .toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, bgp: false });
+    expect(union.matchBgp).toBeUndefined();
+    expect(union.countBgp).toBeUndefined();
   });
 
   it('behaves like a single document', async() => {
@@ -97,6 +100,11 @@ describe('HdtUnion', () => {
     const iterator = <KeyedStepsIterator> single.matchBindings(BF, s, p, o, G);
     expect(iterator.resultOrder).toEqual([ 'subject' ]);
     iterator.destroy();
+    const bgp = [ DF.quad(s, p, o), DF.quad(o, DF.variable('q'), DF.variable('x')) ];
+    const solutions = await whole.matchBgp(bgp, [ s, o ])!.toArray();
+    expect(solutions.length).toBeGreaterThan(0);
+    await expect(single.matchBgp!(bgp, [ s, o ])!.toArray()).resolves.toEqual(solutions);
+    await expect(single.countBgp!(bgp, [ s, o ])).resolves.toBe(await whole.countBgp(bgp, [ s, o ]));
   });
 
   it('contains nothing without documents', async() => {
