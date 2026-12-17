@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
-import type { IHdtDocumentOptions } from '../lib/HdtDocument';
+import type { IHdtDocumentOptions, IHdtFileOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceFile } from '../lib/io/ByteSourceFile';
 import type { PageCache } from '../lib/io/PageCache';
@@ -67,6 +67,7 @@ describe('HdtDocument with bitmaps of many pages', () => {
     writeFileSync(path, await collect(serializeHdt(quads)));
     const generated = await HdtDocument.fromFile(path, { index: false });
     writeFileSync(`${path}.index.v1-1`, await collect(generated.serializeIndex()));
+    await generated.close();
     resident = await HdtDocument.fromFile(path);
     let seed = 3;
     for (let i = 0; i < 60; i++) {
@@ -74,6 +75,23 @@ describe('HdtDocument with bitmaps of many pages', () => {
       triples.push(await search(resident, 0, 0, 0, seed % resident.triples.numTriples, 1));
     }
   }, 60_000);
+
+  afterEach(async() => {
+    await Promise.all(documents.splice(0).map(document => document.close()));
+  });
+
+  afterAll(async() => {
+    await resident.close();
+  });
+
+  // Documents that a test opens, which are closed after it, since tests may run in a process that outlives them
+  const documents: HdtDocument[] = [];
+
+  async function fromFile(file: string, options?: IHdtFileOptions): Promise<HdtDocument> {
+    const document = await HdtDocument.fromFile(file, options);
+    documents.push(document);
+    return document;
+  }
 
   async function expectSameResults(document: HdtDocument): Promise<void> {
     expect(document.triples.bitmapZ).toBeInstanceOf(PagedBitmap);
@@ -109,11 +127,11 @@ describe('HdtDocument with bitmaps of many pages', () => {
   }
 
   it('produces the same results with paged bitmaps', async() => {
-    await expectSameResults(await HdtDocument.fromFile(path, paged));
+    await expectSameResults(await fromFile(path, paged));
   }, 60_000);
 
   it('produces the same results if only large bitmaps are paged', async() => {
-    const document = await HdtDocument.fromFile(path, { ...paged, residentSize: 16_000, indexRanks: false });
+    const document = await fromFile(path, { ...paged, residentSize: 16_000, indexRanks: false });
     expect(document.triples.bitmapY).not.toBeInstanceOf(PagedBitmap);
     expect(document.dictionary.predicates.blocks.region.resident).toBe(true);
     await expectSameResults(document);
@@ -123,34 +141,48 @@ describe('HdtDocument with bitmaps of many pages', () => {
   }, 60_000);
 
   it('produces the same results with paged bitmaps and a generated index', async() => {
-    await expectSameResults(await HdtDocument.fromFile(path, { ...paged, index: false }));
+    await expectSameResults(await fromFile(path, { ...paged, index: false }));
   }, 60_000);
 
   it('reads rank directories next to files instead of the bitmaps', async() => {
-    const index = await HdtDocument.fromFile(path, paged);
+    const index = await fromFile(path, paged);
     writeFileSync(`${path}.ranks`, await resident.serializeRanks());
     writeFileSync(`${path}.index.v1-1.ranks`, await index.serializeIndexRanks());
     const scan = jest.spyOn(PagedBitmap, 'scan');
     try {
-      const document = await HdtDocument.fromFile(path, paged);
+      const document = await fromFile(path, paged);
       await expectSameResults(document);
       expect(scan).not.toHaveBeenCalled();
+      // Closing the document closes its rank directories as well
+      const close = jest.spyOn(ByteSourceFile.prototype, 'close');
+      try {
+        await document.close();
+        expect(close).toHaveBeenCalledTimes(4);
+      } finally {
+        close.mockRestore();
+      }
     } finally {
       scan.mockRestore();
     }
-    // Corrupt directories are not ignored
+    // Corrupt directories are not ignored, and the files are closed then
     writeFileSync(`${path}.ranks`, 'corrupt');
-    await expect(HdtDocument.fromFile(path, paged)).rejects.toThrow('Invalid rank directory');
+    const close = jest.spyOn(ByteSourceFile.prototype, 'close');
+    try {
+      await expect(fromFile(path, paged)).rejects.toThrow('Invalid rank directory');
+      expect(close).toHaveBeenCalledTimes(4);
+    } finally {
+      close.mockRestore();
+    }
     // Documents of which bitmaps are loaded completely do not read them
-    await expect(HdtDocument.fromFile(path)).resolves.toBeInstanceOf(HdtDocument);
-    await expect(HdtDocument.fromFile(path, { ...paged, ranks: false })).resolves.toBeInstanceOf(HdtDocument);
+    await expect(fromFile(path)).resolves.toBeInstanceOf(HdtDocument);
+    await expect(fromFile(path, { ...paged, ranks: false })).resolves.toBeInstanceOf(HdtDocument);
     rmSync(`${path}.ranks`);
     rmSync(`${path}.index.v1-1.ranks`);
   }, 60_000);
 
   it('produces the same bindings in the order of subjects with paged bitmaps', async() => {
-    const document = await HdtDocument.fromFile(path, { ...paged, orderedBindings: true });
-    const ordered = await HdtDocument.fromFile(path, { orderedBindings: true });
+    const document = await fromFile(path, { ...paged, orderedBindings: true });
+    const ordered = await fromFile(path, { orderedBindings: true });
     const predicate = DF.namedNode(`${EX}p1`);
     for (const object of [ DF.variable('o'), DF.literal('o7') ]) {
       const iterator = <KeyedStepsIterator> document
@@ -163,15 +195,15 @@ describe('HdtDocument with bitmaps of many pages', () => {
 
   it('reads large parts of files in smaller pages, and caches more of files', async() => {
     const cache = (document: HdtDocument): PageCache => (<any> document).cache;
-    const defaults = cache(await HdtDocument.fromFile(path));
+    const defaults = cache(await fromFile(path));
     expect(defaults.maxBytes).toBe(536_870_912);
-    expect((<any> await HdtDocument.fromFile(path)).residentSize).toBe(1_073_741_824);
-    expect((<any> await HdtDocument.fromFile(path, { residentSize: 10 })).residentSize).toBe(10);
+    expect((<any> await fromFile(path)).residentSize).toBe(1_073_741_824);
+    expect((<any> await fromFile(path, { residentSize: 10 })).residentSize).toBe(10);
     expect(defaults.largeRegions).toEqual({ length: 67_108_864, pageSize: 16_384 });
-    expect(cache(await HdtDocument.fromFile(path, { cacheSize: 1_000 })).maxBytes).toBe(1_000);
+    expect(cache(await fromFile(path, { cacheSize: 1_000 })).maxBytes).toBe(1_000);
     // Unless page sizes are configured
-    expect(cache(await HdtDocument.fromFile(path, { pageSize: 32_768 })).largeRegions).toBeUndefined();
-    expect(cache(await HdtDocument.fromFile(path, { dictionaryPageSize: 32_768 })).largeRegions).toBeUndefined();
+    expect(cache(await fromFile(path, { pageSize: 32_768 })).largeRegions).toBeUndefined();
+    expect(cache(await fromFile(path, { dictionaryPageSize: 32_768 })).largeRegions).toBeUndefined();
     // Sources that prefer small pages already use them
     const file = new ByteSourceFile(path);
     const smallPages = await HdtDocument.fromSource({
@@ -183,15 +215,16 @@ describe('HdtDocument with bitmaps of many pages', () => {
     });
     expect(cache(smallPages).largeRegions).toBeUndefined();
     expect(cache(smallPages).maxBytes).toBe(134_217_728);
+    await smallPages.close();
   }, 60_000);
 
   it('only serializes rank directories of indexes that were read', async() => {
-    const document = await HdtDocument.fromFile(path, { index: false });
+    const document = await fromFile(path, { index: false });
     await expect(document.serializeIndexRanks()).rejects.toThrow('The index was not read from an index source');
   }, 60_000);
 
   it('deletes triples and merges views with paged bitmaps', async() => {
-    const document = await HdtDocument.fromFile(path, paged);
+    const document = await fromFile(path, paged);
     const positions = [ 5, 149_999, 150_000, 229_999 ];
     const deletions = await TripleDeletions.create(document.triples, positions);
     const view = document.withDeletions(deletions);

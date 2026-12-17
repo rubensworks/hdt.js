@@ -106,6 +106,7 @@ describe('HdtDatasetSource', () => {
     const lazySource = new HdtDatasetSource(lazy);
     expect(lazySource.getBindings).toBeUndefined();
     expect(lazySource.countDistinctTerms).toBeUndefined();
+    await lazy.close();
   });
 });
 
