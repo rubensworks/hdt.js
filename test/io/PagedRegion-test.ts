@@ -226,10 +226,26 @@ describe('PagedRegion', () => {
       expect(region.bytes(0, 80)).toEqual(DATA.subarray(10, 90));
     });
 
+    it('charges the fixed cost of reads that start in the same turn once', async() => {
+      const source = { ...createDeferredSource(), readCost: 48 };
+      const region = new PagedRegion(source, new PageCache(1_000), 10, 80, 16);
+      const first = region.ensure(32, 33)!;
+      const second = region.ensure(0, 1)!;
+      expect(source.pending.map(read => [ read.offset, read.length ])).toEqual([[ 42, 24 ], [ 10, 24 ]]);
+      for (const read of source.pending) {
+        read.resolve();
+      }
+      await first;
+      await second;
+      expect(region.pages.filter(Boolean)).toHaveLength(2);
+    });
+
     it('does not join runs over pages that are being loaded', async() => {
       const source = { ...createDeferredSource(), readCost: 48 };
       const region = new PagedRegion(source, new PageCache(1_000), 10, 80, 16);
       const first = region.ensure(32, 33)!;
+      // A later turn pays the fixed cost again
+      await Promise.resolve();
       const second = region.ensure(0, 1)!;
       expect(source.pending.map(read => [ read.offset, read.length ])).toEqual([[ 42, 24 ], [ 10, 40 ], [ 58, 32 ]]);
       for (const read of source.pending) {

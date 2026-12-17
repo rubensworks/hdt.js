@@ -36,6 +36,8 @@ export class PagedRegion {
   private present = 0;
   // Cost of the reads so far, in bytes, for sources with a read cost
   private spent = 0;
+  // If the fixed cost of a read is spent in this turn
+  private charged = false;
   private readonly readsRest: boolean;
 
   /**
@@ -258,8 +260,14 @@ export class PagedRegion {
     if (runs.length === 0) {
       return false;
     }
-    // Parallel reads pay the fixed cost once
-    this.spent += cost;
+    // Reads that start in the same turn are parallel, and pay the fixed cost once
+    if (!this.charged) {
+      this.charged = true;
+      this.spent += cost;
+      queueMicrotask(() => {
+        this.charged = false;
+      });
+    }
     for (const [ first, last ] of runs) {
       this.spent += (last - first + 1) * this.pageSize;
     }
