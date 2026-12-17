@@ -73,7 +73,7 @@ export class PrefetchingByteSource implements IByteSource {
   }
 
   public getSize(): Promise<number> {
-    this.start().catch(() => {});
+    this.prefetches ??= this.start();
     return this.source.getSize();
   }
 

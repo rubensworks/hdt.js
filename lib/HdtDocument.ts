@@ -22,7 +22,7 @@ import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
 import { readCrc } from './structure/PagedBitmap';
-import type { IOpenRange, IRankDirectoryEntry, IRanksFile } from './structure/RankDirectory';
+import type { IOpenRange, IRankDirectoryEntry, IRanksFile, IRanksFileTarget } from './structure/RankDirectory';
 import { parseRanksFile, serializeRanksFile } from './structure/RankDirectory';
 import type {
   IKeyedBatch,
@@ -48,6 +48,7 @@ import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
+import { crc32c } from './util/Crc';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -197,6 +198,10 @@ export interface ISearchTriplesOptions {
 interface IHdtDocumentArgs {
   source: IByteSource;
   header: string;
+  /**
+   * The size of the file and the CRC of its start up to the end of the header, which identify it.
+   */
+  target: IRanksFileTarget;
   dictionary: FourSectionDictionary;
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
@@ -388,6 +393,12 @@ export class HdtDocument {
     const headerLength = Number(headerCi.properties.length);
     const header = new TextDecoder().decode(headerLength > 0 ? await reader.window(position, headerLength) : undefined);
     position += headerLength;
+    // Identifies the file for ranks files
+    const target = {
+      size: await source.getSize(),
+      headerLength: position,
+      headerCrc: crc32c(await reader.window(0, position), 0, position),
+    };
 
     // Dictionary and triples
     const residentSize = source.inMemory ? Number.POSITIVE_INFINITY : options.residentSize ?? 67_108_864;
@@ -401,9 +412,10 @@ export class HdtDocument {
     );
     position += byteLength;
     if (options.ranks && !source.inMemory && !source.readInto) {
-      // Sampled keys make remote lookups read fewer blocks
-      // An invalid ranks file only fails opening if its rank directories are needed
-      const samples = (await loadRanksFile(options.ranks).catch((): IRanksFile | undefined => void 0))?.samples ?? [];
+      // Sampled keys make remote lookups read fewer blocks, if they were made for this file.
+      // An invalid ranks file only fails opening if its rank directories are needed.
+      const file = await loadRanksFile(options.ranks).catch((): IRanksFile | undefined => void 0);
+      const samples = file?.target && sameTarget(file.target, target) ? file.samples : [];
       for (const section of [ dictionary.shared, dictionary.subjects, dictionary.predicates, dictionary.objects ]) {
         samples.some(sample => section.useSamples(sample));
       }
@@ -432,6 +444,7 @@ export class HdtDocument {
     const document = new HdtDocument({
       source,
       header,
+      target,
       dictionary,
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
@@ -689,11 +702,15 @@ export class HdtDocument {
   }
 
   /**
-   * Serialize the rank directory of the bitmaps of the HDT file, so that bitmaps that are loaded in pages
-   * do not have to be read once when opening, which matters for large files that are read remotely.
+   * Serialize the ranks file of the HDT file, which helps reading it remotely.
+   * It contains the rank directories of the bitmaps, so that bitmaps that are loaded in pages
+   * do not have to be read once when opening, the ranges that opening reads, so that they can be read in parallel,
+   * and sampled keys of the dictionary, so that a lookup reads only the blocks between two samples.
    * Stored at `<file>.ranks`, it is found by `fromFile` and `fromUrl`.
+   * @param options Options.
+   * @param options.sampleSpan The number of bytes of dictionary text per sample.
    */
-  public async serializeRanks(): Promise<Uint8Array<ArrayBuffer>> {
+  public async serializeRanks(options: { sampleSpan?: number } = {}): Promise<Uint8Array<ArrayBuffer>> {
     const bitmaps = [ this.triples.bitmapY, this.triples.bitmapZ ];
     const directories = await Promise.all(bitmaps.map(bitmap => rankDirectoryEntry(this.source, bitmap)));
     // The reads of opening remotely with default options
@@ -703,13 +720,14 @@ export class HdtDocument {
     const { shared, subjects, predicates, objects } = this.dictionary;
     const samples = [];
     for (const section of [ shared, subjects, predicates, objects ]) {
-      samples.push(await section.computeSamples(65_536));
+      samples.push(await section.computeSamples(options.sampleSpan ?? 65_536));
     }
-    return serializeRanksFile({ directories, openRanges, samples });
+    return serializeRanksFile({ target: this.args.target, directories, openRanges, samples });
   }
 
   /**
-   * Serialize the rank directory of the bitmaps of the index, which must have been read from an index source.
+   * Serialize the ranks file of the index, which must have been read from an index source.
+   * It contains the rank directories of the bitmaps of the index and the ranges that opening the index reads.
    * Stored at `<index file>.ranks`, it is found by `fromFile` and `fromUrl`.
    */
   public async serializeIndexRanks(): Promise<Uint8Array<ArrayBuffer>> {
@@ -1911,6 +1929,10 @@ function rankDirectoryLoader(
   source: IByteSource | false | undefined,
 ): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
   return async() => source ? (await loadRanksFile(source))?.directories : undefined;
+}
+
+function sameTarget(a: IRanksFileTarget, b: IRanksFileTarget): boolean {
+  return a.size === b.size && a.headerLength === b.headerLength && a.headerCrc === b.headerCrc;
 }
 
 /**

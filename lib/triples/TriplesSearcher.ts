@@ -396,7 +396,8 @@ export class TriplesSearcher {
 
   /**
    * Make sure the Y values of a subject are loaded, and if they must be loaded,
-   * load its Z values in parallel, which searches of its predicates or objects need next.
+   * load the Z range of the subject in parallel, and its Z values if that range is known,
+   * which searches of its predicates or objects need next.
    */
   protected* loadSubjectSteps(yFrom: number, yTo: number, pins: PinSet): Steps<void> {
     const loadingY = this.triples.arrayY.ensure(yFrom, yTo, pins);
@@ -406,10 +407,6 @@ export class TriplesSearcher {
     const loadingZRange = this.triples.ensureZRange(yFrom, yTo, pins);
     const loadingZ = loadingZRange ? undefined : this.ensureSubjectZ(yFrom, yTo, pins);
     yield Promise.all([ loadingY, loadingZRange, loadingZ ]).then(() => {});
-    if (loadingZRange) {
-      // Loads while the Y values are searched
-      this.ensureSubjectZ(yFrom, yTo, pins)?.catch(() => {});
-    }
   }
 
   private ensureSubjectZ(yFrom: number, yTo: number, pins: PinSet): Promise<void> | undefined {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
@@ -9,11 +9,12 @@ import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceFile } from '../lib/io/ByteSourceFile';
 import type { PageCache } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
+import { serializeRanksFile } from '../lib/structure/RankDirectory';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
 import { catHdt } from '../lib/write/catHdt';
 import { serializeHdt } from '../lib/write/serializeHdt';
-import { BF } from './util';
+import { BF, createFetch } from './util';
 
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
@@ -146,6 +147,38 @@ describe('HdtDocument with bitmaps of many pages', () => {
     await expect(HdtDocument.fromFile(path, { ...paged, ranks: false })).resolves.toBeInstanceOf(HdtDocument);
     rmSync(`${path}.ranks`);
     rmSync(`${path}.index.v1-1.ranks`);
+  }, 60_000);
+
+  it('reads ranks files over HTTP, of which the opening ranges are read in parallel', async() => {
+    const url = 'http://example.org/data.hdt';
+    const indexed = await HdtDocument.fromFile(path, paged);
+    const files = {
+      [url]: new Uint8Array(readFileSync(path)),
+      [`${url}.ranks`]: await resident.serializeRanks({ sampleSpan: 1_024 }),
+      [`${url}.index.v1-1`]: new Uint8Array(readFileSync(`${path}.index.v1-1`)),
+      [`${url}.index.v1-1.ranks`]: await indexed.serializeIndexRanks(),
+    };
+    // Opening ranges of bitmap data are skipped if the bitmaps are paged
+    await expectSameResults(await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) }));
+
+    const opened = async(options: IHdtDocumentOptions): Promise<number> => {
+      const fetch = createFetch(files);
+      const document = await HdtDocument.fromUrl(url, { ...options, fetch });
+      const requests = fetch.requests.length;
+      await expect(search(document, 0, 0, 0, 1_000, 5)).resolves.toEqual(await search(resident, 0, 0, 0, 1_000, 5));
+      await expect(search(document, 0, 1, 0, 7, 5)).resolves.toEqual(await search(resident, 0, 1, 0, 7, 5));
+      await document.close();
+      return requests;
+    };
+    const withoutRanks = await opened({ ranks: false, indexRanks: false });
+    await expect(opened({})).resolves.toBeLessThan(withoutRanks);
+    // Opening ranges of bitmaps without directory are read
+    files[`${url}.ranks`] = serializeRanksFile({
+      directories: [],
+      openRanges: [{ start: 200_000, end: 200_010, bitmap: 5 }],
+      samples: [],
+    });
+    await expect(opened({})).resolves.toBe(withoutRanks + 3);
   }, 60_000);
 
   it('produces the same bindings in the order of subjects with paged bitmaps', async() => {

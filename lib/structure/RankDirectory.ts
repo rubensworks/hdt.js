@@ -6,6 +6,7 @@ const VERSION_2 = 0x02;
 const TAG_DIRECTORIES = 1;
 const TAG_OPEN_RANGES = 2;
 const TAG_SAMPLES = 3;
+const TAG_FILE = 4;
 
 /**
  * The rank directory of a bitmap of a file, which is the number of ones per superblock.
@@ -126,9 +127,22 @@ export interface IOpenRange {
 }
 
 /**
+ * What identifies the file of a ranks file, which parts that depend on the whole file are checked against.
+ */
+export interface IRanksFileTarget {
+  size: number;
+  /**
+   * Length of the start of the file of which the CRC is kept, such as up to the end of the HDT header.
+   */
+  headerLength: number;
+  headerCrc: number;
+}
+
+/**
  * The contents of a ranks file, which helps reading its HDT or index file remotely.
  */
 export interface IRanksFile {
+  target?: IRanksFileTarget;
   directories: Map<number, IRankDirectoryEntry>;
   /**
    * The ranges that opening the file reads with default options.
@@ -144,6 +158,14 @@ export interface IRanksFile {
 export function serializeRanksFile(file: Omit<IRanksFile, 'directories'> & { directories: IRankDirectoryEntry[] }):
 Uint8Array<ArrayBuffer> {
   const sections: [number, Uint8Array][] = [];
+  if (file.target) {
+    const bytes = new Uint8Array(20);
+    const view = new DataView(bytes.buffer);
+    view.setFloat64(0, file.target.size, true);
+    view.setFloat64(8, file.target.headerLength, true);
+    view.setUint32(16, file.target.headerCrc, true);
+    sections.push([ TAG_FILE, bytes ]);
+  }
   // Directories in the same layout as version 1, without magic and CRC
   const directories = serializeRankDirectory(file.directories);
   sections.push([ TAG_DIRECTORIES, directories.subarray(MAGIC.length, -4) ]);
@@ -215,7 +237,13 @@ export function parseRanksFile(bytes: Uint8Array): IRanksFile {
     const length = view.getUint32(position + 1, true);
     const start = position + 5;
     position = start + length;
-    if (tag === TAG_DIRECTORIES) {
+    if (tag === TAG_FILE) {
+      file.target = {
+        size: view.getFloat64(start, true),
+        headerLength: view.getFloat64(start + 8, true),
+        headerCrc: view.getUint32(start + 16, true),
+      };
+    } else if (tag === TAG_DIRECTORIES) {
       file.directories = parseDirectoryEntries(view, start);
     } else if (tag === TAG_OPEN_RANGES) {
       const count = view.getFloat64(start, true);

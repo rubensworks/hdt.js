@@ -6,7 +6,8 @@ import { PagedRegion } from '../../lib/io/PagedRegion';
 import { LogArray } from '../../lib/structure/LogArray';
 import { crc8 } from '../../lib/util/Crc';
 import { EndOfWindowError } from '../../lib/util/EndOfWindowError';
-import { ASSETS, readAsset, readExpected } from '../util';
+import { runSteps } from '../../lib/util/Steps';
+import { ASSETS, createFetch, readAsset, readExpected } from '../util';
 
 function header(type: number, values: number[]): Uint8Array {
   const data = [ type, ...values ];
@@ -120,5 +121,92 @@ describe('PfcSection', () => {
     const pins = new PinSet();
     await expect(section.locate(encoder.encode('!'), pins)).resolves.toBe(0);
     pins.release();
+  });
+});
+
+describe('PfcSection with sampled keys of a ranks file', () => {
+  const URL = 'http://example.org/synthetic.hdt';
+  const encoder = new TextEncoder();
+  let resident: HdtDocument;
+  let ranks: Uint8Array<ArrayBuffer>;
+
+  beforeAll(async() => {
+    resident = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    // Samples of every block
+    ranks = await resident.serializeRanks({ sampleSpan: 1 });
+  });
+
+  function open(ranksFile = ranks): Promise<HdtDocument> {
+    const fetch = createFetch({ [URL]: readAsset('synthetic.hdt'), [`${URL}.ranks`]: ranksFile });
+    return HdtDocument.fromUrl(URL, { pageSize: 64, fetch });
+  }
+
+  function sections(document: HdtDocument): PfcSection[] {
+    const { shared, subjects, predicates, objects } = document.dictionary;
+    return [ shared, subjects, predicates, objects ];
+  }
+
+  async function expectSameLookups(document: HdtDocument): Promise<void> {
+    const expectedSections = sections(resident);
+    for (const [ i, section ] of sections(document).entries()) {
+      const values = Array.from({ length: section.numStrings }, (value, j) => expectedSections[i].extract(j + 1));
+      // Strings, and keys between and around them
+      const keys = [ '', '\uFFFF', ...values.flatMap(value => [ value, `${value}!`, value.slice(0, -1) ]) ];
+      for (const key of keys) {
+        const bytes = encoder.encode(key);
+        const pins = new PinSet();
+        const lookups = (target: PfcSection): Promise<number[]> =>
+          Promise.all([ target.locate(bytes), runSteps(target.lowerBoundSteps(bytes, pins)) ]);
+        await expect(lookups(section)).resolves.toEqual(await lookups(expectedSections[i]));
+        pins.release();
+      }
+    }
+  }
+
+  it('looks up strings and bounds of keys', async() => {
+    const document = await open();
+    expect(sections(document).map(section => (<any> section).remoteSamples?.separators.length))
+      .toEqual(sections(resident).map(section => section.numBlocks - 1));
+    await expectSameLookups(document);
+    expect(sections(document).every(section => (<any> section).remoteSamples)).toBe(true);
+    await document.close();
+  });
+
+  it('does not use samples of other files, or of invalid ranks files', async() => {
+    const other = await (await HdtDocument.fromBuffer(readAsset('lists.hdt'))).serializeRanks({ sampleSpan: 1 });
+    for (const file of [ other, new Uint8Array(4) ]) {
+      const document = await open(file);
+      expect(sections(document).some(section => (<any> section).remoteSamples)).toBe(false);
+      await document.close();
+    }
+  });
+
+  it('only uses samples that match the section', () => {
+    const section = resident.dictionary.objects;
+    const samples = {
+      textOffset: section.text.start,
+      numStrings: section.numStrings,
+      textLength: section.text.length,
+      blocksPerSample: 1,
+      separators: Array.from({ length: section.numBlocks - 1 }, () => new Uint8Array(1)),
+    };
+    expect(section.useSamples(samples)).toBe(true);
+    expect(section.useSamples({ ...samples, numStrings: 1 })).toBe(false);
+    expect(section.useSamples({ ...samples, textOffset: 1 })).toBe(false);
+    expect(section.useSamples({ ...samples, textLength: 1 })).toBe(false);
+    expect(section.useSamples({ ...samples, blocksPerSample: 0 })).toBe(false);
+    expect(section.useSamples({ ...samples, separators: []})).toBe(false);
+  });
+
+  it('drops samples of which a separator does not start its block', async() => {
+    const document = await open();
+    const section = document.dictionary.objects;
+    const samples = (<any> section).remoteSamples;
+    section.useSamples({ ...samples, separators: samples.separators.map((separator: Uint8Array) =>
+      new Uint8Array([ ...separator.subarray(0, -1), separator.at(-1)! + 1 ])) });
+    const value = resident.dictionary.objects.extract(section.numStrings);
+    await expect(section.locate(encoder.encode(value))).resolves.toBe(section.numStrings);
+    expect((<any> section).remoteSamples).toBeUndefined();
+    await document.close();
   });
 });
