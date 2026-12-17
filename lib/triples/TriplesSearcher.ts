@@ -981,6 +981,21 @@ export class TriplesSearcher {
     const lows = predicates.map(() => from);
     const highs = predicates.map(() => to);
     for (;;) {
+      // Binary search while the values are loaded
+      for (const [ i, predicate ] of predicates.entries()) {
+        while (lows[i] < highs[i]) {
+          const mid = Math.floor((lows[i] + highs[i]) / 2);
+          if (!objectArray.isLoaded(mid) || !arrayY.isLoaded(objectArray.get(mid))) {
+            break;
+          }
+          if (arrayY.get(objectArray.get(mid)) < predicate) {
+            lows[i] = mid + 1;
+          } else {
+            highs[i] = mid;
+          }
+        }
+      }
+      // Since this must wait for data anyway, several positions per range are compared per load
       const probes: number[][] = [];
       const ranges: number[] = [];
       for (const [ i, low ] of lows.entries()) {
