@@ -36,6 +36,7 @@ export class PagedRegion {
   private present = 0;
   // Cost of the reads so far, in bytes, for sources with a read cost
   private spent = 0;
+  private readonly readsRest: boolean;
 
   /**
    * @param source The byte source.
@@ -43,9 +44,19 @@ export class PagedRegion {
    * @param start Start offset in the source.
    * @param length Number of bytes.
    * @param pageSize Page size in bytes (a multiple of 8). If not smaller than length, the region is one page.
+   * @param readsRest If the rest is read at once once reading in pages costs as much, which pays off
+   * only if most of the region is read eventually, unlike a file of which opening reads the headers.
    */
-  public constructor(source: IByteSource, cache: PageCache, start: number, length: number, pageSize: number) {
+  public constructor(
+    source: IByteSource,
+    cache: PageCache,
+    start: number,
+    length: number,
+    pageSize: number,
+    readsRest = true,
+  ) {
     this.source = source;
+    this.readsRest = readsRest;
     this.cache = cache;
     this.start = start;
     this.length = length;
@@ -241,7 +252,7 @@ export class PagedRegion {
    */
   private shouldReadAll(runs: [number, number][]): boolean {
     const cost = this.source.readCost;
-    if (!cost || this.length > this.cache.maxBytes / 2) {
+    if (!cost || !this.readsRest || this.length > this.cache.maxBytes / 2) {
       return false;
     }
     if (runs.length === 0) {

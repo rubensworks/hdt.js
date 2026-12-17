@@ -240,6 +240,15 @@ describe('PagedRegion', () => {
       expect(region.pages.every(Boolean)).toBe(true);
     });
 
+    it('does not read the rest of regions that are created not to', async() => {
+      const source = { ...createSource(), readCost: 1 };
+      const region = new PagedRegion(source, new PageCache(1_000), 10, 80, 16, false);
+      for (const offset of [ 0, 16, 32, 48, 64 ]) {
+        await region.ensure(offset, offset + 1);
+      }
+      expect(source.read).toHaveBeenCalledTimes(5);
+    });
+
     it('does not read regions completely that take more than half of the cache', async() => {
       const source = { ...createSource(), readCost: 1 };
       const region = new PagedRegion(source, new PageCache(100), 10, 80, 16);

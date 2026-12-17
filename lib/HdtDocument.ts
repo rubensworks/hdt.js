@@ -375,7 +375,8 @@ export class HdtDocument {
       residentCache :
       new PageCache(options.cacheSize ?? 134_217_728, largeRegions);
     const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
-    const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize));
+    // Opening reads the headers and resident parts, of which the rest of the file is not a sample
+    const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize, false));
 
     // Global control information
     const global = await reader.parse(0, parseControlInformation);
@@ -780,6 +781,7 @@ export class HdtDocument {
           0,
           await this.indexSource.getSize(),
           Math.min(this.pageSize, 65_536),
+          false,
         ));
         const index = await TriplesIndex
           .read(reader, this.triples.numTriples, this.indexBitmapOptions(), this.cache, this.pageSize);
