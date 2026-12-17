@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797488716326,
+  "lastUpdate": 1797489191976,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "eb1fe67d13afec8a3bde7d09e1f7a5f4937098fa",
+          "message": "Search predicates in the object index by binary search while the values are loaded\n\nComparing several positions per round only saves time when values must\nbe loaded. For loaded values, it made more comparisons than a binary\nsearch, and allocated arrays every round, which made ?PO lookups of the\nCI benchmark about 20% slower (35.4 us on master, 45.1 us before, 36.9 us\nnow, best of 8 runs of 2,000 lookups locally). As LogArray.lowerBoundSteps\ndoes, the search now only compares several positions per load once it\nreaches a value that is not loaded. Over HTTP with 50 ms of latency, cold\n?PO patterns of WatDiv make the same 273 requests of 46.6 MB as before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T06:30:13Z",
+          "tree_id": "12587cf2bcb39fc670a3393337af77b8cd1ed6be",
+          "url": "https://github.com/rubensworks/hdt.js/commit/eb1fe67d13afec8a3bde7d09e1f7a5f4937098fa"
+        },
+        "date": 1797489191523,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1066.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1185.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 218.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 58.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 110.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.6,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.057,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.718,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 32.119,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 28.04,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.303,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.4,
             "unit": "ms"
           }
         ]
