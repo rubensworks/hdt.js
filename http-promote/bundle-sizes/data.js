@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797500922414,
+  "lastUpdate": 1797504448601,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -127,6 +127,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 54094,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a5a62e68b256c0a7e9e4cea63d0306ea504ccda6",
+          "message": "Charge the fixed cost of reads that start in the same turn once\n\nA paged region reads its rest at once when its reads have cost as much\nas that, counting the read cost per round of reads. It counted it per\nload instead, so lookups that load the same region in parallel paid it\nonce each, although they wait for the same round trip. 332 object\nlookups in parallel thereby paid 85 MB at the default read cost, more\nthan the 29 MB of the object index of WatDiv with 10.9 million triples,\nwhich was then read completely where the lookups needed 4.6 MB.\n\nLoads that start in the same turn are now charged the read cost once.\n\nOn WatDiv with 10.9 million triples, through Comunica, each query on a\nfresh document over 50 ms latency and 100 Mbit/s, nothing changes\nmeasurably, since its lookups rarely load the same region in parallel:\nthe geomean goes from 2484 to 2491 ms, and from 444 to 445 MB. On BSBM\nwith 3.6 million triples, from 1404 to 1398 ms, at 116.5 MB.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T10:45:54Z",
+          "tree_id": "ae511f0d9bad6783e8bedb93ba71966bf693e8b5",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a5a62e68b256c0a7e9e4cea63d0306ea504ccda6"
+        },
+        "date": 1797504447955,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 176274,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 52429,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 179767,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 54216,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 176301,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 52440,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 179621,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 54132,
             "unit": "bytes"
           }
         ]
