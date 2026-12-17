@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797489213274,
+  "lastUpdate": 1797500924072,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 5.6,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "ac891094ea1ff9424980da9383f69b54554c3f70",
+          "message": "Do not read the rest of files when opening them remotely\n\nThe region through which opening parses headers spans the whole file,\nand the previous commit let it read the rest of itself at once once its\nreads cost as much. Opening only reads headers and resident parts, so\nthe rest of the file is not a sample of what it reads next, and the\nsections read their data through their own regions. The bytes it read\nwere thrown away and read again, which made the browser test that\nremote reads stay below half of the file fail.\n\nRegions now take a flag to never read their rest, which the regions of\nopening a file and its index set.\n\nOpening the 479 KB file of that browser test and searching two\npatterns, through the previous commit and this one:\n  with a ranks file:    13 -> 12 requests, 725 -> 254 KB\n  without a ranks file: 12 -> 15 requests, 650 -> 199 KB\nWithout a ranks file, opening reads the bitmaps in 3 more requests,\nwhich the discarded read used to serve.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T09:47:01Z",
+          "tree_id": "ba14d2ce8a9e8ca6daf2eab42ced5858b4e1839d",
+          "url": "https://github.com/rubensworks/hdt.js/commit/ac891094ea1ff9424980da9383f69b54554c3f70"
+        },
+        "date": 1797500923678,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1732.2,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 2023.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 408.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 142.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 185.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.9,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 14.878,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.851,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 56.586,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 50.776,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 23.765,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 6.3,
             "unit": "ms"
           }
         ]
