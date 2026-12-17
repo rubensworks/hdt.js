@@ -184,21 +184,30 @@ async function pagedBlob(bytes: Uint8Array<ArrayBuffer>, cacheSize: number): Pro
 /**
  * Open a document over HTTP with rank directories, so that bitmaps are not read when opening and stay paged,
  * and with a cache that evicts pages as soon as they are released.
+ * Without ranks files, bitmaps up to the resident size are read when opening.
  */
-async function httpDocument(bytes: Uint8Array<ArrayBuffer>, readCost?: number): Promise<HdtDocument> {
+async function httpDocument(
+  bytes: Uint8Array<ArrayBuffer>,
+  readCost?: number,
+  { ranks = true, residentSize = 0 } = {},
+): Promise<HdtDocument> {
   const index = await collect((await HdtDocument.fromBuffer(bytes)).serializeIndex());
   const resident = await HdtDocument.fromBuffer(bytes, { index: new ByteSourceBuffer(index) });
   const url = 'http://example.org/data.hdt';
   return HdtDocument.fromUrl(url, {
     pageSize: 64,
     cacheSize: 0,
-    residentSize: 0,
+    residentSize,
     readCost,
     fetch: createFetch({
       [url]: bytes,
-      [`${url}.ranks`]: await resident.serializeRanks({ sampleSpan: 64 }),
       [`${url}.index.v1-1`]: index,
-      [`${url}.index.v1-1.ranks`]: await resident.serializeIndexRanks(),
+      ...ranks ?
+          {
+            [`${url}.ranks`]: await resident.serializeRanks({ sampleSpan: 64 }),
+            [`${url}.index.v1-1.ranks`]: await resident.serializeIndexRanks(),
+          } :
+          {},
     }),
   });
 }
@@ -229,6 +238,9 @@ describe('BgpEvaluator', () => {
     { exactObjectCounts: false },
     { subjectPrefetch: 2 },
     { subjectPrefetch: 1_000 },
+    { semiJoins: true },
+    { semiJoins: true, batchSize: 2 },
+    { semiJoins: false },
   ];
 
   it.each(Object.keys(modes))('produces the solutions of nested loops for random patterns, from %s', async(mode) => {
@@ -323,6 +335,63 @@ describe('BgpEvaluator', () => {
       [ x, DF.namedNode(`${EX}p1`), o ],
     ], [ o ], { onStats: stages => stats.push(stages) })).resolves.toEqual([ '"0"', '"1"' ]);
     expect(stats[0].map(stage => stage.kind)).toEqual([ 'scan', 'join' ]);
+  });
+
+  describe('with patterns of a constant object of which the subjects are bound', () => {
+    const [ type, link, T ] = [ DF.namedNode(`${EX}type`), DF.namedNode(`${EX}link`), DF.namedNode(`${EX}T`) ];
+    const x = DF.variable('x');
+
+    // Subjects of which every fourth has type T, and two subjects that link to many or few of them
+    async function createDocument(subjects: number, open: (bytes: Uint8Array<ArrayBuffer>) => Promise<HdtDocument>):
+    Promise<HdtDocument> {
+      const quads: RDF.Quad[] = [];
+      for (let i = 0; i < subjects; i++) {
+        quads.push(DF.quad(DF.namedNode(`${EX}s${i}`), type, DF.namedNode(`${EX}${i % 4 === 0 ? 'T' : 'U'}`)));
+      }
+      for (let i = 0; i < 200; i++) {
+        quads.push(DF.quad(DF.namedNode(`${EX}many`), link, DF.namedNode(`${EX}s${i * 10}`)));
+      }
+      for (let i = 0; i < 3; i++) {
+        quads.push(DF.quad(DF.namedNode(`${EX}few`), link, DF.namedNode(`${EX}s${i * 4}`)));
+      }
+      return open(await collect(serializeHdt(quads, { issued })));
+    }
+
+    // A semi-join looks up the pattern once
+    async function lookups(document: HdtDocument, linking: string, expected: number): Promise<number> {
+      const stats: IBgpStageStats[][] = [];
+      await expect(evaluate(document, [[ DF.namedNode(`${EX}${linking}`), link, x ], [ x, type, T ]], [ x ], {
+        onStats: stages => stats.push(stages),
+      })).resolves.toHaveLength(expected);
+      return stats[0][1].lookups;
+    }
+
+    it('semi-joins them over HTTP if that reads fewer bytes, counting saved round trips as reads', async() => {
+      const cheap = await createDocument(2_000, bytes => httpDocument(bytes, 1));
+      await expect(lookups(cheap, 'many', 100)).resolves.toBe(1);
+      await expect(lookups(cheap, 'few', 3)).resolves.toBe(3);
+      const costly = await createDocument(2_000, bytes => httpDocument(bytes, 1_000_000));
+      await expect(lookups(costly, 'few', 3)).resolves.toBe(1);
+    });
+
+    it('counts the bytes of paged bitmaps that are not loaded when deciding to semi-join over HTTP', async() => {
+      // Before evaluation, the bitmaps of a document with rank directories are paged and not loaded
+      const document = await createDocument(20_000, bytes => httpDocument(bytes, 1));
+      const evaluator = <any> new BgpEvaluator(document);
+      const stage = { kind: 'count', inputs: [ 0, -1, -1 ], pattern: { vars: [ 0, -1, -1 ], count: 5_000 }};
+      await expect(runSteps(evaluator.semiJoinsSteps(stage, 200))).resolves.toBe(true);
+      await expect(runSteps(evaluator.semiJoinsSteps(stage, 3))).resolves.toBe(false);
+      // Bitmaps that are read when opening cost nothing
+      const resident = await createDocument(20_000, bytes =>
+        httpDocument(bytes, 1, { ranks: false, residentSize: 1_000_000 }));
+      await expect(runSteps((<any> new BgpEvaluator(resident)).semiJoinsSteps(stage, 3))).resolves.toBe(false);
+    });
+
+    it('semi-joins them without a read cost if they have few triples per lookup', async() => {
+      const document = await createDocument(2_000, bytes => HdtDocument.fromBuffer(bytes));
+      await expect(lookups(document, 'many', 100)).resolves.toBe(1);
+      await expect(lookups(document, 'few', 3)).resolves.toBe(3);
+    });
   });
 
   it('estimates joins of patterns that match as at least one solution', async() => {

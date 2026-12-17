@@ -126,6 +126,8 @@ for await (const [ personTerm, nameTerm ] of document.queryBgp([
 Patterns are ordered by their estimated number of solutions,
 and each next pattern is joined by looking up the bound terms of a batch of solutions at once,
 so that over HTTP, the parts of the file that a batch needs are read together.
+A pattern with a constant predicate and object, of which the subject is bound, can instead be semi-joined:
+its subjects are read once via the index, which over HTTP takes fewer round trips than looking up each subject.
 Solutions contain duplicates, as in SPARQL without `DISTINCT`.
 Variables that occur once and are not projected are counted instead of enumerated.
 A variable can not be both a predicate and a subject or object.

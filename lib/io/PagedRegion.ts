@@ -78,6 +78,13 @@ export class PagedRegion {
   }
 
   /**
+   * The number of pages that are not loaded.
+   */
+  public get missing(): number {
+    return this.pages.length - this.present;
+  }
+
+  /**
    * Create a region that is fully loaded from the given bytes.
    * @param bytes The bytes.
    * @param cache The page cache, which should not evict.

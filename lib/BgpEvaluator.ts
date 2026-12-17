@@ -2,7 +2,10 @@ import type * as RDF from '@rdfjs/types';
 import { TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { HdtDocument } from './HdtDocument';
 import { PinSet } from './io/PageCache';
+import type { PagedRegion } from './io/PagedRegion';
+import type { IBitmap } from './structure/Bitmap';
 import type { LogArray } from './structure/LogArray';
+import { PagedBitmap } from './structure/PagedBitmap';
 import type { ITripleIdBatch } from './triples/TripleIdBatch';
 import type { TriplesIndex } from './triples/TriplesIndex';
 import type { ItemSteps, Steps } from './util/Steps';
@@ -11,6 +14,11 @@ import { allSteps, valueSteps } from './util/Steps';
 // Triples of a predicate that are read to estimate its number of distinct objects
 const SAMPLE_SIZE = 256;
 const UNBOUNDED = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: 4_096 };
+// Without a read cost, patterns are semi-joined if they have at most this many times as many triples as lookups
+const SEMI_JOIN_FACTOR = 4;
+// Round trips that lookups of subjects take, and that semi-joins take at most
+const LOOKUP_ROUNDS = 4;
+const SEMI_JOIN_ROUNDS = 2;
 
 /**
  * Options for evaluating basic graph patterns.
@@ -35,6 +43,13 @@ export interface IBgpOptions {
    * Defaults to true.
    */
   exactObjectCounts?: boolean;
+  /**
+   * If patterns with a bound subject and a constant predicate and object are semi-joined,
+   * by reading their subjects via the object index once, instead of looking up each bound subject.
+   * By default, they are if that is expected to read fewer bytes, counting the round trips it saves as reads,
+   * or, for sources without a read cost, if they have at most 4 times as many triples as there are lookups.
+   */
+  semiJoins?: boolean;
   /**
    * Receives the statistics of each stage of the plan once evaluation ends.
    */
@@ -91,6 +106,8 @@ interface IStage {
   // Per position: position earlier in the pattern with the same new variable, or -1
   repeats: number[];
   stats: IBgpStageStats;
+  // Per predicate and object, the subjects of a pattern that is semi-joined instead of looked up
+  subjects?: Map<string, Set<number>>;
 }
 
 interface ILookup {
@@ -110,6 +127,7 @@ export class BgpEvaluator {
   private readonly onStats: ((stages: IBgpStageStats[]) => void) | undefined;
   private readonly subjectPrefetch: number;
   private readonly exactObjectCounts: boolean;
+  private readonly semiJoins: boolean | undefined;
   private readonly numShared: number;
   private width = 0;
   // Role of the ids of each variable
@@ -123,6 +141,7 @@ export class BgpEvaluator {
     this.onStats = options.onStats;
     this.subjectPrefetch = options.subjectPrefetch ?? 0;
     this.exactObjectCounts = options.exactObjectCounts ?? true;
+    this.semiJoins = options.semiJoins;
     this.numShared = document.dictionary.numShared;
   }
 
@@ -625,20 +644,26 @@ export class BgpEvaluator {
 
   protected* joinBatchSteps(stage: IStage, rows: IRows): RowSteps {
     const { keys, lookupOf } = this.lookupKeys(stage, rows);
-    stage.stats.lookups += keys.length;
     const counting = stage.kind === 'count';
-    const pins = new PinSet();
     let results: (ILookup | number)[];
     const { vars } = stage.pattern;
-    const bySubject = (vars[0] < 0 || stage.inputs[0] >= 0) && vars[1] < 0 && !this.document.deletions;
-    try {
-      results = bySubject ?
-        yield* this.subjectLookupsSteps(keys, stage, counting, pins) :
-        yield* allSteps<ILookup | number>(keys.map(([ s, p, o ]) => counting ?
-          this.countSteps(s, p, o, pins) :
-          this.collectSteps(s, p, o, stage)));
-    } finally {
-      pins.release();
+    if (stage.subjects ?? (yield* this.semiJoinsSteps(stage, keys.length))) {
+      stage.subjects ??= yield* this.subjectsOfSteps(stage);
+      const { subjects } = stage;
+      results = keys.map(([ s, p, o ]) => subjects.get(`${p} ${o}`)!.has(s) ? 1 : 0);
+    } else {
+      stage.stats.lookups += keys.length;
+      const pins = new PinSet();
+      const bySubject = (vars[0] < 0 || stage.inputs[0] >= 0) && vars[1] < 0 && !this.document.deletions;
+      try {
+        results = bySubject ?
+          yield* this.subjectLookupsSteps(keys, stage, counting, pins) :
+          yield* allSteps<ILookup | number>(keys.map(([ s, p, o ]) => counting ?
+            this.countSteps(s, p, o, pins) :
+            this.collectSteps(s, p, o, stage)));
+      } finally {
+        pins.release();
+      }
     }
     const combinations = lookupOf.length / Math.max(1, rows.length);
     const cursor = { row: 0, combination: 0, offset: 0 };
@@ -654,6 +679,65 @@ export class BgpEvaluator {
         yield out.take();
       }
     }
+  }
+
+  /**
+   * If a pattern with a bound subject and a constant predicate and object is semi-joined,
+   * by reading its subjects via the object index once, instead of looking up each subject.
+   * Lookups of subjects take 4 rounds of reads, while the subjects of the pattern take at most 2,
+   * since counting it found its range in the object index.
+   */
+  protected* semiJoinsSteps(stage: IStage, lookups: number): Steps<boolean> {
+    const { vars, count } = stage.pattern;
+    if (this.semiJoins === false || stage.kind !== 'count' || vars[0] < 0 || stage.inputs[0] < 0 || vars[1] >= 0 ||
+      vars[2] >= 0) {
+      return false;
+    }
+    const index = yield* this.document.indexSteps();
+    if (!index) {
+      return false;
+    }
+    if (this.semiJoins) {
+      return true;
+    }
+    const { bitmapY, arrayY, bitmapZ, arrayZ } = this.document.triples;
+    const cost = arrayZ.region.source.readCost;
+    if (!cost) {
+      return count <= SEMI_JOIN_FACTOR * lookups;
+    }
+    // Each lookup reads a position of each part of the triples, and each subject of the pattern one of bitmapY
+    const lookupBytes = [ regionOf(bitmapY), arrayY.region, regionOf(bitmapZ), arrayZ.region ]
+      .reduce((total, region) => total + spreadBytes(region, lookups), 0);
+    const semiJoinBytes = ((count * index.objectArray.bits) / 8) + spreadBytes(regionOf(bitmapY), count);
+    return semiJoinBytes <= lookupBytes + ((LOOKUP_ROUNDS - SEMI_JOIN_ROUNDS) * cost);
+  }
+
+  /**
+   * The subjects of a pattern with a constant predicate and object, per predicate and object.
+   */
+  protected* subjectsOfSteps(stage: IStage): Steps<Map<string, Set<number>>> {
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: Math.max(1, stage.pattern.count) };
+    const combinations = this.combinations(stage.pattern);
+    const subjects = yield* allSteps(combinations.map(([ , p, o ]) => this.collectSubjectsSteps(p, o, options)));
+    stage.stats.lookups += combinations.length;
+    return new Map(combinations.map(([ , p, o ], i) => [ `${p} ${o}`, subjects[i] ]));
+  }
+
+  /**
+   * The subjects of the triples of a predicate and object, read in one batch.
+   */
+  protected* collectSubjectsSteps(p: number, o: number, options: typeof UNBOUNDED): Steps<Set<number>> {
+    const subjects = new Set<number>();
+    for (const step of this.document.searcher.searchSteps(0, p, o, options)) {
+      if (step instanceof Promise) {
+        yield step;
+        continue;
+      }
+      for (let i = 0; i < step.length; i++) {
+        subjects.add(step.subjects[i]);
+      }
+    }
+    return subjects;
   }
 
   /**
@@ -972,6 +1056,21 @@ class RowBuffer {
 }
 
 const EMPTY = new Float64Array(0);
+
+function regionOf(bitmap: IBitmap): PagedRegion | undefined {
+  return bitmap instanceof PagedBitmap ? bitmap.region : undefined;
+}
+
+/**
+ * The expected number of bytes to load for the given number of random positions in a region.
+ */
+function spreadBytes(region: PagedRegion | undefined, positions: number): number {
+  if (!region) {
+    return 0;
+  }
+  const pages = Math.max(1, region.pages.length);
+  return pages * (1 - Math.exp(-positions / pages)) * (region.missing / pages) * region.pageSize;
+}
 
 /**
  * The index of a value in a sorted, loaded range of an array, or -1.
