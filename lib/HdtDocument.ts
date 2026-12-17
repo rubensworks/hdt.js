@@ -1,6 +1,8 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import { DataFactory } from 'rdf-data-factory';
+import type { BgpPattern, IBgpOptions } from './BgpEvaluator';
+import { BgpEvaluator } from './BgpEvaluator';
 import { totalMemory, writeAtomically, writeAtomicallyAt } from './dataset/files';
 import { FourSectionDictionary, TripleComponentRole } from './dictionary/FourSectionDictionary';
 import type { PfcSection } from './dictionary/PfcSection';
@@ -1380,6 +1382,22 @@ export class HdtDocument {
       this.objectTerms[slot] = term;
     }
     return term;
+  }
+
+  /**
+   * Evaluate a basic graph pattern, producing the terms of the projected variables per solution,
+   * with duplicates, as SPARQL does without DISTINCT.
+   * Joins are done on ids, and only projected variables are converted to terms.
+   * @param patterns Triple patterns, of which variables are RDF/JS variables.
+   * @param projection Variables to produce.
+   * @param options Options.
+   */
+  public queryBgp(
+    patterns: BgpPattern[],
+    projection: RDF.Variable[],
+    options?: IBgpOptions,
+  ): AsyncIterator<(RDF.Term | undefined)[]> {
+    return new StepsIterator(new BgpEvaluator(this, options).evaluateSteps(patterns, projection));
   }
 
   /**
