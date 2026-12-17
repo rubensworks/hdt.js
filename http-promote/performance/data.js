@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797500924072,
+  "lastUpdate": 1797504450829,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -167,6 +167,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 6.3,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a5a62e68b256c0a7e9e4cea63d0306ea504ccda6",
+          "message": "Charge the fixed cost of reads that start in the same turn once\n\nA paged region reads its rest at once when its reads have cost as much\nas that, counting the read cost per round of reads. It counted it per\nload instead, so lookups that load the same region in parallel paid it\nonce each, although they wait for the same round trip. 332 object\nlookups in parallel thereby paid 85 MB at the default read cost, more\nthan the 29 MB of the object index of WatDiv with 10.9 million triples,\nwhich was then read completely where the lookups needed 4.6 MB.\n\nLoads that start in the same turn are now charged the read cost once.\n\nOn WatDiv with 10.9 million triples, through Comunica, each query on a\nfresh document over 50 ms latency and 100 Mbit/s, nothing changes\nmeasurably, since its lookups rarely load the same region in parallel:\nthe geomean goes from 2484 to 2491 ms, and from 444 to 445 MB. On BSBM\nwith 3.6 million triples, from 1404 to 1398 ms, at 116.5 MB.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T10:45:54Z",
+          "tree_id": "ae511f0d9bad6783e8bedb93ba71966bf693e8b5",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a5a62e68b256c0a7e9e4cea63d0306ea504ccda6"
+        },
+        "date": 1797504450188,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1253.3,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1523.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 301.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 104.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 158.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.1,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 12.198,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.469,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 40.952,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 38.059,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.834,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.2,
             "unit": "ms"
           }
         ]
