@@ -197,8 +197,8 @@ await writeFile('data.hdt.ranks', await document.serializeRanks());
 await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
 ```
 
-`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file,
-and only read their rank directories if a bitmap is paged.
+`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
+`fromFile` only reads them if a bitmap is paged.
 Entries that do not match the bitmaps, for example because the HDT file was replaced, are ignored,
 in which case those bitmaps are read once when opening, as without a rank directory.
 `serializeIndexRanks` requires the index to be read from a file or URL, not generated.
@@ -207,6 +207,8 @@ Ranks files also make reading over HTTP need fewer round trips, of which each co
 - They contain the byte ranges that opening reads, which `fromUrl` reads in parallel,
   together with the ranks files and the start of the HDT file,
   instead of one after another as the structures of the file point to each other.
+- Over HTTP, bitmaps that have a rank directory are read in pages whatever their size,
+  so that opening reads none of their data.
 - The ranks file of the HDT file contains a key of about every 64 KiB of each dictionary section,
   so that looking up a term reads the blocks between two keys at once, instead of searching in several rounds.
   These keys are only used if the HDT file is the one they were made for,
@@ -215,8 +217,20 @@ Ranks files also make reading over HTTP need fewer round trips, of which each co
 For example, for [WatDiv](https://dsg.uwaterloo.ca/watdiv/) with 10.9 million triples (78 MB, with an index of 38 MB),
 of which the ranks files are 10 KB and 1 KB,
 opening it over HTTP needs 2 round trips instead of 10.
-With 50 ms of latency and 100 Mbit/s, opening it and matching one triple pattern takes 0.4 to 0.8 seconds
+With 50 ms of latency and 100 Mbit/s, opening it and matching one triple pattern takes 0.3 to 0.7 seconds
 instead of 0.9 to 2 seconds.
+
+Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cost as much as reading `readCost` bytes
+(256 KiB by default, which is about 20 ms at 100 Mbit/s):
+- A part of the file that was read in pages for as much as it would cost to read the rest of it,
+  such as a bitmap, an array, or the text of a dictionary section, is read completely in one request,
+  if it takes at most half of the cache.
+  Reading a part in pages then costs at most about twice as much as reading it completely upfront would have.
+  Bitmaps of which all pages are loaded are used as if they were loaded completely, which is faster.
+- While a subject or object is located, the data that its search needs next is read along with it,
+  if that costs less than another round trip.
+
+`readCost: 0` disables both.
 
 For files on servers that you can not write to, rank directories can be kept locally,
 and passed as the `ranks` and `indexRanks` options, such as `new ByteSourceFile('lod-a-lot.hdt.ranks')`.
@@ -329,7 +343,8 @@ All methods to open HDT files accept the following options:
 `indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
-`fromUrl` additionally accepts a custom `fetch` function and `headers`.
+`fromUrl` additionally accepts a custom `fetch` function, `headers`,
+and `readCost` (default 256 KiB), the cost of a request as a number of bytes, as described under [Large files](#large-files).
 
 ### Custom sources
 

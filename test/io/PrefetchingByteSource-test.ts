@@ -9,6 +9,7 @@ function tracked(data = DATA): IByteSource & { reads: [number, number][]; closed
   const source = {
     inMemory: false,
     preferredPageSize: 1_024,
+    readCost: 4_096,
     reads: <[number, number][]> [],
     closed: false,
     getSize: () => buffer.getSize(),
@@ -28,6 +29,7 @@ describe('PrefetchingByteSource', () => {
     const source = tracked();
     const prefetching = new PrefetchingByteSource(source, Promise.resolve([ 100, 200, 210, 300, 100_000, 100_010 ]));
     expect(prefetching.preferredPageSize).toBe(1_024);
+    expect(prefetching.readCost).toBe(4_096);
     expect(prefetching.inMemory).toBe(false);
     expect(source.reads).toEqual([]);
     await expect(prefetching.getSize()).resolves.toBe(DATA.length);

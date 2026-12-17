@@ -32,6 +32,10 @@ export class PagedRegion {
   public resident = false;
   // Loads of pages in progress, which are only asynchronous
   private readonly loading = new Map<number, Promise<void>>();
+  // Number of loaded pages
+  private present = 0;
+  // Cost of the reads so far, in bytes, for sources with a read cost
+  private spent = 0;
 
   /**
    * @param source The byte source.
@@ -51,6 +55,13 @@ export class PagedRegion {
     // Much faster than pushing for large files, of which regions can have hundreds of thousands of pages
     // eslint-disable-next-line unicorn/no-new-array, unicorn/no-useless-undefined
     this.pages = new Array<IPage | undefined>(count).fill(undefined);
+  }
+
+  /**
+   * If all pages are loaded.
+   */
+  public get complete(): boolean {
+    return this.present === this.pages.length;
   }
 
   /**
@@ -199,24 +210,20 @@ export class PagedRegion {
     const missing = [ ...new Set(pages) ].sort((left, right) => left - right);
     const waits: Promise<void>[] = [];
     const maxGapPages = Math.floor(MAX_READ_GAP / this.pageSize);
-    let runStart = -1;
-    let runEnd = -1;
+    const runs: [number, number][] = [];
     for (const i of missing) {
       const loading = this.loading.get(i);
+      const run = runs.at(-1);
       if (loading) {
         waits.push(loading);
-      } else if (runStart >= 0 && i - runEnd - 1 <= maxGapPages && this.canReadGap(runEnd + 1, i)) {
-        runEnd = i;
+      } else if (run && i - run[1] - 1 <= maxGapPages && this.canReadGap(run[1] + 1, i)) {
+        run[1] = i;
       } else {
-        if (runStart >= 0) {
-          waits.push(this.loadRun(runStart, runEnd));
-        }
-        runStart = i;
-        runEnd = i;
+        runs.push([ i, i ]);
       }
     }
-    if (runStart >= 0) {
-      waits.push(this.loadRun(runStart, runEnd));
+    for (const [ first, last ] of this.shouldReadAll(runs) ? this.remainingRuns() : runs) {
+      waits.push(this.loadRun(first, last));
     }
     await Promise.all(waits);
     const evicted = needed.filter(i => !this.pages[i]);
@@ -225,6 +232,61 @@ export class PagedRegion {
       return this.loadPages(evicted, needed, pins);
     }
     this.finishLoadPages(needed, pins);
+  }
+
+  /**
+   * If the remaining pages should be read at once instead of the given runs,
+   * which is the case once the reads of the region have cost as much as reading the rest of it,
+   * so that reading it in pages costs at most about twice as much as reading it completely upfront.
+   */
+  private shouldReadAll(runs: [number, number][]): boolean {
+    const cost = this.source.readCost;
+    if (!cost || this.length > this.cache.maxBytes / 2) {
+      return false;
+    }
+    if (runs.length === 0) {
+      return false;
+    }
+    // Parallel reads pay the fixed cost once
+    this.spent += cost;
+    for (const [ first, last ] of runs) {
+      this.spent += (last - first + 1) * this.pageSize;
+    }
+    if (this.spent < cost + ((this.pages.length - this.present) * this.pageSize)) {
+      return false;
+    }
+    // Pages that are evicted later are paid for again
+    this.spent = 0;
+    return true;
+  }
+
+  /**
+   * Runs of all pages that are not loaded or loading, where runs are joined over loaded pages
+   * if reading those again costs less than another read.
+   */
+  private remainingRuns(): [number, number][] {
+    const maxGapPages = Math.floor(this.source.readCost! / this.pageSize);
+    const runs: [number, number][] = [];
+    for (let i = 0; i < this.pages.length; i++) {
+      if (!this.pages[i] && !this.loading.has(i)) {
+        const run = runs.at(-1);
+        if (run && i - run[1] - 1 <= maxGapPages && !this.isLoading(run[1] + 1, i)) {
+          run[1] = i;
+        } else {
+          runs.push([ i, i ]);
+        }
+      }
+    }
+    return runs;
+  }
+
+  private isLoading(from: number, to: number): boolean {
+    for (let i = from; i < to; i++) {
+      if (this.loading.has(i)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -257,7 +319,10 @@ export class PagedRegion {
     for (let i = first; i <= last; i++) {
       const pageOffset = (i - first) * this.pageSize;
       const pageEnd = Math.min(data.length, pageOffset + this.pageSize + PAGE_OVERLAP);
-      this.setPage(i, data.subarray(pageOffset, pageEnd));
+      // Runs can include loaded pages, which are kept
+      if (!this.pages[i]) {
+        this.setPage(i, data.subarray(pageOffset, pageEnd));
+      }
     }
   }
 
@@ -302,9 +367,11 @@ export class PagedRegion {
       pins: 0,
       evict: () => {
         this.pages[index] = undefined;
+        this.present--;
       },
     };
     this.pages[index] = page;
+    this.present++;
     this.cache.add(page);
     if (this.pages.length === 1 && this.cache.maxBytes === Number.POSITIVE_INFINITY) {
       this.resident = true;

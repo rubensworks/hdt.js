@@ -15,8 +15,8 @@ export const TRIPLES_BITMAP = '<http://purl.org/HDT/hdt#triplesBitmap>';
  * and objects per subject-predicate pair in sequence Z (lists delimited by bitmap Z).
  */
 export class BitmapTriples {
-  public readonly bitmapY: IBitmap;
-  public readonly bitmapZ: IBitmap;
+  public bitmapY: IBitmap;
+  public bitmapZ: IBitmap;
   public readonly arrayY: LogArray;
   public readonly arrayZ: LogArray;
   /**
@@ -141,6 +141,39 @@ export class BitmapTriples {
   }
 
   /**
+   * Replace paged bitmaps of which all pages are loaded by resident copies, which are faster to use.
+   * Searches that use the paged bitmaps already can continue to do so, so `paged` does not change.
+   */
+  public useLoadedBitmaps(): void {
+    if (this.bitmapY instanceof PagedBitmap) {
+      this.bitmapY = this.bitmapY.residentIfLoaded() ?? this.bitmapY;
+    }
+    if (this.bitmapZ instanceof PagedBitmap) {
+      this.bitmapZ = this.bitmapZ.residentIfLoaded() ?? this.bitmapZ;
+    }
+  }
+
+  /**
+   * Start loading the subjects of the given Y positions, if that costs less than another read of the source.
+   */
+  public speculateSubjectsOf(ys: Float64Array, pins: PinSet): Promise<void> | undefined {
+    const { bitmapY } = this;
+    const cost = this.arrayY.region.source.readCost;
+    if (!cost || !(bitmapY instanceof PagedBitmap)) {
+      return undefined;
+    }
+    const { region } = bitmapY;
+    const pages = new Set<number>();
+    for (const y of ys) {
+      const page = Math.floor(Math.max(0, y - 1) / 8 / region.pageSize);
+      if (!region.pages[page]) {
+        pages.add(page);
+      }
+    }
+    return pages.size * region.pageSize <= cost ? this.ensureSubjects(ys, 0, ys.length, pins) : undefined;
+  }
+
+  /**
    * Make sure that the Y range of a range of subjects can be computed via `yStart` and `yRangeEnd`.
    * @param fromSubject First subject (inclusive).
    * @param toSubject Last subject (exclusive), at most one more than the number of subjects.
@@ -150,7 +183,33 @@ export class BitmapTriples {
     if (!this.paged) {
       return undefined;
     }
-    return both(this.bitmapY.ensureSelect(fromSubject - 1, pins), this.bitmapY.ensureSelect(toSubject - 1, pins));
+    const { bitmapY } = this;
+    const loading = both(bitmapY.ensureSelect(fromSubject - 1, pins), bitmapY.ensureSelect(toSubject - 1, pins));
+    return loading && both(loading, this.speculateSubjects(fromSubject, toSubject, pins));
+  }
+
+  /**
+   * Start loading the Y values and the part of the Z bitmap that a range of subjects can span,
+   * while its Y range is loaded, if that costs less than another read of the source.
+   * Searches of subjects usually need them next.
+   */
+  protected speculateSubjects(fromSubject: number, toSubject: number, pins?: PinSet): Promise<void> | undefined {
+    const { bitmapY, bitmapZ, arrayY } = this;
+    const cost = arrayY.region.source.readCost;
+    if (!cost || !(bitmapY instanceof PagedBitmap)) {
+      return undefined;
+    }
+    const yFrom = bitmapY.selectBounds(fromSubject - 1)[0] + 1;
+    const yTo = Math.min(arrayY.length, bitmapY.selectBounds(toSubject - 1)[1] + 1);
+    let bytes = ((yTo - yFrom) * arrayY.bits) / 8;
+    const speculateZ = bitmapZ instanceof PagedBitmap && yTo > yFrom;
+    if (speculateZ) {
+      bytes += bitmapZ.selectRangeBytes(yFrom, yTo);
+    }
+    if (bytes > cost) {
+      return undefined;
+    }
+    return both(arrayY.ensure(yFrom, yTo, pins), speculateZ ? bitmapZ.ensureSelectRange(yFrom, yTo, pins) : undefined);
   }
 
   /**

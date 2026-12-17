@@ -574,18 +574,21 @@ export class HdtDocument {
       new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options));
     // The ranks files are fetched in parallel with the start of the file,
     // after which the ranges that opening reads are fetched in parallel
+    const http = new ByteSourceHttp(url, options);
     const residentSize = options.residentSize ?? 67_108_864;
     const openRanges = async(ranksSource: IByteSource | false): Promise<number[] | undefined> => {
       if (!ranksSource) {
         return;
       }
       const file = await loadRanksFile(ranksSource);
-      // Data of bitmaps that are loaded in pages is not read when opening
+      // Data of bitmaps that are loaded in pages is not read when opening,
+      // which are those with a rank directory if reads have a cost
       return file?.openRanges?.filter(({ bitmap }) => bitmap === undefined ||
-        Math.ceil((file.directories.get(bitmap)?.bits ?? 0) / 8) <= residentSize)
+        (!(http.readCost && file.directories.has(bitmap)) &&
+          Math.ceil((file.directories.get(bitmap)?.bits ?? 0) / 8) <= residentSize))
         .flatMap(({ start, end }) => [ start, end ]);
     };
-    const source = new PrefetchingByteSource(new ByteSourceHttp(url, options), openRanges(ranks), PREFIX_LENGTH);
+    const source = new PrefetchingByteSource(http, openRanges(ranks), PREFIX_LENGTH);
     const index = options.index ?? new OptionalByteSource(new PrefetchingByteSource(
       new ByteSourceHttp(`${url}.index.v1-1`, options),
       openRanges(indexRanks),
@@ -2028,11 +2031,13 @@ export class OptionalSourceMissingError extends Error {}
  */
 export class OptionalByteSource implements IByteSource {
   public readonly inMemory: boolean;
+  public readonly readCost?: number;
   private readonly source: IByteSource;
 
   public constructor(source: IByteSource) {
     this.source = source;
     this.inMemory = source.inMemory;
+    this.readCost = source.readCost;
   }
 
   public async getSize(): Promise<number> {

@@ -10,7 +10,7 @@ import type { IBitmap } from '../structure/Bitmap';
 import { Bitmap } from '../structure/Bitmap';
 import { LogArray } from '../structure/LogArray';
 import type { IReadBitmapOptions } from '../structure/PagedBitmap';
-import { readBitmap } from '../structure/PagedBitmap';
+import { PagedBitmap, readBitmap } from '../structure/PagedBitmap';
 import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
@@ -28,9 +28,9 @@ const INDEX_STAGING = 134_217_728;
  * The predicate index lists, per predicate, its Y positions in ascending order.
  */
 export class TriplesIndex {
-  public readonly objectBitmap: IBitmap;
+  public objectBitmap: IBitmap;
   public readonly objectArray: LogArray;
-  public readonly predicateBitmap: IBitmap;
+  public predicateBitmap: IBitmap;
   public readonly predicateArray: LogArray;
   public readonly predicateCount: LogArray;
 
@@ -46,6 +46,18 @@ export class TriplesIndex {
     this.predicateBitmap = predicateBitmap;
     this.predicateArray = predicateArray;
     this.predicateCount = predicateCount;
+  }
+
+  /**
+   * Replace paged bitmaps of which all pages are loaded by resident copies, which are faster to use.
+   */
+  public useLoadedBitmaps(): void {
+    if (this.objectBitmap instanceof PagedBitmap) {
+      this.objectBitmap = this.objectBitmap.residentIfLoaded() ?? this.objectBitmap;
+    }
+    if (this.predicateBitmap instanceof PagedBitmap) {
+      this.predicateBitmap = this.predicateBitmap.residentIfLoaded() ?? this.predicateBitmap;
+    }
   }
 
   /**

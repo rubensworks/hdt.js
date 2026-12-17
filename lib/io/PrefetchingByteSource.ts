@@ -18,6 +18,7 @@ interface IPrefetch {
 export class PrefetchingByteSource implements IByteSource {
   public readonly inMemory = false;
   public readonly preferredPageSize?: number;
+  public readonly readCost?: number;
   private readonly source: IByteSource;
   private readonly ranges: Promise<number[] | undefined>;
   private readonly skipBelow: number;
@@ -34,6 +35,7 @@ export class PrefetchingByteSource implements IByteSource {
     this.ranges = ranges.then(value => value, () => []);
     this.skipBelow = skipBelow;
     this.preferredPageSize = source.preferredPageSize;
+    this.readCost = source.readCost;
   }
 
   private start(): Promise<IPrefetch[]> {
