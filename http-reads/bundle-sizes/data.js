@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797488714634,
+  "lastUpdate": 1797489190197,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -191,6 +191,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 52855,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "eb1fe67d13afec8a3bde7d09e1f7a5f4937098fa",
+          "message": "Search predicates in the object index by binary search while the values are loaded\n\nComparing several positions per round only saves time when values must\nbe loaded. For loaded values, it made more comparisons than a binary\nsearch, and allocated arrays every round, which made ?PO lookups of the\nCI benchmark about 20% slower (35.4 us on master, 45.1 us before, 36.9 us\nnow, best of 8 runs of 2,000 lookups locally). As LogArray.lowerBoundSteps\ndoes, the search now only compares several positions per load once it\nreaches a value that is not loaded. Over HTTP with 50 ms of latency, cold\n?PO patterns of WatDiv make the same 273 requests of 46.6 MB as before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T06:30:13Z",
+          "tree_id": "12587cf2bcb39fc670a3393337af77b8cd1ed6be",
+          "url": "https://github.com/rubensworks/hdt.js/commit/eb1fe67d13afec8a3bde7d09e1f7a5f4937098fa"
+        },
+        "date": 1797489189354,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 172073,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 51286,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 175641,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 53003,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 172100,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 51296,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 175495,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 52915,
             "unit": "bytes"
           }
         ]
