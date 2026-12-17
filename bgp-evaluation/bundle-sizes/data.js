@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797504834507,
+  "lastUpdate": 1797505938806,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -63,6 +63,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 58820,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f913f08f31e1f9834d05ec181aa9481bef4ae113",
+          "message": "Share a budget among the speculative reads of a turn\n\nSpeculative reads (the object index range of an object, the Y values and\nZ bitmap of a subject range, the subjects of matching positions, and the\npredicates of object index entries) were each allowed up to the read cost\nof their source on their own. The evaluator starts many lookups in the\nsame turn, so these add up: the 332 object lookups of WatDiv C1 each read\nup to 256 KB ahead, 38 MB in total for a query that needs far less.\n\nReads that start in the same turn are parallel, so they save round trips\ntogether rather than each. They now share a budget of 8 read costs per\nsource and turn, which is reset in a microtask, like the fixed read cost\nthat PagedRegion charges per turn.\n\nMeasured through Comunica with whole BGPs handed to the document, cold, on\na fresh document per template over a shared link of 50 ms and 100 Mbit/s,\nagainst the previous commit. Results are identical.\n\n- WatDiv, 10.9M triples: geomean 1036 -> 973 ms, total 23.8 -> 21.2 s,\n  142 -> 114 MB, 1790 -> 1883 requests.\n  C1 3.95 -> 2.05 s (38 -> 14 MB), L5 1.41 -> 1.17 s, S4 1.35 -> 1.17 s.\n- WatDiv, 109M triples: geomean 3.50 -> 3.24 s, total 111 -> 90 s,\n  1092 -> 852 MB. C1 29.1 -> 11.7 s, S4 10.9 -> 8.2 s.\n- BSBM, 3.6M triples: geomean 924 -> 922 ms, 99 -> 100 MB.\n- No template is more than 3% slower. Local documents have no read cost,\n  so they do not speculate, and are unchanged.\n\nSmaller budgets cost round trips where a speculative read was denied:\n\n- 1 read cost: WatDiv 10.9M geomean 1028 ms, with F3 1.21 -> 1.39 s,\n  F4 1.28 -> 1.40 s and S5 0.60 -> 0.68 s. On F3, the denied read adds a\n  round trip, and the extra fixed cost it charges makes arrayY read its\n  remaining 2 MB just before the query ends.\n- 4 read costs: geomean 982 ms, with F3 still at 1.40 s.\n\nIn traces of the same queries, 16 read costs were no better than 8.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T11:10:29Z",
+          "tree_id": "9a185392bfb54739fc533c868182870c13c564cf",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f913f08f31e1f9834d05ec181aa9481bef4ae113"
+        },
+        "date": 1797505938418,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 190810,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 56934,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 193968,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 59026,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 190837,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 56945,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 193822,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 58943,
             "unit": "bytes"
           }
         ]
