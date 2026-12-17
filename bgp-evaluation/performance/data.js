@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797505940568,
+  "lastUpdate": 1797508581189,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -162,6 +162,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "lookup ?P? (first 100), up to 100 quads",
             "value": 25.519,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "d286593d8c331196de8f4e7b408d4cb86abe83f9",
+          "message": "Semi-join patterns of constant objects when that reads less\n\nA pattern with a constant predicate and object, of which the subject is\nbound by earlier patterns, such as ?x rdf:type <T>, was joined by looking\nup every bound subject. Over HTTP, a batch of such lookups takes 4 round\ntrips (bitmapY, then arrayY with bitmapZ, then bitmapZ, then arrayZ),\nand each scattered lookup reads up to 4 pages. Yet counting the pattern\nwhile planning already found its range in the object index.\n\nSuch a pattern is now semi-joined if that is expected to read less: its\nsubjects are read once via the object index, in one batch, which takes\nat most 2 round trips (the entries of the range, then the subjects of\ntheir Y positions), and bindings are kept if their subject is among them.\n\n- Over sources with a read cost, the expected bytes of both are compared,\n  with the round trips that a semi-join saves counted as read costs.\n  Lookups read a position of each of the four parts of the triples per\n  subject, and a semi-join reads the range of the object index and a\n  position of bitmapY per triple. Positions are taken as random, and\n  pages that are loaded as free, which PagedRegion now exposes.\n- Without a read cost, a pattern is semi-joined if it has at most 4 times\n  as many triples as there are lookups. Locally, a factor of 64 made\n  WatDiv 109M S2 2.7 times slower, as it collected 212K subjects for 2838\n  lookups; factors up to 16 did not change times beyond noise.\n- The new `semiJoins` option forces semi-joins or lookups.\n\nMeasured through Comunica with whole BGPs handed to the document, cold, on\na fresh document per template over a shared link of 50 ms and 100 Mbit/s,\nagainst the previous commit. Results are identical.\n\n- WatDiv, 10.9M triples: geomean 973 -> 878 ms, total 21.2 -> 19.3 s,\n  114 -> 97 MB, 1883 -> 1517 requests.\n  S2 1.52 -> 0.82 s, S5 0.60 -> 0.36 s, S4 1.17 -> 0.85 s,\n  L2 1.31 -> 0.99 s, F1 0.95 -> 0.76 s.\n- WatDiv, 109M triples: geomean 3.24 -> 2.71 s, total 90.2 -> 76.8 s,\n  852 -> 697 MB, 15697 -> 11729 requests.\n  L2 4.82 -> 1.87 s, S2 7.76 -> 3.07 s, S5 2.51 -> 1.02 s,\n  S4 8.18 -> 4.63 s.\n- BSBM, 3.6M triples: geomean 922 -> 889 ms. Q10 0.93 -> 0.79 s,\n  Q01 0.77 -> 0.66 s.\n- No template is slower. The model chose a semi-join for all 29 candidate\n  stages of these queries, which matches semi-joining without any limit.\n- Locally, times do not change beyond noise: the geomeans of three runs\n  each on WatDiv 109M range from 7.6 to 9.3 ms before and 8.1 to 9.0 ms\n  after.\n\nThe model does reject semi-joins that read too much. Over HTTP on WatDiv\n109M, binding the 4 users that one user follows and keeping those of type\nRole2 (212K triples) takes 667 ms and 2.5 MB with lookups, which the model\nchooses, against 679 ms and 3.2 MB with a semi-join. For the 125 friends\nof a user, it chooses the semi-join: 815 ms and 4.2 MB, against 1349 ms\nand 9.8 MB with lookups.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-17T11:54:44Z",
+          "tree_id": "2d9af02a895231fd798cab02fc82beca35692a80",
+          "url": "https://github.com/rubensworks/hdt.js/commit/d286593d8c331196de8f4e7b408d4cb86abe83f9"
+        },
+        "date": 1797508580872,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1570.6,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1985.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 419.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 120.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 159.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.9,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 13.34,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.581,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 57.101,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 50.956,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 26.073,
             "unit": "us"
           },
           {
