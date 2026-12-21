@@ -266,6 +266,12 @@ Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cos
 
 `readCost: 0` disables both.
 
+At most `maxRequests` requests (64 by default) are made at once to each file,
+so that queries that need thousands of pages do not open as many connections, which servers may refuse.
+Further reads wait, and waiting reads that are less than `readCost / maxRequests` bytes apart are joined into one request.
+Browsers make at most 6 requests at once to servers over HTTP/1.1, and queue the others without joining them,
+so `maxRequests: 6` is faster there.
+
 For files on servers that you can not write to, rank directories can be kept locally,
 and passed as the `ranks` and `indexRanks` options, such as `new ByteSourceFile('lod-a-lot.hdt.ranks')`.
 For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
@@ -378,7 +384,9 @@ All methods to open HDT files accept the following options:
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function, `headers`,
-and `readCost` (default 256 KiB), the cost of a request as a number of bytes, as described under [Large files](#large-files).
+`readCost` (default 256 KiB), the cost of a request as a number of bytes,
+and `maxRequests` (default 64), the maximum number of concurrent requests to each file,
+as described under [Large files](#large-files).
 
 ### Custom sources
 
