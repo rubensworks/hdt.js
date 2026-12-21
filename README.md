@@ -364,7 +364,7 @@ All methods to open HDT files accept the following options:
 | `storeIndex` | writes `<file>.index.v1-1` for `fromFile` | A function that stores the chunks of an index once it is generated, of which failures are ignored. |
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
-| `cacheSize` | 512 MiB for `fromFile`, 128 MiB otherwise | Maximum number of bytes of read pages to keep in memory. |
+| `cacheSize` | 512 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `residentSize` | 1 GiB for `fromFile`, 64 MiB otherwise, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
 | `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
 | `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
