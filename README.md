@@ -257,8 +257,9 @@ Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cos
 (256 KiB by default, which is about 20 ms at 100 Mbit/s):
 - A part of the file that was read in pages for as much as it would cost to read the rest of it,
   such as a bitmap, an array, or the text of a dictionary section, is read completely in one request,
-  if it takes at most half of the cache.
+  if it is at most 64 MiB and takes at most half of the cache.
   Reading a part in pages then costs at most about twice as much as reading it completely upfront would have.
+  Larger parts are mostly read at random, so reading them completely would read much more than queries need.
   Bitmaps of which all pages are loaded are used as if they were loaded completely, which is faster.
 - While a subject or object is located, the data that its search needs next is read along with it,
   if that costs less than another round trip.

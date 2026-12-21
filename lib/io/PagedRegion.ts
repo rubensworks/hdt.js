@@ -16,6 +16,12 @@ export const PAGE_OVERLAP = 8;
 export const MAX_READ_GAP = 16_384;
 
 /**
+ * Maximum length of regions that are read completely once their reads cost as much,
+ * since larger ones, such as the arrays and literals of large files, are mostly read at random.
+ */
+export const MAX_COMPLETE_READ = 67_108_864;
+
+/**
  * A contiguous byte range of a source, loaded lazily in pages.
  * Page boundaries are relative to the region start, so pages are word-aligned to the region.
  */
@@ -261,7 +267,7 @@ export class PagedRegion {
    */
   private shouldReadAll(runs: [number, number][]): boolean {
     const cost = this.source.readCost;
-    if (!cost || !this.readsRest || this.length > this.cache.maxBytes / 2) {
+    if (!cost || !this.readsRest || this.length > Math.min(this.cache.maxBytes / 2, MAX_COMPLETE_READ)) {
       return false;
     }
     if (runs.length === 0) {
