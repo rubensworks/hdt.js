@@ -1,0 +1,72 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1797850639998,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Bundle sizes": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "588091d556b4b81095d4e866312cb220e518ec1f",
+          "message": "Make at most 64 concurrent requests to each file, joining reads that wait\n\nOver HTTP, every read started its own request right away. Queries that need\nthousands of pages thereby opened as many connections: one query of WatDiv\nwith 109 million triples started 4,224 requests at once, which exceeded the\nconnect timeout of 10 s of Node.js, and 20 such queries opened 3,352\nconnections, which servers may refuse or throttle. At most `maxRequests`\nrequests (64 by default) are now made at once to each file. Further reads\nwait, and waiting reads that are less than `readCost / maxRequests` bytes\napart (4 KiB by default) are joined into one request, starting with the\noldest one.\n\nMeasured over HTTP with 50 ms of latency, 100 Mbit/s, and 2 round trips to\nset up each connection, for single queries on new documents (20 WatDiv\nqueries and 11 BSBM queries):\n- WatDiv with 10.9 million triples: 19.4 s with and without the maximum, with\n  68 instead of 260 connections.\n- BSBM with 3.6 million triples: 13.8 s instead of 13.9 s, with 65 instead of\n  460 connections.\n- WatDiv with 109 million triples: 77.7 s instead of 76.6 s, with 139 instead\n  of 3,352 connections.\n\nA maximum of 16 takes 19.8, 13.9 and 83.7 s, and of 6 takes 22.3, 15.8 and\n110.8 s. Joining reads up to `readCost` apart instead read 13 to 45% more,\nand took 20.4, 17.1 and 101.6 s with a maximum of 64. Joining only adjacent\nreads is as fast with a maximum of 64, but slower with 6 (121.9 s on the\nlatter).\n\nBrowsers make at most 6 requests at once over HTTP/1.1, and queue the others\nwithout joining them. Through a client with 6 connections, `maxRequests: 6`\ntakes 23.3, 16.2 and 114.3 s instead of 24.6, 16.3 and 132.7 s, which the\nREADME recommends.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-21T10:53:52Z",
+          "tree_id": "0fcebebb94ef0f898f41e402c3f515425fd9ce80",
+          "url": "https://github.com/rubensworks/hdt.js/commit/588091d556b4b81095d4e866312cb220e518ec1f"
+        },
+        "date": 1797850639500,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 196401,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 58681,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 199450,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 60662,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 196428,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 58691,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 199304,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 60580,
+            "unit": "bytes"
+          }
+        ]
+      }
+    ]
+  }
+}
