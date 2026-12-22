@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794750315185,
+  "lastUpdate": 1797938167897,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -162,6 +162,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "lookup ?P? (first 100), up to 100 quads",
             "value": 19.964,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "07583af5ed9f66dc576076d15763a7deaea24f1e",
+          "message": "Merge master into unused-variables\n\nMaster renamed the query methods after RDF/JS and Comunica, made the\nterms of matchBindings optional, and gave it an offset and a limit.\nHdtDocument.matchBindings, matchBindingBatches and bindingsSteps now\ntake both IMatchOptions and IMatchBindingsOptions, and boundVariables\naccepts missing terms. HdtUnion and HdtDatasetSource keep only\nIMatchBindingsOptions, since they do not apply an offset or limit\nacross documents. All 787 tests pass with full coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:14:23Z",
+          "tree_id": "03837038cbbaf5952d958647a22ee3e5b8e73445",
+          "url": "https://github.com/rubensworks/hdt.js/commit/07583af5ed9f66dc576076d15763a7deaea24f1e"
+        },
+        "date": 1797938167472,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1314.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1605.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 299.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 108.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 157.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.391,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.641,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 43.329,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 36.504,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.871,
             "unit": "us"
           },
           {
