@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794760438655,
+  "lastUpdate": 1797938335022,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 5.8,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "bce6cb1e942ff9f85d5b8f7353f6e13106038c56",
+          "message": "Merge master into faster-lookups\n\nThrough unused-variables, which already has master. The synchronous\ngetBindings tries knownBindings first and otherwise uses bindingsSteps\nwith the given options. searchBindingBatches is dropped, since master\nreplaced it with matchBindingBatches, and the known bindings test uses\nmatch and passes unused variables as options. All 792 tests pass with\nfull coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:17:05Z",
+          "tree_id": "0dfce025b5a25db3bbf74eb1e5641a82a58dc39f",
+          "url": "https://github.com/rubensworks/hdt.js/commit/bce6cb1e942ff9f85d5b8f7353f6e13106038c56"
+        },
+        "date": 1797938334641,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1533.8,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1888.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 382,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 117.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 198.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 3.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.947,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.688,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 50.931,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 45.153,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 22.457,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.5,
             "unit": "ms"
           }
         ]
