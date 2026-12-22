@@ -232,7 +232,8 @@ describe('HdtDataset', () => {
 
   it('fails commits of generations that another writer committed', async() => {
     const dir = directory();
-    const first = await HdtDataset.create(dir, [ quad(1, 1) ]);
+    // Few retries, since each one conflicts again and backs off
+    const first = await HdtDataset.create(dir, [ quad(1, 1) ], { maxRetries: 2 });
     const second = await HdtDataset.open(dir);
     // The second writer commits before the first one notices
     const refresh = jest.spyOn(first, 'refresh').mockResolvedValue(false);
