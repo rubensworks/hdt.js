@@ -13,7 +13,7 @@ const DF = new DataFactory();
 const EX = 'http://ex.org/';
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 
-async function collect(iterable: AsyncIterable<RDF.Quad>): Promise<string[]> {
+async function collect(iterable: AsyncIterable<RDF.Quad> | Iterable<RDF.Quad>): Promise<string[]> {
   const result: string[] = [];
   for await (const quad of iterable) {
     result.push(`${quad.subject.value} ${quad.predicate.value} ${quad.object.termType}:${quad.object.value}`);
@@ -95,7 +95,7 @@ describe('HdtDocument', () => {
       ];
       for (const document of documents) {
         let count = 0;
-        for await (const batch of document.searchTripleIds(0, 0, 0)) {
+        for await (const batch of document.matchTripleIds(0, 0, 0)) {
           count += batch.length;
         }
         expect(count).toBe(12);
@@ -107,7 +107,7 @@ describe('HdtDocument', () => {
       const fetch = createFetch({ 'http://example.org/edge.hdt': readAsset('edge.hdt') });
       const document = await HdtDocument.fromUrl('http://example.org/edge.hdt', { fetch });
       await expect(document.getIndex()).resolves.toBeDefined();
-      await expect(collect(document.searchTriples(null, null, DF.namedNode(`${EX}s1`))))
+      await expect(collect(document.match(null, null, DF.namedNode(`${EX}s1`))))
         .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
     });
 
@@ -150,15 +150,15 @@ describe('HdtDocument', () => {
     });
 
     it('searches all triples', async() => {
-      const quads = await collect(document.searchTriples());
+      const quads = await collect(document.match());
       expect(quads).toHaveLength(12);
       expect(quads[0]).toBe(`b1 ${EX}p1 NamedNode:${EX}s1`);
-      await expect(document.countTriples()).resolves.toEqual({ count: 12, exact: true });
+      await expect(document.countQuadsCardinality()).resolves.toEqual({ type: 'exact', value: 12 });
     });
 
     it('produces RDF/JS quads', async() => {
       const quads: RDF.Quad[] = [];
-      for await (const quad of document.searchTriples(DF.namedNode(`${EX}s1`), DF.namedNode(`${EX}p2`))) {
+      for await (const quad of document.match(DF.namedNode(`${EX}s1`), DF.namedNode(`${EX}p2`))) {
         quads.push(quad);
       }
       expect(quads.map(quad => quad.object)).toEqual([
@@ -171,46 +171,48 @@ describe('HdtDocument', () => {
     });
 
     it('finds literals with any language tag casing', async() => {
-      await expect(collect(document.searchTriples(null, null, DF.literal('hallo', 'nl-be'))))
+      await expect(collect(document.match(null, null, DF.literal('hallo', 'nl-be'))))
         .resolves.toEqual([ `${EX}s1 ${EX}p2 Literal:hallo` ]);
     });
 
     it('finds both forms of string literals', async() => {
-      await expect(collect(document.searchTriples(null, null, DF.literal('x')))).resolves.toEqual([
+      await expect(collect(document.match(null, null, DF.literal('x')))).resolves.toEqual([
         `${EX}s2 ${EX}p2 Literal:x`,
         `${EX}s2 ${EX}p2 Literal:x`,
         `${EX}o1 ${EX}p3 Literal:x`,
       ]);
-      await expect(document.countTriples(null, null, DF.literal('x'))).resolves.toEqual({ count: 3, exact: true });
+      await expect(document.countQuadsCardinality(null, null, DF.literal('x')))
+        .resolves.toEqual({ type: 'exact', value: 3 });
     });
 
     it('applies offsets and limits over multiple forms of terms', async() => {
-      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { offset: 1, limit: 1 })))
+      await expect(collect(document.match(null, null, DF.literal('x'), undefined, { offset: 1, limit: 1 })))
         .resolves.toEqual([ `${EX}s2 ${EX}p2 Literal:x` ]);
-      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { offset: 2 })))
+      await expect(collect(document.match(null, null, DF.literal('x'), undefined, { offset: 2 })))
         .resolves.toEqual([ `${EX}o1 ${EX}p3 Literal:x` ]);
-      await expect(collect(document.searchTriples(null, null, DF.literal('x'), { limit: 2 }))).resolves.toHaveLength(2);
+      await expect(collect(document.match(null, null, DF.literal('x'), undefined, { limit: 2 })))
+        .resolves.toHaveLength(2);
     });
 
     it('applies offsets and limits', async() => {
-      await expect(collect(document.searchTriples(DF.namedNode(`${EX}s1`), null, null, { offset: 1, limit: 2 })))
+      await expect(collect(document.match(DF.namedNode(`${EX}s1`), null, null, undefined, { offset: 1, limit: 2 })))
         .resolves.toEqual([ `${EX}s1 ${EX}p1 Literal:plain`, `${EX}s1 ${EX}p2 Literal:1` ]);
     });
 
     it('produces nothing for unknown terms', async() => {
-      await expect(collect(document.searchTriples(DF.namedNode(`${EX}x`)))).resolves.toEqual([]);
-      await expect(document.countTriples(DF.namedNode(`${EX}x`))).resolves.toEqual({ count: 0, exact: true });
+      await expect(collect(document.match(DF.namedNode(`${EX}x`)))).resolves.toEqual([]);
+      await expect(document.countQuadsCardinality(DF.namedNode(`${EX}x`))).resolves.toEqual({ type: 'exact', value: 0 });
     });
 
     it('filters repeated variables', async() => {
       const x = DF.variable('x');
-      await expect(collect(document.searchTriples(x, null, x))).resolves.toEqual([ `${EX}o1 ${EX}p1 NamedNode:${EX}o1` ]);
-      await expect(collect(document.searchTriples(x, x, null))).resolves.toEqual([]);
-      await expect(collect(document.searchTriples(null, x, x))).resolves.toEqual([]);
-      await expect(collect(document.searchTriples(x, null, x, { offset: 1 }))).resolves.toEqual([]);
-      await expect(document.countTriples(x, null, x)).resolves.toEqual({ count: 12, exact: false });
-      await expect(document.countTriples(x, DF.variable('y'), DF.variable('z')))
-        .resolves.toEqual({ count: 12, exact: true });
+      await expect(collect(document.match(x, null, x))).resolves.toEqual([ `${EX}o1 ${EX}p1 NamedNode:${EX}o1` ]);
+      await expect(collect(document.match(x, x, null))).resolves.toEqual([]);
+      await expect(collect(document.match(null, x, x))).resolves.toEqual([]);
+      await expect(collect(document.match(x, null, x, undefined, { offset: 1 }))).resolves.toEqual([]);
+      await expect(document.countQuadsCardinality(x, null, x)).resolves.toEqual({ type: 'estimate', value: 12 });
+      await expect(document.countQuadsCardinality(x, DF.variable('y'), DF.variable('z')))
+        .resolves.toEqual({ type: 'exact', value: 12 });
     });
 
     it('materializes batches of ids', async() => {
@@ -226,7 +228,7 @@ describe('HdtDocument', () => {
 
     it('produces batches of quads', async() => {
       const batches: RDF.Quad[][] = [];
-      for await (const batch of document.searchTripleBatches()) {
+      for await (const batch of document.matchQuadBatches()) {
         batches.push(batch);
       }
       expect(batches.flat()).toHaveLength(12);
@@ -243,11 +245,24 @@ describe('HdtDocument', () => {
     const memory = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
     const paged = await HdtDocument
       .fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 64, cacheSize: 2_048, batchSize: 50 });
-    const expected = await collect(memory.searchTriples());
+    const expected = await collect(memory.match());
     expect(expected.length).toBeGreaterThan(1_000);
-    await expect(collect(paged.searchTriples())).resolves.toEqual(expected);
+    await expect(collect(paged.match())).resolves.toEqual(expected);
     // Again, with cached terms
-    await expect(collect(paged.searchTriples())).resolves.toEqual(expected);
+    await expect(collect(paged.match())).resolves.toEqual(expected);
+    await paged.close();
+  });
+
+  it('produces batches of quads with data that is loaded asynchronously', async() => {
+    const memory = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    const paged = await HdtDocument
+      .fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 64, cacheSize: 2_048, batchSize: 50, syncReads: false });
+    const batches: RDF.Quad[][] = [];
+    for await (const batch of paged.matchQuadBatches()) {
+      batches.push(batch);
+    }
+    expect(batches.length).toBeGreaterThan(1);
+    await expect(collect(batches.flat())).resolves.toEqual(await collect(memory.match()));
     await paged.close();
   });
 });

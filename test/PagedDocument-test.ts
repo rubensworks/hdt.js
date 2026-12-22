@@ -31,7 +31,7 @@ async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
 async function search(document: HdtDocument, s: number, p: number, o: number, offset = 0, limit = 2_000):
 Promise<number[]> {
   const ids: number[] = [];
-  for await (const batch of document.searchTripleIds(s, p, o, { offset, limit })) {
+  for await (const batch of document.matchTripleIds(s, p, o, { offset, limit })) {
     for (let i = 0; i < batch.length; i++) {
       ids.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
     }
