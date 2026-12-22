@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797935575727,
+  "lastUpdate": 1797937658812,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -839,6 +839,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.7,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": false,
+          "id": "92f5e1e6921ccc6f71afbcac08c89228f7350014",
+          "message": "Limit the retries of the test of conflicting commits\n\nThe test of commits of generations that another writer committed hides\nthe other commit from the first writer, so each retry conflicts again.\nWith the default of 50 retries and their random back-off, the failing\nupdate took 2.6 s of the test's 2.5 to 2.8 s on Node 26 locally, and it\nexceeded Jest's timeout of 5 s on a slower CI runner (Node 26 job of\nfd218e7, which only changed documentation). With 2 retries, the test\nstill covers retrying and giving up, and takes 85 ms. All 782 tests\npass with full coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T10:45:42Z",
+          "tree_id": "bedfbc7a40c6569fdb1df7e89cba1c44f30b76c8",
+          "url": "https://github.com/rubensworks/hdt.js/commit/92f5e1e6921ccc6f71afbcac08c89228f7350014"
+        },
+        "date": 1797937658440,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1650.6,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 2047.3,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 437.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 134.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 178,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 3,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 15.389,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 6.237,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 56.885,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 54.211,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 23.522,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 6.1,
             "unit": "ms"
           }
         ]
