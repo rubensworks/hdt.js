@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797504450829,
+  "lastUpdate": 1797939677832,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "38437f86f489c25b3db29c18318a0f2b8a675ae9",
+          "message": "Say that bitmaps with rank directories are paged over HTTP\n\nThis branch reads bitmaps that have a rank directory in pages over\nsources with a read cost, whatever their size, while docs/ranks.md\nsaid that rank directories are only read for paged bitmaps, which now\nonly holds for local files. The WatDiv numbers of the documentation\nare the same on this branch: with a residentSize of 64 KiB, opening\nover HTTP reads 1.89 MB in 14 requests without .ranks files and\n335 KB in 7 requests with them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:39:32Z",
+          "tree_id": "b64e66a9f0be04e14275ccc5effd027b6aedd894",
+          "url": "https://github.com/rubensworks/hdt.js/commit/38437f86f489c25b3db29c18318a0f2b8a675ae9"
+        },
+        "date": 1797939677389,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1540.8,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1928.9,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 417.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 137.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 172.3,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 14.443,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.973,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 50.921,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 49.996,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 22.795,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 5.4,
             "unit": "ms"
           }
         ]
