@@ -217,7 +217,7 @@ If the remote file changes, the rank directories no longer match its bitmaps, wh
 For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
 with 28 billion triples in 325.7 GB and an index of 236 GB,
 reads 6.6 GB of bitmaps in about 3 minutes.
-With ranks, opening takes only 2 to 3 seconds, and triple patterns with an empty cache take 1.5 to 13 seconds,
+With rank directories, opening takes only 2 to 3 seconds, and triple patterns with an empty cache take 1.5 to 13 seconds,
 for example 4 seconds for the first 100 of the 14,989 triples about `dbr:Amsterdam`.
 
 ### Writing HDT files
