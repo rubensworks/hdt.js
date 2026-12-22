@@ -1,14 +1,15 @@
+import { availableParallelism } from 'node:os';
 import { catHdt } from '../write/catHdt';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { serializeHdt } from '../write/serializeHdt';
 import type { IOptionValues } from './args';
-import { parseSize } from './args';
+import { parseCount, parseSize } from './args';
 import type { ICommand, ICommandContext } from './command';
 import { expectArguments, requireOption } from './command';
 import { UsageError } from './errors';
 import type { IInputOptions } from './inputs';
 import { readInputs } from './inputs';
 import { writeIndex, writeOutput, writeRanks } from './outputs';
+import { serializeInputs } from './parallel';
 import type { IOpenedSource } from './sources';
 import { openSource } from './sources';
 
@@ -54,6 +55,16 @@ export function inputOptions(command: ICommand, context: ICommandContext, values
   };
 }
 
+// Each thread needs memory of its own, while one thread merges their HDT files
+const MAX_THREADS = 8;
+
+/**
+ * The default number of threads of create, which is the number of CPU cores, at most `MAX_THREADS`.
+ */
+function defaultThreads(): number {
+  return Math.min(availableParallelism(), MAX_THREADS);
+}
+
 /**
  * Write an HDT file, and optionally its index and rank directories.
  */
@@ -84,18 +95,26 @@ export const create: ICommand = {
 N-Triples and N-Quads, also compressed with gzip as .gz, are read by hdt-js itself.
 Other formats are read with rdf-parse, if it is installed next to hdt-js or in the current directory.
 Graphs are ignored, and blank nodes with the same label in different inputs are the same.`,
-  options: { ...OUTPUT_OPTIONS, ...INPUT_OPTIONS, memoryBudget: { type: 'string' }},
+  options: { ...OUTPUT_OPTIONS, ...INPUT_OPTIONS, memoryBudget: { type: 'string' }, threads: { type: 'string' }},
   optionHelp: [
     ...OUTPUT_OPTION_HELP,
     ...INPUT_OPTION_HELP,
     [ '--memory-budget <size>', 'The approximate maximum memory for collecting triples, such as 512M or 2G, ' +
       'beyond which they are written to temporary files and merged. Defaults to half of the JavaScript heap' ],
+    [ '--threads <n>', 'The number of threads that read inputs, which share the memory budget. ' +
+      'Files of N-Triples and N-Quads are split over them, and the HDT files of the threads are merged. ' +
+      `Defaults to the number of CPU cores, at most ${MAX_THREADS}, which is ${defaultThreads()} here` ],
   ],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1, Number.POSITIVE_INFINITY);
     const memoryBudget = parseSize(this.name, 'memory-budget', <string | undefined>values.memoryBudget);
-    const quads = readInputs(positionals, inputOptions(this, context, values));
-    await writeHdt(this, context, values, () => serializeHdt(quads, {
+    const threads = parseCount(this.name, 'threads', <string | undefined>values.threads) ?? defaultThreads();
+    if (threads === 0) {
+      throw new UsageError('--threads must be at least 1', this.name);
+    }
+    const options = inputOptions(this, context, values);
+    await writeHdt(this, context, values, () => serializeInputs(positionals, options, {
+      threads,
       memoryBudget,
       baseIri: <string | undefined>values.baseIri,
     }));
