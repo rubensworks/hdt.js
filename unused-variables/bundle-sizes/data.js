@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794750313757,
+  "lastUpdate": 1797938165492,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -127,6 +127,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 50419,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "07583af5ed9f66dc576076d15763a7deaea24f1e",
+          "message": "Merge master into unused-variables\n\nMaster renamed the query methods after RDF/JS and Comunica, made the\nterms of matchBindings optional, and gave it an offset and a limit.\nHdtDocument.matchBindings, matchBindingBatches and bindingsSteps now\ntake both IMatchOptions and IMatchBindingsOptions, and boundVariables\naccepts missing terms. HdtUnion and HdtDatasetSource keep only\nIMatchBindingsOptions, since they do not apply an offset or limit\nacross documents. All 787 tests pass with full coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:14:23Z",
+          "tree_id": "03837038cbbaf5952d958647a22ee3e5b8e73445",
+          "url": "https://github.com/rubensworks/hdt.js/commit/07583af5ed9f66dc576076d15763a7deaea24f1e"
+        },
+        "date": 1797938164952,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163988,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48841,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167567,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50539,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 164015,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48851,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167418,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50461,
             "unit": "bytes"
           }
         ]
