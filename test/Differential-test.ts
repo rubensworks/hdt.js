@@ -9,7 +9,7 @@ import { ASSETS, createFetch, readAsset, readExpected } from './util';
  */
 async function countMatches(document: HdtDocument, s: number, p: number, o: number): Promise<number> {
   let matches = 0;
-  for await (const batch of document.searchTripleIds(s, p, o)) {
+  for await (const batch of document.matchTripleIds(s, p, o)) {
     matches += batch.length;
   }
   return matches;
@@ -124,7 +124,7 @@ describe.each(cases)('HdtDocument compared to hdt-cpp for %s in %s mode', (name,
   it('has the same search results and counts', async() => {
     for (const [ s, p, o, offset, limit, count, exact, triples ] of expected.patterns) {
       const actual: number[] = [];
-      for await (const batch of document.searchTripleIds(s, p, o, { offset, limit })) {
+      for await (const batch of document.matchTripleIds(s, p, o, { offset, limit })) {
         for (let i = 0; i < batch.length; i++) {
           actual.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
         }

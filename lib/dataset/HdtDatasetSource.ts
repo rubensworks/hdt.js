@@ -2,7 +2,6 @@ import type * as RDF from '@rdfjs/types';
 import { AsyncIterator } from 'asynciterator';
 import type { QuadTermName } from '../DistinctTerms';
 import type { HdtUnion } from '../HdtUnion';
-import type { ITripleCount } from '../triples/TripleIdBatch';
 import type { HdtDataset } from './HdtDataset';
 
 /**
@@ -88,14 +87,15 @@ export class HdtDatasetSource {
   }
 
   /**
-   * Count the triples matching the given pattern.
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate.
    */
-  public async countTriples(
+  public async countQuadsCardinality(
     subject?: RDF.Term | null,
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
-  ): Promise<ITripleCount> {
-    return (await this.newest()).countTriples(subject, predicate, object);
+    graph?: RDF.Term | null,
+  ): Promise<RDF.QueryResultCardinality> {
+    return (await this.newest()).countQuadsCardinality(subject, predicate, object, graph);
   }
 
   /**

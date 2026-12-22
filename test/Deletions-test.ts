@@ -95,9 +95,9 @@ async function expectEquivalent(view: HdtDocument, expected: HdtDocument, patter
     const actualQuads = (await view.match(subject, predicate, object).toArray()).map(key).sort();
     expect(actualQuads).toEqual((await expected.match(subject, predicate, object).toArray()).map(key).sort());
 
-    const count = await view.countTriples(subject, predicate, object);
-    if (count.exact) {
-      expect(count.count).toBe(actualQuads.length);
+    const count = await view.countQuadsCardinality(subject, predicate, object);
+    if (count.type === 'exact') {
+      expect(count.value).toBe(actualQuads.length);
     }
 
     const bindings = await bindingsOf(view, pattern);
@@ -120,12 +120,12 @@ async function expectEquivalent(view: HdtDocument, expected: HdtDocument, patter
 
     // Offsets and limits only count triples that are not deleted
     const all: string[] = [];
-    for await (const batch of view.searchTripleBatches(subject, predicate, object)) {
+    for await (const batch of view.matchQuadBatches(subject, predicate, object)) {
       all.push(...batch.map(key));
     }
     for (const [ offset, limit ] of [[ 1, 2 ], [ 3, 100 ], [ 0, 1 ]]) {
       const page: string[] = [];
-      for await (const batch of view.searchTripleBatches(subject, predicate, object, { offset, limit })) {
+      for await (const batch of view.matchQuadBatches(subject, predicate, object, undefined, { offset, limit })) {
         page.push(...batch.map(key));
       }
       expect(page).toEqual(all.slice(offset, offset + limit));
@@ -208,10 +208,10 @@ describe('Deletions of triples', () => {
       const [ subject, predicate, object ] = pattern;
       expect((await view.match(subject, predicate, object).toArray()).map(key).sort())
         .toEqual((await expected.match(subject, predicate, object).toArray()).map(key).sort());
-      const count = await view.countTriples(subject, predicate, object);
-      const expectedCount = (await expected.countTriples(subject, predicate, object)).count;
+      const count = await view.countQuadsCardinality(subject, predicate, object);
+      const expectedCount = (await expected.countQuadsCardinality(subject, predicate, object)).value;
       // Estimates are not compared
-      expect(count.exact ? count.count : expectedCount).toBe(expectedCount);
+      expect(count.type === 'exact' ? count.value : expectedCount).toBe(expectedCount);
     }
   });
 
@@ -228,15 +228,17 @@ describe('Deletions of triples', () => {
     await expect(nested.getIndex()).resolves.toBe(await document.getIndex());
     // Deletions of no triples are no deletions
     expect(document.withDeletions(TripleDeletions.empty(document.triples)).deletions).toBeUndefined();
-    await expect(nested.countTriples()).resolves.toEqual({ count: document.triples.numTriples, exact: true });
-    await expect(view.countTriples()).resolves.toEqual({ count: document.triples.numTriples - 2, exact: true });
+    await expect(nested.countQuadsCardinality()).resolves
+      .toEqual({ type: 'exact', value: document.triples.numTriples });
+    await expect(view.countQuadsCardinality()).resolves
+      .toEqual({ type: 'exact', value: document.triples.numTriples - 2 });
   });
 
   it('count triples that are deleted in a document without index', async() => {
     const document = await HdtDocument.fromBuffer(await collect(serializeHdt(createQuads())), { generateIndex: false });
     const view = document.withDeletions(await TripleDeletions.create(document.triples, [ 0 ]));
-    await expect(view.countTriples(undefined, DF.namedNode(`${EX}p1`))).resolves
-      .toEqual({ count: document.triples.numTriples - 1, exact: false });
+    await expect(view.countQuadsCardinality(undefined, DF.namedNode(`${EX}p1`))).resolves
+      .toEqual({ type: 'estimate', value: document.triples.numTriples - 1 });
   });
 });
 
