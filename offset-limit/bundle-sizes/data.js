@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797316285639,
+  "lastUpdate": 1797938758558,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -127,6 +127,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 51752,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "3083c5504c38daf7c336e72a84a3f8abb6f9cebd",
+          "message": "Merge master into offset-limit\n\nThrough direct-lookups, which already has master. Master also accepts\nan offset and limit in HdtDocument.matchBindings, through IMatchOptions.\nSince IMatchBindingsOptions now has them as well, HdtDocument takes\nonly IMatchBindingsOptions, the synchronous getBindings skips the known\nbindings when sliced, and matchBindings only orders bindings without an\noffset or limit, as both sides did. The union passes only the unused\nvariables to its documents when it slices their bindings itself.\n\nThe README paragraph on offsets and limits moved to the section on\nquerying with SPARQL, since the paragraph on term orders that it\nfollowed was removed on master. All 891 tests pass with full coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:24:07Z",
+          "tree_id": "b6db3fcc57e8645371894be4bfcfbecc7f8e201c",
+          "url": "https://github.com/rubensworks/hdt.js/commit/3083c5504c38daf7c336e72a84a3f8abb6f9cebd"
+        },
+        "date": 1797938758061,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 169486,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 50072,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 172944,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 51857,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 169513,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 50083,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 172796,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 51776,
             "unit": "bytes"
           }
         ]
