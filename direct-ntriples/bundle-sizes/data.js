@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797965517162,
+  "lastUpdate": 1797969918690,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -23,6 +23,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/be79c8028b0a509b5ef169776f7a1aadf5538c7d"
         },
         "date": 1797965516724,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 164659,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 49028,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 168213,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50713,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 164686,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 49038,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 168065,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50633,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a4673d204a44e92dbf56ea87b87863caa55d1003",
+          "message": "Merge remote-tracking branch 'origin/cli' into direct-ntriples\n\n# Conflicts:\n#\tlib/cli/write.ts",
+          "timestamp": "2026-12-22T20:03:45Z",
+          "tree_id": "de6a202d1bcf6b7d2335f50dbeb8658c3dd651ea",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a4673d204a44e92dbf56ea87b87863caa55d1003"
+        },
+        "date": 1797969918126,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
