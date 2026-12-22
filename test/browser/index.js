@@ -107,7 +107,7 @@ async function compareWithExpected(document, name) {
   for (const [ s, p, o, offset, limit, count, exact, triples ] of patterns) {
     const description = `${s} ${p} ${o} with offset ${offset} and limit ${limit}`;
     const ids = [];
-    for await (const batch of document.searchTripleIds(s, p, o, { offset, limit })) {
+    for await (const batch of document.matchTripleIds(s, p, o, { offset, limit })) {
       for (let i = 0; i < batch.length; i++) {
         ids.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
       }
@@ -139,7 +139,11 @@ async function compareWithExpected(document, name) {
       results.map(terms => bound.map(role => termKey(terms[role])).join(' ')).sort(),
       `bindings of ${description}`,
     );
-    assertEqual(await document.countTriples(...pattern), { count, exact }, `count of ${description}`);
+    assertEqual(
+      await document.countQuadsCardinality(...pattern),
+      { type: exact ? 'exact' : 'estimate', value: count },
+      `count of ${description}`,
+    );
   }
 }
 
@@ -191,8 +195,8 @@ test('fromUrl reads only the needed parts of a large file via Range requests', a
       `quads of ${pattern.map(term => term?.value)}`,
     );
     assertEqual(
-      await remote.countTriples(...pattern),
-      await local.countTriples(...pattern),
+      await remote.countQuadsCardinality(...pattern),
+      await local.countQuadsCardinality(...pattern),
       `count of ${pattern.map(term => term?.value)}`,
     );
   };

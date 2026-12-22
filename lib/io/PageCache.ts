@@ -6,7 +6,7 @@ export interface IPage {
   readonly bytes: Uint8Array;
   readonly words: Uint32Array;
   /**
-   * Number of pages loaded into the buffer, relevant for eviction accounting.
+   * Number of bytes of the buffer, which count towards the size of the cache.
    */
   readonly size: number;
   pins: number;
@@ -50,7 +50,7 @@ export class PageCache {
   private readonly pages = new Set<IPage>();
 
   /**
-   * @param maxBytes Maximum number of bytes of unpinned pages.
+   * @param maxBytes Maximum number of bytes of pages, which pinned pages can exceed, since they are not evicted.
    * @param largeRegions Regions that are mostly read at random, for which large pages read more than needed.
    * @param largeRegions.length Regions of more than this many bytes are large.
    * @param largeRegions.pageSize Maximum page size of large regions.
