@@ -86,7 +86,7 @@ describe('TriplesSearcher', () => {
       .filter(([ ,,, offset ]) => offset === 0)
       .slice(0, 40)
       .map(([ s, p, o ]) => <const> [ s, p, o ]);
-    const iterators = patterns.map(([ s, p, o ]) => paged.searchTripleIds(s, p, o, { limit: 200 }));
+    const iterators = patterns.map(([ s, p, o ]) => paged.matchTripleIds(s, p, o, { limit: 200 }));
     const actual: number[][] = patterns.map(() => []);
     let active = iterators.length;
     const done = iterators.map(() => false);

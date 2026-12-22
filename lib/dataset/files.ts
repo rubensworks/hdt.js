@@ -91,8 +91,12 @@ export async function writeAtomicallyAt(path: string, run: (write: PositionalWri
 }
 
 /**
- * The total number of bytes of memory of the system.
+ * The number of bytes of memory available to the process,
+ * which is less than that of the system if the process is limited, as in containers.
  */
 export function totalMemory(): number {
-  return totalmem();
+  const system = totalmem();
+  // 0 without a limit, and more than the system for some unlimited cgroups
+  const constrained = process.constrainedMemory();
+  return constrained > 0 ? Math.min(system, constrained) : system;
 }

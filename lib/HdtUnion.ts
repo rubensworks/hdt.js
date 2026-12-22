@@ -6,7 +6,6 @@ import type { HdtDocument, IMatchBindingsOptions } from './HdtDocument';
 import { StepsIterator } from './StepsIterator';
 import type { IKeyedBatch, IOrderedBindingsSteps, ISeekableSearch, KeyedSteps } from './SubjectOrderedSearch';
 import { appendKeyed, createKeyedBatch, KeyedStepsIterator, lowerBoundKeys } from './SubjectOrderedSearch';
-import type { ITripleCount } from './triples/TripleIdBatch';
 import { compareTerms } from './util/compareTerms';
 import type { ItemSteps } from './util/Steps';
 
@@ -162,7 +161,7 @@ export class HdtUnion {
     if (options?.offset !== undefined || options?.limit !== undefined) {
       // Offsets of several documents are counted over all of them
       return new StepsIterator(concatSteps(documents.map(document => () => document
-        .bindingsSteps(bindingsFactory, subject, predicate, object, graph, unused))))
+        .bindingsSteps(bindingsFactory, subject, predicate, object, graph, { unusedVariables: unused }))))
         .transform({ offset: options.offset ?? 0, limit: options.limit ?? Number.POSITIVE_INFINITY });
     }
     // Without matching documents, the bindings are in the order that the documents would produce
@@ -185,28 +184,30 @@ export class HdtUnion {
       steps?.steps.return();
     }
     return new StepsIterator(concatSteps(documents.map(document => () => document
-      .bindingsSteps(bindingsFactory, subject, predicate, object, graph, unused))));
+      .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options))));
   }
 
   /**
-   * Count the triples matching the given pattern.
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate.
    * Variables and undefined terms are wildcards.
    */
-  public async countTriples(
+  public async countQuadsCardinality(
     subject?: RDF.Term | null,
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
-  ): Promise<ITripleCount> {
+    graph?: RDF.Term | null,
+  ): Promise<RDF.QueryResultCardinality> {
     const counts = await Promise.all(this.candidates(subject, predicate, object)
-      .map(document => document.countTriples(subject, predicate, object)));
+      .map(document => document.countQuadsCardinality(subject, predicate, object, graph)));
     return {
-      count: counts.reduce((sum, count) => sum + count.count, 0),
-      exact: counts.every(count => count.exact),
+      type: counts.every(count => count.type === 'exact') ? 'exact' : 'estimate',
+      value: counts.reduce((sum, count) => sum + count.value, 0),
     };
   }
 
   /**
-   * Count the quads matching the given pattern, which is an estimate for some patterns.
+   * Count the quads matching the given pattern, which is an estimate for some patterns,
+   * as `countQuadsCardinality` tells.
    * Variables and undefined terms are wildcards.
    */
   public async countQuads(
@@ -215,9 +216,7 @@ export class HdtUnion {
     object?: RDF.Term,
     graph?: RDF.Term,
   ): Promise<number> {
-    const counts = await Promise.all(this.candidates(subject, predicate, object)
-      .map(document => document.countQuads(subject, predicate, object, graph)));
-    return counts.reduce((sum, count) => sum + count, 0);
+    return (await this.countQuadsCardinality(subject, predicate, object, graph)).value;
   }
 
   /**
