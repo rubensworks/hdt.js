@@ -45,7 +45,6 @@ describe('HdtDatasetSource', () => {
     expect(source.countDistinctTerms!([ 'subject' ])).toBe(50);
     await expect(source.countQuads(undefined, p1)).resolves.toBe(50);
     await expect(source.countQuadsCardinality(undefined, p1)).resolves.toEqual({ type: 'exact', value: 50 });
-    await expect(source.countTriples(undefined, p1)).resolves.toEqual({ count: 50, exact: true });
   });
 
   it('produces generations of other writers', async() => {
@@ -64,7 +63,7 @@ describe('HdtDatasetSource', () => {
     await expect(source.countQuads(undefined, p1)).resolves.toBe(52);
 
     await writer.update({ insert: [ quad(7) ]});
-    await expect(source.countTriples(undefined, p1)).resolves.toEqual({ count: 53, exact: true });
+    await expect(source.countQuadsCardinality(undefined, p1)).resolves.toEqual({ type: 'exact', value: 53 });
 
     // Synchronous searches use the loaded generation, while a newer one is loaded
     await writer.update({ insert: [ quad(9) ]});
@@ -107,6 +106,7 @@ describe('HdtDatasetSource', () => {
     const lazySource = new HdtDatasetSource(lazy);
     expect(lazySource.getBindings).toBeUndefined();
     expect(lazySource.countDistinctTerms).toBeUndefined();
+    await lazy.close();
   });
 });
 

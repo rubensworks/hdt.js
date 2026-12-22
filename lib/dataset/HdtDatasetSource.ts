@@ -2,7 +2,6 @@ import type * as RDF from '@rdfjs/types';
 import { AsyncIterator } from 'asynciterator';
 import type { QuadTermName } from '../DistinctTerms';
 import type { HdtUnion } from '../HdtUnion';
-import type { ITripleCount } from '../triples/TripleIdBatch';
 import type { HdtDataset } from './HdtDataset';
 
 /**
@@ -88,19 +87,19 @@ export class HdtDatasetSource {
   }
 
   /**
-   * Count the triples matching the given pattern.
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate.
    */
-  public async countTriples(
+  public async countQuadsCardinality(
     subject?: RDF.Term | null,
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
-  ): Promise<ITripleCount> {
-    return (await this.newest()).countTriples(subject, predicate, object);
+    graph?: RDF.Term | null,
+  ): Promise<RDF.QueryResultCardinality> {
+    return (await this.newest()).countQuadsCardinality(subject, predicate, object, graph);
   }
 
   /**
-   * Count the quads matching the given pattern, which is an upper bound for some patterns,
-   * as `countTriples` says.
+   * Count the quads matching the given pattern, which is an estimate for some patterns.
    */
   public async countQuads(
     subject?: RDF.Term,
@@ -109,19 +108,6 @@ export class HdtDatasetSource {
     graph?: RDF.Term,
   ): Promise<number> {
     return (await this.newest()).countQuads(subject, predicate, object, graph);
-  }
-
-  /**
-   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate,
-   * which Comunica uses instead of `countQuads`.
-   */
-  public async countQuadsCardinality(
-    subject?: RDF.Term,
-    predicate?: RDF.Term,
-    object?: RDF.Term,
-    graph?: RDF.Term,
-  ): Promise<RDF.QueryResultCardinality> {
-    return (await this.newest()).countQuadsCardinality(subject, predicate, object, graph);
   }
 
   /**

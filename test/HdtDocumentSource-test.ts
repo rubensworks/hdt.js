@@ -164,7 +164,7 @@ describe('HdtDocument as RDF/JS source', () => {
     it('estimates the counts of patterns that need an index in documents without index', async() => {
       const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { generateIndex: false });
       const predicate = DF.namedNode(`${EX}p1`);
-      const all = (await doc.countTriples()).count;
+      const all = (await doc.countQuadsCardinality()).value;
       await expect(doc.countQuadsCardinality(undefined, predicate)).resolves.toEqual({ type: 'estimate', value: all });
       await expect(doc.countQuads(undefined, predicate)).resolves.toBe(all);
       await expect(doc.match(undefined, predicate).toArray()).resolves.toHaveLength(4);
@@ -201,7 +201,7 @@ describe('HdtDocument as RDF/JS source', () => {
       const quads = await doc.match().toArray();
       // Quads are produced in the same order as triple ids
       const idTriples: Record<QuadTermName, number>[] = [];
-      for await (const batch of doc.searchTripleIds(0, 0, 0)) {
+      for await (const batch of doc.matchTripleIds(0, 0, 0)) {
         for (let i = 0; i < batch.length; i++) {
           const { subjects, predicates, objects } = batch;
           idTriples.push({ subject: subjects[i], predicate: predicates[i], object: objects[i], graph: 0 });

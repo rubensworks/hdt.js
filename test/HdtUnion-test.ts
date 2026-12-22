@@ -67,13 +67,11 @@ describe('HdtUnion', () => {
         .toEqual((await whole.matchBindings(BF, subject, predicate, object, G).toArray()).map(bindingsKey).sort());
       expect(union.getBindings!(BF, subject, predicate, object, G).map(bindingsKey).sort())
         .toEqual(whole.getBindings!(BF, subject, predicate, object, G).map(bindingsKey).sort());
-      const count = await union.countTriples(subject, predicate, object);
-      const wholeCount = await whole.countTriples(subject, predicate, object);
-      expect(count.exact).toBe(wholeCount.exact);
-      expect(count.exact ? count.count : wholeCount.count).toBe(wholeCount.count);
-      await expect(union.countQuads(subject, predicate, object, G)).resolves.toBe(count.count);
-      await expect(union.countQuadsCardinality(subject, predicate, object, G)).resolves
-        .toEqual({ type: count.exact ? 'exact' : 'estimate', value: count.count });
+      const count = await union.countQuadsCardinality(subject, predicate, object);
+      const wholeCount = await whole.countQuadsCardinality(subject, predicate, object);
+      expect(count.type).toBe(wholeCount.type);
+      expect(count.type === 'exact' ? count.value : wholeCount.value).toBe(wholeCount.value);
+      await expect(union.countQuads(subject, predicate, object, G)).resolves.toBe(count.value);
     }
     await expect(union.countQuads(s, p, o, DF.namedNode(`${EX}g`))).resolves.toBe(0);
     await expect(union.countQuadsCardinality(s, s, o)).resolves.toMatchObject({ type: 'estimate' });
@@ -107,7 +105,7 @@ describe('HdtUnion', () => {
     expect(empty.hasBlankNodes).toBe(false);
     await expect(empty.match().toArray()).resolves.toEqual([]);
     await expect(empty.matchBindings(BF, s, p, o, G).toArray()).resolves.toEqual([]);
-    await expect(empty.countTriples()).resolves.toEqual({ count: 0, exact: true });
+    await expect(empty.countQuadsCardinality()).resolves.toEqual({ type: 'exact', value: 0 });
     expect(empty.getBindings!(BF, s, p, o, G)).toEqual([]);
   });
 
@@ -178,9 +176,9 @@ describe('HdtUnion', () => {
     for (const [ subject, predicate, object ] of patterns) {
       expect((await deleted.matchBindings(BF, subject, predicate, object, G).toArray()).map(bindingsKey).sort())
         .toEqual((await expected.matchBindings(BF, subject, predicate, object, G).toArray()).map(bindingsKey).sort());
-      const count = await deleted.countTriples(subject, predicate, object);
-      const expectedCount = await expected.countTriples(subject, predicate, object);
-      expect(count.exact ? count.count : expectedCount.count).toBe(expectedCount.count);
+      const count = await deleted.countQuadsCardinality(subject, predicate, object);
+      const expectedCount = await expected.countQuadsCardinality(subject, predicate, object);
+      expect(count.type === 'exact' ? count.value : expectedCount.value).toBe(expectedCount.value);
     }
   });
 });

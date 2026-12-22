@@ -168,7 +168,7 @@ describe('HdtDataset', () => {
         await dataset.idle();
       }
       await expect(contents(dataset)).resolves.toEqual([ ...model.keys() ].sort());
-      expect((await dataset.source.countTriples()).count).toBe(model.size);
+      expect((await dataset.source.countQuadsCardinality()).value).toBe(model.size);
       // Every live triple is in exactly one segment
       expect(live(dataset)).toBe(model.size);
       // Segments are only merged into one right away without compactions in the background
@@ -232,7 +232,8 @@ describe('HdtDataset', () => {
 
   it('fails commits of generations that another writer committed', async() => {
     const dir = directory();
-    const first = await HdtDataset.create(dir, [ quad(1, 1) ]);
+    // Few retries, since each one conflicts again and backs off
+    const first = await HdtDataset.create(dir, [ quad(1, 1) ], { maxRetries: 2 });
     const second = await HdtDataset.open(dir);
     // The second writer commits before the first one notices
     const refresh = jest.spyOn(first, 'refresh').mockResolvedValue(false);

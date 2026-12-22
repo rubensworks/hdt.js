@@ -42,7 +42,7 @@ import { BitmapTriples } from './triples/BitmapTriples';
 import type { IWriteIndexOptions } from './triples/IndexWriter';
 import { writeIndexSteps } from './triples/IndexWriter';
 import type { TripleDeletions } from './triples/TripleDeletions';
-import type { ITripleCount, ITripleIdBatch } from './triples/TripleIdBatch';
+import type { ITripleIdBatch } from './triples/TripleIdBatch';
 import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
@@ -174,15 +174,15 @@ export interface IHdtFileOptions extends IHdtDocumentOptions {
 }
 
 /**
- * Options for searching triples.
+ * Options for matching quads, bindings, or triple ids.
  */
-export interface ISearchTriplesOptions {
+export interface IMatchOptions {
   /**
-   * Number of matching triples to skip.
+   * Number of matching results to skip.
    */
   offset?: number;
   /**
-   * Maximum number of triples to produce.
+   * Maximum number of results to produce.
    */
   limit?: number;
 }
@@ -200,6 +200,7 @@ interface IHdtDocumentArgs {
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
   indexSource: IByteSource | undefined;
+  ranks: IByteSource | undefined;
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
@@ -267,6 +268,7 @@ export class HdtDocument {
   ) => AsyncIterator<RDF.Term[]>;
 
   private readonly indexSource: IByteSource | undefined;
+  private readonly ranks: IByteSource | undefined;
   private readonly indexRanks: IByteSource | undefined;
   private readonly generateIndex: boolean;
   private readonly residentCache: PageCache;
@@ -319,6 +321,7 @@ export class HdtDocument {
     this.dataFactory = args.dataFactory;
     this.converter = new TermConverter(args.dataFactory);
     this.indexSource = args.indexSource;
+    this.ranks = args.ranks;
     this.indexRanks = args.indexRanks;
     this.generateIndex = args.generateIndex;
     this.residentCache = args.residentCache;
@@ -427,6 +430,7 @@ export class HdtDocument {
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
       indexSource,
+      ranks: options.ranks === false ? undefined : options.ranks,
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       storeIndex: options.storeIndex,
@@ -483,13 +487,21 @@ export class HdtDocument {
   public static async fromFile(path: string, options: IHdtFileOptions = {}): Promise<HdtDocument> {
     let index = options.index;
     let indexRanks = options.indexRanks;
+    // Sources that are opened here, which are closed if the document can not be opened
+    const opened: IByteSource[] = [];
     if (index === undefined) {
       for (const indexPath of [ `${path}.index.v1-1`, `${path}.index` ]) {
         if (await fileExists(indexPath)) {
           index = options.loadIntoMemory ?
             new ByteSourceBuffer(await readFileToBuffer(indexPath)) :
             new ByteSourceFile(indexPath, { sync: options.syncReads ?? true });
-          indexRanks ??= await optionalFile(`${indexPath}.ranks`, options);
+          opened.push(index);
+          if (indexRanks === undefined) {
+            indexRanks = await optionalFile(`${indexPath}.ranks`, options);
+            if (indexRanks) {
+              opened.push(indexRanks);
+            }
+          }
           break;
         }
       }
@@ -497,19 +509,32 @@ export class HdtDocument {
     const source = options.loadIntoMemory ?
       new ByteSourceBuffer(await readFileToBuffer(path)) :
       new ByteSourceFile(path, { sync: options.syncReads ?? true });
-    const ranks = options.ranks ?? await optionalFile(`${path}.ranks`, options);
+    opened.push(source);
+    let ranks = options.ranks;
+    if (ranks === undefined) {
+      ranks = await optionalFile(`${path}.ranks`, options);
+      if (ranks) {
+        opened.push(ranks);
+      }
+    }
     const writeIndex = index === undefined && (options.writeIndex ?? true);
-    const document = await HdtDocument.fromSource(source, {
-      ...options,
-      cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
-      residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
-      index,
-      ranks,
-      indexRanks,
-      storeIndex: options.storeIndex ?? (writeIndex ?
-        chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
-        undefined),
-    });
+    let document: HdtDocument;
+    try {
+      document = await HdtDocument.fromSource(source, {
+        ...options,
+        cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
+        residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
+        index,
+        ranks,
+        indexRanks,
+        storeIndex: options.storeIndex ?? (writeIndex ?
+          chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
+          undefined),
+      });
+    } catch (error: unknown) {
+      await Promise.all(opened.map(opening => opening.close()));
+      throw error;
+    }
     if (writeIndex && !options.storeIndex && (options.generateIndex ?? true) &&
       TriplesIndex.estimateGenerationBytes(document.triples, document.dictionary.numObjects) >
       (options.indexMemoryLimit ?? totalMemory() / 2)) {
@@ -760,14 +785,18 @@ export class HdtDocument {
   }
 
   /**
-   * Count the number of triples matching the given pattern.
+   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate.
    * Variables and undefined terms are wildcards.
    */
-  public async countTriples(
+  public async countQuadsCardinality(
     subject?: RDF.Term | null,
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
-  ): Promise<ITripleCount> {
+    graph?: RDF.Term | null,
+  ): Promise<RDF.QueryResultCardinality> {
+    if (!matchesDefaultGraph(graph)) {
+      return { type: 'exact', value: 0 };
+    }
     const patterns = await this.toIdPatterns(subject, predicate, object);
     let count = 0;
     let exact = !HdtDocument.hasRepeatedVariables(subject, predicate, object);
@@ -776,39 +805,24 @@ export class HdtDocument {
       count += result.count;
       exact &&= result.exact;
     }
-    return { count, exact };
+    return { type: exact ? 'exact' : 'estimate', value: count };
   }
 
   /**
-   * Search triple ids matching the given pattern of ids, where 0 is a wildcard.
+   * Match triple ids of the given pattern of ids, where 0 is a wildcard.
    * The arrays of produced batches may be reused for subsequent batches.
    */
-  public searchTripleIds(
+  public matchTripleIds(
     subject: number,
     predicate: number,
     object: number,
-    options: ISearchTriplesOptions = {},
+    options: IMatchOptions = {},
   ): AsyncGenerator<ITripleIdBatch> {
     return this.searcher.search(subject, predicate, object, {
       offset: options.offset ?? 0,
       limit: options.limit ?? Number.POSITIVE_INFINITY,
       batchSize: this.batchSize,
     });
-  }
-
-  /**
-   * Search triples matching the given pattern, produced in batches.
-   * Variables and undefined terms are wildcards.
-   */
-  public searchTripleBatches(
-    subject?: RDF.Term | null,
-    predicate?: RDF.Term | null,
-    object?: RDF.Term | null,
-    options: ISearchTriplesOptions = {},
-  ): AsyncGenerator<RDF.Quad[]> {
-    const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    return this.searchMaterialized(subject, predicate, object, options, repeated, this
-      .quadsMaterializer(subject, predicate, object, repeated));
   }
 
   protected quadsMaterializer(
@@ -829,102 +843,40 @@ export class HdtDocument {
   }
 
   /**
-   * Search bindings for the variables in the given pattern, produced in batches.
-   * Undefined terms are wildcards that are not bound.
-   * @param bindingsFactory Factory for bindings.
-   * @param subject Subject term or variable.
-   * @param predicate Predicate term or variable.
-   * @param object Object term or variable.
-   * @param options Search options.
-   */
-  public searchBindingBatches(
-    bindingsFactory: RDF.BindingsFactory,
-    subject?: RDF.Term | null,
-    predicate?: RDF.Term | null,
-    object?: RDF.Term | null,
-    options: ISearchTriplesOptions = {},
-  ): AsyncGenerator<RDF.Bindings[]> {
-    const variables = [ subject, predicate, object ]
-      .map(term => term?.termType === 'Variable' ? term : undefined);
-    const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    return this.searchMaterialized(
-      subject,
-      predicate,
-      object,
-      options,
-      repeated,
-      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables),
-    );
-  }
-
-  /**
-   * Search bindings as steps, which also binds a graph variable to the default graph.
+   * Match bindings as steps, which also binds a graph variable to the default graph.
+   * Undefined and null terms are wildcards that are not bound.
    */
   public bindingsSteps(
     bindingsFactory: RDF.BindingsFactory,
-    subject: RDF.Term,
-    predicate: RDF.Term,
-    object: RDF.Term,
-    graph: RDF.Term | undefined,
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    graph: RDF.Term | null | undefined,
+    options: IMatchOptions = {},
   ): ItemSteps<RDF.Bindings> {
     if (!matchesDefaultGraph(graph) ||
-      (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
+      (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term?.equals(graph)))) {
       // The default graph is not a subject, predicate, or object
       return noSteps();
     }
     const variables = [ subject, predicate, object ]
-      .map(term => term.termType === 'Variable' ? term : undefined);
+      .map(term => term?.termType === 'Variable' ? term : undefined);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
     return this.searchItemsSteps(
       subject,
       predicate,
       object,
-      {},
+      options,
       HdtDocument.hasRepeatedVariables(subject, predicate, object),
       batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable),
     );
   }
 
   /**
-   * Search bindings for the variables in the given pattern.
-   * Undefined terms are wildcards that are not bound.
-   * @param bindingsFactory Factory for bindings.
-   * @param subject Subject term or variable.
-   * @param predicate Predicate term or variable.
-   * @param object Object term or variable.
-   * @param options Search options.
+   * Produce the arrays of items of steps, awaiting the promises they yield.
    */
-  public async* searchBindings(
-    bindingsFactory: RDF.BindingsFactory,
-    subject?: RDF.Term | null,
-    predicate?: RDF.Term | null,
-    object?: RDF.Term | null,
-    options: ISearchTriplesOptions = {},
-  ): AsyncGenerator<RDF.Bindings> {
-    for await (const bindings of this.searchBindingBatches(bindingsFactory, subject, predicate, object, options)) {
-      yield* bindings;
-    }
-  }
-
-  /**
-   * Search a pattern of terms, and materialize the resulting batches of ids.
-   * @param subject Subject term.
-   * @param predicate Predicate term.
-   * @param object Object term.
-   * @param options Search options.
-   * @param filtering If materialization may filter out results,
-   * in which case offsets and limits are applied afterwards.
-   * @param materialize Materializes a batch of ids.
-   */
-  protected async* searchMaterialized<T>(
-    subject: RDF.Term | null | undefined,
-    predicate: RDF.Term | null | undefined,
-    object: RDF.Term | null | undefined,
-    options: ISearchTriplesOptions,
-    filtering: boolean,
-    materialize: (batch: ITripleIdBatch) => Steps<T[]>,
-  ): AsyncGenerator<T[]> {
-    for (const step of this.searchItemsSteps(subject, predicate, object, options, filtering, materialize)) {
+  protected static async* batches<T>(steps: ItemSteps<T>): AsyncGenerator<T[]> {
+    for (const step of steps) {
       if (step instanceof Promise) {
         await step;
       } else {
@@ -947,7 +899,7 @@ export class HdtDocument {
     subject: RDF.Term | null | undefined,
     predicate: RDF.Term | null | undefined,
     object: RDF.Term | null | undefined,
-    options: ISearchTriplesOptions,
+    options: IMatchOptions,
     filtering: boolean,
     materialize: (batch: ITripleIdBatch) => Steps<T[]>,
   ): ItemSteps<T> {
@@ -997,21 +949,6 @@ export class HdtDocument {
    */
   protected static* mapSteps<TIn, TOut>(steps: Steps<TIn>, mapper: (value: TIn) => TOut): Steps<TOut> {
     return mapper(yield* steps);
-  }
-
-  /**
-   * Search triples matching the given pattern.
-   * Variables and undefined terms are wildcards.
-   */
-  public async* searchTriples(
-    subject?: RDF.Term | null,
-    predicate?: RDF.Term | null,
-    object?: RDF.Term | null,
-    options: ISearchTriplesOptions = {},
-  ): AsyncGenerator<RDF.Quad> {
-    for await (const quads of this.searchTripleBatches(subject, predicate, object, options)) {
-      yield* quads;
-    }
   }
 
   /**
@@ -1341,8 +1278,22 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
+    options: IMatchOptions = {},
   ): AsyncIterator<RDF.Quad> {
-    return new StepsIterator(this.matchSteps(subject, predicate, object, graph));
+    return new StepsIterator(this.matchSteps(subject, predicate, object, graph, options));
+  }
+
+  /**
+   * Match quads like `match`, produced in arrays, which is slightly faster.
+   */
+  public matchQuadBatches(
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    graph?: RDF.Term | null,
+    options: IMatchOptions = {},
+  ): AsyncGenerator<RDF.Quad[]> {
+    return HdtDocument.batches(this.matchSteps(subject, predicate, object, graph, options));
   }
 
   /**
@@ -1353,31 +1304,50 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
+    options: IMatchOptions = {},
   ): ItemSteps<RDF.Quad> {
     if (!matchesDefaultGraph(graph)) {
       return noSteps();
     }
     const repeated = HdtDocument.hasRepeatedVariables(subject, predicate, object);
-    return this.searchItemsSteps(subject, predicate, object, {}, repeated, this
+    return this.searchItemsSteps(subject, predicate, object, options, repeated, this
       .quadsMaterializer(subject, predicate, object, repeated));
   }
 
   /**
    * Match bindings for the variables in the given pattern, as an extended RDF/JS source for Comunica.
-   * A graph variable is bound to the default graph.
+   * Undefined and null terms are wildcards that are not bound, and a graph variable is bound to the default graph.
+   * Bindings are only produced in a term order if all terms are given, without an offset or limit.
    */
   public matchBindings(
     bindingsFactory: RDF.BindingsFactory,
-    subject: RDF.Term,
-    predicate: RDF.Term,
-    object: RDF.Term,
-    graph: RDF.Term,
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    graph?: RDF.Term | null,
+    options: IMatchOptions = {},
   ): AsyncIterator<RDF.Bindings> {
-    const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph);
-    if (ordered) {
-      return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
+    if (subject && predicate && object && graph && options.offset === undefined && options.limit === undefined) {
+      const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph);
+      if (ordered) {
+        return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
+      }
     }
-    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+    return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
+  }
+
+  /**
+   * Match bindings like `matchBindings`, produced in arrays and not in a term order, which is slightly faster.
+   */
+  public matchBindingBatches(
+    bindingsFactory: RDF.BindingsFactory,
+    subject?: RDF.Term | null,
+    predicate?: RDF.Term | null,
+    object?: RDF.Term | null,
+    graph?: RDF.Term | null,
+    options: IMatchOptions = {},
+  ): AsyncGenerator<RDF.Bindings[]> {
+    return HdtDocument.batches(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }
 
   /**
@@ -1632,8 +1602,8 @@ export class HdtDocument {
   }
 
   /**
-   * Count the quads matching the given pattern, which is an upper bound for some patterns,
-   * as `countTriples` says.
+   * Count the quads matching the given pattern, which is an estimate for some patterns,
+   * as `countQuadsCardinality` tells.
    * Variables and undefined terms are wildcards.
    */
   public async countQuads(
@@ -1643,24 +1613,6 @@ export class HdtDocument {
     graph?: RDF.Term,
   ): Promise<number> {
     return (await this.countQuadsCardinality(subject, predicate, object, graph)).value;
-  }
-
-  /**
-   * Count the quads matching the given pattern, as a cardinality that is exact or an estimate,
-   * which Comunica uses instead of `countQuads`.
-   * Variables and undefined terms are wildcards.
-   */
-  public async countQuadsCardinality(
-    subject?: RDF.Term,
-    predicate?: RDF.Term,
-    object?: RDF.Term,
-    graph?: RDF.Term,
-  ): Promise<RDF.QueryResultCardinality> {
-    if (!matchesDefaultGraph(graph)) {
-      return { type: 'exact', value: 0 };
-    }
-    const { count, exact } = await this.countTriples(subject, predicate, object);
-    return { type: exact ? 'exact' : 'estimate', value: count };
   }
 
   /**
@@ -1786,12 +1738,14 @@ export class HdtDocument {
   }
 
   /**
-   * Close the underlying sources.
+   * Close the underlying sources, including those of rank directories.
    */
   public async close(): Promise<void> {
     await this.indexStored();
     await this.source.close();
     await this.indexSource?.close();
+    await this.ranks?.close();
+    await this.indexRanks?.close();
   }
 
   /**
