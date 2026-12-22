@@ -101,7 +101,7 @@ export interface IHdtDatasetOptions {
   /**
    * Merged segments and index files that would take more than this many bytes of memory to build
    * are built via temporary files and on disk instead, within a bounded amount of memory, which is slower.
-   * Defaults to half of the memory of the system.
+   * Defaults to half of the memory available to the process, which respects memory limits of containers.
    */
   memoryLimit?: number;
   /**
