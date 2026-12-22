@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797934822819,
+  "lastUpdate": 1797935575727,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -755,6 +755,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.1,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "fd218e7349a5a10a523a880df186b284942aa0b4",
+          "message": "Explain rank and select with a small bitmap\n\nThe ranks documentation defined rank and select in one sentence, which\ndoes not show why HDT needs them. It now shows sequence Y and bitmap Y\nof three subjects, how select leads from a subject to the positions of\nits predicates, how rank leads from a position back to its subject, and\nthat bitmap Z does the same for objects, before explaining that both\ncount ones and so need the counts that rank directories store.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T10:31:24Z",
+          "tree_id": "99fa15d5d3b32751394cb942b0bb9c94b66fd3ef",
+          "url": "https://github.com/rubensworks/hdt.js/commit/fd218e7349a5a10a523a880df186b284942aa0b4"
+        },
+        "date": 1797935575430,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1087.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1195.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 215.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 64.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 119.7,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.434,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.562,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 31.987,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 27.443,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 15.202,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.7,
             "unit": "ms"
           }
         ]
