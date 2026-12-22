@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797489191976,
+  "lastUpdate": 1797939495781,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -335,6 +335,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "b4ff0bb3f4b704f4af73e5254d912ceb66a79bb4",
+          "message": "Document format version 2 of .ranks files\n\ndocs/ranks.md came from master, where .ranks files only hold rank\ndirectories in format version 1, while this branch writes version 2,\nwith sections for the file, the rank directories, the ranges that\nopening reads and sampled keys of the dictionary. The documentation\nnow explains the two new sections, their byte layout and validation,\nand its example is the version 2 file of synthetic.hdt, of 541 bytes,\nwhich serializeRanks writes on this branch.\n\nThe WatDiv numbers are measured on this branch with a residentSize of\n64 KiB and a local range server: opening over HTTP reads 1.89 MB in 14\nrequests without .ranks files and 335 KB in 7 requests with them,\nagainst 236 KB in 11 requests with version 1 files on master. Both\nproduce the same 2,528 quads for ?s schema:caption ?o.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:36:30Z",
+          "tree_id": "753fae2795e7a0a8f70952a54c2998e09794b893",
+          "url": "https://github.com/rubensworks/hdt.js/commit/b4ff0bb3f4b704f4af73e5254d912ceb66a79bb4"
+        },
+        "date": 1797939495233,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1310.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1549.9,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 302.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 107.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 155.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.258,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.681,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 41.554,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 37.967,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.912,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4,
             "unit": "ms"
           }
         ]
