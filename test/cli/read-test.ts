@@ -1,10 +1,10 @@
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tripleToNTriples } from '../../lib/cli/NTriples';
 import { parsePatternTerm } from '../../lib/cli/read';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { readAsset } from '../util';
-import { asset, lines, runCli, serve, temporaryDirectory } from './util';
+import { asset, lines, makePipe, readPipe, runCli, serve, temporaryDirectory } from './util';
 
 const EDGE = asset('edge.hdt');
 
@@ -230,6 +230,17 @@ Rank directory of the index: none
       expect(new Uint8Array(await readFile(`${path}.index.v1-1`))).toEqual(readAsset('synthetic.hdt.index.v1-1'));
     });
 
+    it('writes the index to files that are not regular, such as named pipes, without replacing them', async() => {
+      await copyAssets('synthetic.hdt');
+      const pipe = join(directory, 'index.pipe');
+      makePipe(pipe);
+      const written = readPipe(pipe);
+      await expect(runCli([ 'index', join(directory, 'synthetic.hdt'), '-o', pipe ]))
+        .resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(new Uint8Array(await written)).toEqual(readAsset('synthetic.hdt.index.v1-1'));
+      expect((await lstat(pipe)).isFIFO()).toBe(true);
+    });
+
     it('writes the index of a URL to the given file', async() => {
       await copyAssets('synthetic.hdt');
       const [ url, stop ] = await serve(directory);
@@ -256,6 +267,25 @@ Rank directory of the index: none
       expect(new Uint8Array(await readFile(`${path}.ranks`))).toEqual(await document.serializeRanks());
       expect(new Uint8Array(await readFile(`${path}.index.v1-1.ranks`))).toEqual(await document.serializeIndexRanks());
       await document.close();
+    });
+
+    it('writes rank directories to files that are not regular without replacing them', async() => {
+      await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
+      const path = join(directory, 'edge.hdt');
+      const pipes = [ join(directory, 'ranks.pipe'), join(directory, 'index-ranks.pipe') ];
+      const written = pipes.map((pipe) => {
+        makePipe(pipe);
+        return readPipe(pipe);
+      });
+      await expect(runCli([ 'ranks', path, '-o', pipes[0], '--index-output', pipes[1] ]))
+        .resolves.toMatchObject({ code: 0, stderr: '' });
+      const document = await HdtDocument.fromFile(path);
+      expect(new Uint8Array(await written[0])).toEqual(await document.serializeRanks());
+      expect(new Uint8Array(await written[1])).toEqual(await document.serializeIndexRanks());
+      await document.close();
+      for (const pipe of pipes) {
+        expect((await lstat(pipe)).isFIFO()).toBe(true);
+      }
     });
 
     it('writes only the rank directory of a file without index', async() => {

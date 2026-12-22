@@ -1,11 +1,53 @@
-import { basename } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { writeAtomically } from '../dataset/files';
 import type { ICommandContext } from './command';
 import { findIndexFile, isUrl, openDocument } from './sources';
 
 /**
- * Write chunks to a file via a temporary file, so that it only exists once it is complete,
- * or to standard output for `-`.
+ * A file to write, as resolved by `outputFile`.
+ */
+export interface IOutputFile {
+  /**
+   * The path, which is the target of symbolic links.
+   */
+  path: string;
+  /**
+   * If it is a regular file or does not exist yet, which is written via a temporary file,
+   * rather than another existing file, such as a device or a named pipe, which a rename would replace.
+   */
+  regular: boolean;
+}
+
+/**
+ * Resolve where a file is written.
+ */
+export async function outputFile(path: string): Promise<IOutputFile> {
+  let real: string;
+  try {
+    real = await realpath(path);
+  } catch (error: unknown) {
+    if ((<NodeJS.ErrnoException> error).code !== 'ENOENT') {
+      throw error;
+    }
+    return { path, regular: true };
+  }
+  return { path: real, regular: (await stat(real)).isFile() };
+}
+
+/**
+ * Write chunks to a regular file via a temporary file, so that it only exists once it is complete,
+ * and directly to other files, such as /dev/null.
+ */
+async function writeFileOutput(path: string, chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Promise<void> {
+  const file = await outputFile(path);
+  await (file.regular ? writeAtomically(file.path, chunks) : writeFile(file.path, chunks));
+}
+
+/**
+ * Write chunks to a file, as `writeFileOutput` does, or to standard output for `-`.
  */
 export async function writeOutput(
   context: ICommandContext,
@@ -18,7 +60,7 @@ export async function writeOutput(
     }
     return;
   }
-  await writeAtomically(output, chunks);
+  await writeFileOutput(output, chunks);
 }
 
 /**
@@ -28,9 +70,22 @@ export async function writeOutput(
  * @param memoryBudget The approximate maximum number of bytes for sorting.
  */
 export async function writeIndex(location: string, output: string, memoryBudget?: number): Promise<void> {
+  const file = await outputFile(output);
   const document = await openDocument(location, { noIndex: true });
   try {
-    await document.generateIndexFile(output, { memoryBudget });
+    if (file.regular) {
+      await document.generateIndexFile(file.path, { memoryBudget });
+      return;
+    }
+    // The index is written at positions, so via a temporary file
+    const directory = await mkdtemp(join(tmpdir(), 'hdt-js-'));
+    try {
+      const temporary = join(directory, 'index');
+      await document.generateIndexFile(temporary, { memoryBudget });
+      await writeFile(file.path, createReadStream(temporary));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   } finally {
     await document.close();
   }
@@ -71,11 +126,11 @@ export async function writeRanks(location: string, options: IWriteRanksOptions =
   const output = options.output ?? `${base}.ranks`;
   const document = await openDocument(location, { index, noIndexGeneration: true });
   try {
-    await writeAtomically(output, [ await document.serializeRanks() ]);
+    await writeFileOutput(output, [ await document.serializeRanks() ]);
     if (!await document.getIndex()) {
       return [ output ];
     }
-    await writeAtomically(indexOutput, [ await document.serializeIndexRanks() ]);
+    await writeFileOutput(indexOutput, [ await document.serializeIndexRanks() ]);
     return [ output, indexOutput ];
   } finally {
     await document.close();

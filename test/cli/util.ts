@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { createServer } from 'node:http';
@@ -46,6 +48,24 @@ export async function runCli(args: string[], stdin: string | Buffer = ''): Promi
  */
 export function asset(name: string): string {
   return join(ASSETS, name);
+}
+
+/**
+ * Create a named pipe.
+ */
+export function makePipe(path: string): void {
+  execFileSync('mkfifo', [ path ]);
+}
+
+/**
+ * Read what is written to a named pipe, until the writer closes it.
+ */
+export async function readPipe(path: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of createReadStream(path)) {
+    chunks.push(<Buffer> chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 /**
