@@ -77,7 +77,7 @@ for (const [ shape, patterns ] of shapes) {
   bench.add(`ids ${shape}`, async() => {
     const document = await open();
     for (const { ids } of patterns) {
-      for await (const batch of document.searchTripleIds(ids[0], ids[1], ids[2])) {
+      for await (const batch of document.matchTripleIds(ids[0], ids[1], ids[2])) {
         // Consume
         batch.subjects.at(0);
       }
@@ -87,7 +87,7 @@ for (const [ shape, patterns ] of shapes) {
   bench.add(`quads ${shape}`, async() => {
     const document = await open();
     for (const { terms } of patterns) {
-      for await (const quads of document.searchTripleBatches(terms[0], terms[1], terms[2])) {
+      for await (const quads of document.matchQuadBatches(terms[0], terms[1], terms[2])) {
         // Consume
         quads.at(0);
       }
@@ -97,7 +97,7 @@ for (const [ shape, patterns ] of shapes) {
   bench.add(`bindings ${shape}`, async() => {
     const document = await open();
     for (const { terms } of patterns) {
-      for await (const bindings of document.searchBindingBatches(bindingsFactory, terms[0], terms[1], terms[2])) {
+      for await (const bindings of document.matchBindingBatches(bindingsFactory, terms[0], terms[1], terms[2])) {
         // Consume
         bindings.at(0);
       }
@@ -107,7 +107,7 @@ for (const [ shape, patterns ] of shapes) {
 
 bench.add('quads ??? from file with small pages', async() => {
   const document = await HdtDocument.fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 1_024, cacheSize: 16_384 });
-  for await (const quads of document.searchTripleBatches()) {
+  for await (const quads of document.matchQuadBatches()) {
     // Consume
     quads.at(0);
   }
@@ -118,7 +118,7 @@ bench.add('count', async() => {
   const document = await open();
   for (const patterns of shapes.values()) {
     for (const { terms } of patterns) {
-      await document.countTriples(terms[0], terms[1], terms[2]);
+      await document.countQuadsCardinality(terms[0], terms[1], terms[2]);
     }
   }
 });

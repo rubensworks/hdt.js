@@ -24,7 +24,7 @@ describe('HdtDocument lookups of terms with known ids', () => {
   beforeAll(async() => {
     document = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
     quads = [];
-    for await (const quad of document.searchTriples()) {
+    for await (const quad of document.match()) {
       quads.push(quad);
     }
   });
@@ -32,7 +32,8 @@ describe('HdtDocument lookups of terms with known ids', () => {
   // Bindings through steps, which looks terms up as usual
   function viaSteps(...terms: [RDF.Term, RDF.Term, RDF.Term, RDF.Term?, RDF.Variable[]?]): string[] {
     const [ subject, predicate, object, graph, unused ] = terms;
-    return keys(runItemStepsSynchronously(document.bindingsSteps(BF, subject, predicate, object, graph, unused)));
+    const options = { unusedVariables: unused };
+    return keys(runItemStepsSynchronously(document.bindingsSteps(BF, subject, predicate, object, graph, options)));
   }
 
   function viaGetBindings(...terms: [RDF.Term, RDF.Term, RDF.Term, RDF.Term?, RDF.Variable[]?]): string[] {
