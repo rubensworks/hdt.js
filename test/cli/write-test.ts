@@ -1,10 +1,10 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { formatToContentType, readInputs } from '../../lib/cli/inputs';
 import * as rdfParse from '../../lib/cli/rdfParse';
 import { loadRdfParser } from '../../lib/cli/rdfParse';
-import { asset, lines, runCli, serve, temporaryDirectory } from './util';
+import { asset, lines, makePipe, readPipe, runCli, serve, temporaryDirectory } from './util';
 
 const TURTLE = `@prefix ex: <http://ex.org/> .
 ex:a ex:p ex:b, "c"@en ;
@@ -66,6 +66,37 @@ describe('the command line interface', () => {
         .resolves.toMatchObject({ code: 0, stderr: '' });
       await expect(runCli([ 'info', output, '--json' ]).then(result => JSON.parse(result.stdout))).resolves
         .toMatchObject({ index: `${output}.index.v1-1`, ranks: `${output}.ranks`, indexRanks: `${output}.index.v1-1.ranks` });
+    });
+
+    it('writes to files that are not regular, such as named pipes, without replacing them', async() => {
+      const pipe = join(directory, 'pipe.hdt');
+      makePipe(pipe);
+      const written = readPipe(pipe);
+      await expect(runCli([ 'create', asset('writer.nt'), '-o', pipe ]))
+        .resolves.toMatchObject({ code: 0, stderr: '' });
+      const output = join(directory, 'writer.hdt');
+      await writeFile(output, await written);
+      await expect(dump(output)).resolves.toEqual(await dump(asset('writer.hdt')));
+      expect((await lstat(pipe)).isFIFO()).toBe(true);
+      await expect(runCli([ 'create', asset('writer.nt'), '-o', pipe, '--ranks' ])).resolves.toMatchObject({
+        code: 2,
+        stderr: expect.stringContaining(`--index and --ranks can not be written for ${pipe}, which is not a regular file`),
+      });
+    });
+
+    it('writes to the targets of symbolic links', async() => {
+      const target = join(directory, 'target.hdt');
+      await writeFile(target, 'old');
+      const link = join(directory, 'link.hdt');
+      await symlink(target, link);
+      await expect(runCli([ 'create', asset('writer.nt'), '-o', link ]))
+        .resolves.toMatchObject({ code: 0, stderr: '' });
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      await expect(dump(target)).resolves.toEqual(await dump(asset('writer.hdt')));
+      await expect(runCli([ 'create', asset('writer.nt'), '-o', join(target, 'nested.hdt') ])).resolves.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining('ENOTDIR'),
+      });
     });
 
     it('writes to standard output', async() => {

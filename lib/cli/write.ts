@@ -8,7 +8,7 @@ import { expectArguments, requireOption } from './command';
 import { UsageError } from './errors';
 import type { IInputOptions } from './inputs';
 import { readInputs } from './inputs';
-import { writeIndex, writeOutput, writeRanks } from './outputs';
+import { outputFile, writeIndex, writeOutput, writeRanks } from './outputs';
 import type { IOpenedSource } from './sources';
 import { openSource } from './sources';
 
@@ -64,8 +64,15 @@ async function writeHdt(
   chunks: () => AsyncIterable<Uint8Array>,
 ): Promise<void> {
   const output = requireOption(command, values, 'output');
-  if (output === '-' && (values.index === true || values.ranks === true)) {
-    throw new UsageError('--index and --ranks can not be written for standard output', command.name);
+  if (values.index === true || values.ranks === true) {
+    // They are generated from the written file
+    if (output === '-') {
+      throw new UsageError('--index and --ranks can not be written for standard output', command.name);
+    }
+    if (!(await outputFile(output)).regular) {
+      const message = `--index and --ranks can not be written for ${output}, which is not a regular file`;
+      throw new UsageError(message, command.name);
+    }
   }
   await writeOutput(context, output, chunks());
   if (values.index) {
