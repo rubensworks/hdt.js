@@ -39,7 +39,9 @@ and these counts are computed in memory.
 Larger bitmaps are read in pages when they are needed, but the counts are still needed upfront,
 so each paged bitmap is read completely once when the document is opened.
 A rank directory stores exactly these counts, so the bitmaps no longer have to be read when opening.
-It is only read if a bitmap is paged.
+Local files only read it if a bitmap is paged.
+Over HTTP, where each request costs a round trip, bitmaps that have a rank directory are read in pages
+whatever their size, so that opening reads none of their data.
 
 ## Example lookup
 
