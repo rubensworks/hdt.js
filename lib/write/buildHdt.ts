@@ -33,10 +33,17 @@ export async function* buildHdt(
   const sections = dictionary.build();
   const parts = triples.build(sections);
   const encoder = new TextEncoder();
+  let buffer = new Uint8Array(1_024);
   const writers = [ sections.shared, sections.subjects, sections.predicates, sections.objects ].map((strings) => {
     const writer = new PfcWriter();
     for (const value of strings) {
-      writer.add(encoder.encode(value));
+      // At most 3 bytes per UTF-16 code unit
+      if (value.length * 3 > buffer.length) {
+        buffer = new Uint8Array(value.length * 3);
+      }
+      // The writer copies the bytes, so a buffer is reused, which is faster than allocating one per string
+      const { written } = encoder.encodeInto(value, buffer);
+      writer.add(buffer.subarray(0, written));
     }
     return writer;
   });

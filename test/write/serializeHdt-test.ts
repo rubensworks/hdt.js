@@ -93,6 +93,16 @@ describe('serializeHdt', () => {
     expect(new Set((await document.match().toArray()).map(key))).toEqual(new Set(quads.map(key)));
   });
 
+  it('writes long strings', async() => {
+    const quads = [ 'a', 'é😀', 'b'.repeat(2_000) ].map(value => DF.quad(
+      DF.namedNode(`${EX}${value.repeat(300)}`),
+      DF.namedNode(`${EX}p`),
+      DF.literal(value.repeat(500)),
+    ));
+    const document = await HdtDocument.fromBuffer(await write(quads));
+    expect(new Set((await document.match().toArray()).map(key))).toEqual(new Set(quads.map(key)));
+  });
+
   describe('for different kinds of quad sources', () => {
     const quads = [
       DF.quad(DF.namedNode(`${EX}s`), DF.namedNode(`${EX}p`), DF.literal('o')),
