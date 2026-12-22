@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797512973214,
+  "lastUpdate": 1797939855209,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -419,6 +419,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 5.6,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "826a96719c47fe13223dc6a5134743c5f9334984",
+          "message": "Merge master into bgp-evaluation\n\nThrough http-promote, which already has master. The README keeps the\nparagraph of this branch on matchBgp and countBgp, without the\nsentence on distinct terms that master removed. All 858 tests pass\nwith full coverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:42:15Z",
+          "tree_id": "e6cdfb4996dfe06ad1ee6843980b25fc217bd0b9",
+          "url": "https://github.com/rubensworks/hdt.js/commit/826a96719c47fe13223dc6a5134743c5f9334984"
+        },
+        "date": 1797939854683,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1552,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1918.5,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 396.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 129.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 189.6,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 15.116,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.184,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 53.396,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 48.047,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 24.582,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.8,
             "unit": "ms"
           }
         ]
