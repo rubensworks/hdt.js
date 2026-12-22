@@ -157,7 +157,7 @@ async function measure(root: string): Promise<IEntry[]> {
       // A first pass warms the caches and the optimizing compiler
       const run = async(): Promise<void> => {
         for (const [ subject, predicate, object ] of patterns) {
-          for await (const batch of document.searchTripleBatches(subject, predicate, object, { limit: 100 })) {
+          for await (const batch of document.matchQuadBatches(subject, predicate, object, undefined, { limit: 100 })) {
             batch.at(0);
           }
         }
