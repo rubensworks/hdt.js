@@ -2,6 +2,7 @@
 
 A `.ranks` file holds the rank directory of the bitmaps of an HDT file or of its index,
 so that hdt.js can open large files without first reading their bitmaps.
+It only contains counts, and no terms, triples or bits of the bitmaps, so it can always be generated again.
 It is specific to hdt.js: it is not part of the HDT standard, and other HDT tools ignore it.
 
 ## Purpose
@@ -16,6 +17,22 @@ Larger bitmaps are read in pages when they are needed, but the counts are still 
 so each paged bitmap is read completely once when the document is opened.
 A rank directory stores exactly these counts, so the bitmaps no longer have to be read when opening.
 It is only read if a bitmap is paged.
+
+## Example lookup
+
+In WatDiv, the subject `<http://db.uwaterloo.ca/~galuc/wsdbm/Offer5383>` has id 30,000.
+For the pattern `<…Offer5383> ?p ?o`, its predicates are in sequence Y after the 29,999th one of bitmap Y,
+which has a one for the last predicate of each subject.
+
+- The rank directory of bitmap Y starts with 12,065, 11,942 and 11,910 ones,
+  so 24,007 ones come before superblock 2, and 35,917 before superblock 3.
+  The 29,999th one is the 5,992nd of superblock 2, so only those 8 KiB of the 288 KB bitmap are read,
+  which gives Y positions 163,953 to 163,958 for the 6 predicates of the subject.
+- Likewise, its objects are in sequence Z after the 163,953rd one of bitmap Z, in its superblock 3,
+  which gives Z positions 209,653 to 209,661 for the 9 objects of the subject.
+
+Without rank directory, finding the 29,999th one needs the ones of all of bitmap Y before it,
+which is why paged bitmaps are otherwise read completely when opening.
 
 ## Benefits
 
@@ -69,7 +86,7 @@ A superblock is 2,048 words of 32 bits of the bitmap, so 65,536 bits, of which t
   which costs a read of 4 bytes per bitmap.
   Otherwise, such as for the rank directory of an older version of a file, the bitmap is read as without rank directory.
 
-## Example
+## Example file
 
 The rank directory of [`test/assets/synthetic.hdt`](../test/assets/synthetic.hdt), of 85 bytes:
 
