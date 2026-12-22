@@ -288,8 +288,8 @@ jobs:
           output-file-path: performance.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
-          # Shared CI machines vary between runs, so only large regressions are alerted
-          alert-threshold: '150%'
+          # Consecutive runs on shared CI machines differed up to 2.3x, so only regressions beyond 3x are alerted
+          alert-threshold: '300%'
           comment-on-alert: true
           alert-comment-cc-users: '@rubensworks'
           summary-always: true
