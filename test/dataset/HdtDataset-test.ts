@@ -168,7 +168,7 @@ describe('HdtDataset', () => {
         await dataset.idle();
       }
       await expect(contents(dataset)).resolves.toEqual([ ...model.keys() ].sort());
-      expect((await dataset.source.countTriples()).count).toBe(model.size);
+      expect((await dataset.source.countQuadsCardinality()).value).toBe(model.size);
       // Every live triple is in exactly one segment
       expect(live(dataset)).toBe(model.size);
       // Segments are only merged into one right away without compactions in the background

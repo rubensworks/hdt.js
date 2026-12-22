@@ -57,34 +57,38 @@ When reading over HTTP, the server must support Range requests.
 In browsers, your client must also allow the `range` request header and expose the `content-range` response header via CORS.
 If the server does not support Range requests, the complete file is downloaded.
 
-### Searching triples
+### Matching quads
+
+Documents are [RDF/JS sources](https://rdf.js.org/stream-spec/#source-interface),
+of which `match` produces the quads of a pattern as an [AsyncIterator](https://www.npmjs.com/package/asynciterator):
 
 ```typescript
 import { DataFactory } from 'rdf-data-factory';
 
 const DF = new DataFactory();
 
-for await (const quad of document.searchTriples(DF.namedNode('http://example.org/s'), null, null)) {
+for await (const quad of document.match(DF.namedNode('http://example.org/s'), null, null)) {
   console.log(quad);
 }
 ```
 
 Undefined, `null`, and variable terms are wildcards.
 Repeated variables are taken into account, such as in `?x <p> ?x`.
+All quads are in the default graph.
 
 Results can be paged with `offset` and `limit`:
 ```typescript
-document.searchTriples(null, DF.namedNode('http://example.org/p'), null, { offset: 100, limit: 10 });
+document.match(null, DF.namedNode('http://example.org/p'), null, null, { offset: 100, limit: 10 });
 ```
 
 Results can also be consumed as arrays of quads, which is slightly faster:
 ```typescript
-for await (const quads of document.searchTripleBatches(subject, predicate, object)) {
+for await (const quads of document.matchQuadBatches(subject, predicate, object)) {
   console.log(quads.length);
 }
 ```
 
-### Searching bindings
+### Matching bindings
 
 Instead of quads, [RDF/JS bindings](https://rdf.js.org/query-spec/#bindings-interface) can be produced for the variables of a pattern,
 via a given bindings factory, such as the one of [Comunica](https://www.npmjs.com/package/@comunica/utils-bindings-factory).
@@ -94,7 +98,7 @@ This avoids creating terms for the non-variable positions of the pattern, and is
 import { BindingsFactory } from '@comunica/utils-bindings-factory';
 
 const bindingsFactory = new BindingsFactory(DF);
-for await (const bindings of document.searchBindings(
+for await (const bindings of document.matchBindings(
   bindingsFactory,
   DF.variable('s'),
   DF.namedNode('http://example.org/p'),
@@ -106,11 +110,12 @@ for await (const bindings of document.searchBindings(
 
 Undefined and `null` terms are considered wildcards that will not be bound.
 Repeated variables are bound once, and only match equal terms.
-Bindings can also be consumed in batches via `searchBindingBatches`.
+A graph variable is bound to the default graph.
+Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
 ### Querying with SPARQL
 
-Documents are [RDF/JS sources](https://rdf.js.org/stream-spec/#source-interface), so they can be queried with [Comunica](https://comunica.dev/):
+Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
 
 ```typescript
 import { QueryEngine } from '@comunica/query-sparql';
@@ -122,13 +127,15 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 Documents also implement Comunica's extended RDF/JS source interface,
 which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
 
-### Counting triples
+### Counting quads
 
 ```typescript
-const { count, exact } = await document.countTriples(null, DF.namedNode('http://example.org/p'), null);
+const { type, value } = await document.countQuadsCardinality(null, DF.namedNode('http://example.org/p'), null);
 ```
 
-If `exact` is false, `count` is an estimate.
+The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is an estimate if `type` is `'estimate'`,
+such as for patterns with repeated variables.
+`countQuads` produces only the number.
 
 ### Indexes
 
@@ -300,13 +307,13 @@ const document = await HdtDocument.fromSource(source);
 
 ### Triple ids
 
-For lower-level access, triples can also be searched by dictionary ids, where 0 is a wildcard:
+For lower-level access, triples can also be matched by dictionary ids, where 0 is a wildcard:
 
 ```typescript
 import { TripleComponentRole } from 'hdt-js';
 
 const [ subjectId ] = await document.termToIds(DF.namedNode('http://example.org/s'), TripleComponentRole.subject);
-for await (const batch of document.searchTripleIds(subjectId, 0, 0)) {
+for await (const batch of document.matchTripleIds(subjectId, 0, 0)) {
   for (let i = 0; i < batch.length; i++) {
     console.log(batch.subjects[i], batch.predicates[i], batch.objects[i]);
   }

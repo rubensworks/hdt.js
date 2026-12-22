@@ -185,7 +185,7 @@ describe('HdtDocument as RDF/JS source', () => {
       const quads = await doc.match().toArray();
       // Quads are produced in the same order as triple ids
       const idTriples: Record<QuadTermName, number>[] = [];
-      for await (const batch of doc.searchTripleIds(0, 0, 0)) {
+      for await (const batch of doc.matchTripleIds(0, 0, 0)) {
         for (let i = 0; i < batch.length; i++) {
           const { subjects, predicates, objects } = batch;
           idTriples.push({ subject: subjects[i], predicate: predicates[i], object: objects[i], graph: 0 });
