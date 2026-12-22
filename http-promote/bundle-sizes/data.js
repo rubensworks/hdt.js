@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797504448601,
+  "lastUpdate": 1797939675895,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -191,6 +191,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 54132,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "38437f86f489c25b3db29c18318a0f2b8a675ae9",
+          "message": "Say that bitmaps with rank directories are paged over HTTP\n\nThis branch reads bitmaps that have a rank directory in pages over\nsources with a read cost, whatever their size, while docs/ranks.md\nsaid that rank directories are only read for paged bitmaps, which now\nonly holds for local files. The WatDiv numbers of the documentation\nare the same on this branch: with a residentSize of 64 KiB, opening\nover HTTP reads 1.89 MB in 14 requests without .ranks files and\n335 KB in 7 requests with them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:39:32Z",
+          "tree_id": "b64e66a9f0be04e14275ccc5effd027b6aedd894",
+          "url": "https://github.com/rubensworks/hdt.js/commit/38437f86f489c25b3db29c18318a0f2b8a675ae9"
+        },
+        "date": 1797939675392,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 176302,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 52503,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 179789,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 54250,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 176329,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 52513,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 179643,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 54174,
             "unit": "bytes"
           }
         ]
