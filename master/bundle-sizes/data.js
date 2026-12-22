@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797256965259,
+  "lastUpdate": 1797920512095,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -151,6 +151,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/312708690c1f2e66adb0a56209deafc37114da33"
         },
         "date": 1797256964448,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163786,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48689,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167368,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50403,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163813,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48699,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167220,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50325,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a6fd146faf84352c6c8d2e708e492a8dc7bb3e52",
+          "message": "Correct the doc comments of page sizes and the cache limit\n\nIPage.size was documented as the number of pages in its buffer, but\nPagedRegion sets it to the byte length of the buffer, which PageCache\nadds to its count of bytes.\n\nmaxBytes was documented as the limit on the bytes of unpinned pages,\nbut the count it is compared with includes pinned pages, which eviction\nskips, so pinned pages can take the cache over the limit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T06:20:05Z",
+          "tree_id": "833215065e254598a0720a4b1ba08b6d96464b50",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a6fd146faf84352c6c8d2e708e492a8dc7bb3e52"
+        },
+        "date": 1797920511654,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
