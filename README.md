@@ -186,6 +186,7 @@ await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks(
 ```
 
 Note that this rank directory is not part of the standard HDT format, and is only used by this library.
+Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
