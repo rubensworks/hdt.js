@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797926607577,
+  "lastUpdate": 1797934349870,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -587,6 +587,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "c3a7a6e5778eb1cfd857f484f3ced2c0550c9443",
+          "message": "Document the format and purpose of rank directories\n\nThe README tells how to write and use .ranks files, but not what they\ncontain, why paged bitmaps need them, or when they are ignored, which\nwas only in the doc comments of RankDirectory and PagedBitmap.\n\ndocs/ranks.md now explains why paged bitmaps would otherwise be read\nonce when opening, what that saves (6.6 GB in about 3 minutes against 2\nto 3 seconds for LOD-a-lot over HTTP, and 1.89 MB against 236 KB for\nWatDiv with a residentSize of 64 KiB), which files and methods are\ninvolved, the byte layout, how directories are validated against their\nbitmaps, and the decoded rank directory of test/assets/synthetic.hdt,\nwhich equals what serializeRanks produces for it. The README links to it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T10:10:33Z",
+          "tree_id": "7d16d992998f84b8e8ba1640a137e0dd4e159a3f",
+          "url": "https://github.com/rubensworks/hdt.js/commit/c3a7a6e5778eb1cfd857f484f3ced2c0550c9443"
+        },
+        "date": 1797934349512,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1510.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1866.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 392.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 133.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 182.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 13.55,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.528,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 50.149,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 44.987,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 23.597,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.6,
             "unit": "ms"
           }
         ]
