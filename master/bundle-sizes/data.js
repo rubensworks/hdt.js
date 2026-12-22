@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797922734059,
+  "lastUpdate": 1797924519328,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -319,6 +319,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 50325,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": false,
+          "id": "713314e2e0572d86a35509d19f2f847f95b051c4",
+          "message": "Test estimated cardinalities without an index\n\nThese tests come from the pull request that added countQuadsCardinality\nnext to countTriples, which the rename makes redundant: counts of\npatterns with repeated variables, of named graphs, and of patterns that\nneed an index in a document that has none, which are estimates of all\ntriples. The README now also says that estimates are upper bounds, which\nholds for each of these cases.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T07:20:04Z",
+          "tree_id": "0a0f76ea46a3a0b7ebc45f00e35ff3dce46b0c27",
+          "url": "https://github.com/rubensworks/hdt.js/commit/713314e2e0572d86a35509d19f2f847f95b051c4"
+        },
+        "date": 1797924518723,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163536,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48673,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167126,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50386,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163563,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48683,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 166978,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50306,
             "unit": "bytes"
           }
         ]
