@@ -9,9 +9,9 @@ import type { QuadSource } from '../../lib/write/buildHdt';
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile, heapSizeLimit } from '../../lib/write/ChunkStorageFile';
-import { defaultMemoryBudget, serializeHdt } from '../../lib/write/serializeHdt';
+import { defaultMemoryBudget, serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
 import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
-import { readAsset } from '../util';
+import { readAsset, tripleStrings } from '../util';
 
 const issued = new Date('2026-01-01T00:00:00Z');
 
@@ -56,6 +56,14 @@ describe('serializeHdt with a memory budget', () => {
     }
     emitter.emit('end');
     await expect(written).resolves.toEqual(expected);
+  });
+
+  it('writes the same file from strings', async() => {
+    const strings = tripleStrings(quads);
+    const batches = Array.from({ length: Math.ceil(strings.length / 300) }, (_, i) =>
+      strings.slice(i * 300, (i + 1) * 300));
+    await expect(collect(serializeHdtStrings(batches, { issued, memoryBudget: 30_000, mergeFactor: 4 })))
+      .resolves.toEqual(expected);
   });
 
   it('writes the same file with a single triple per chunk', async() => {

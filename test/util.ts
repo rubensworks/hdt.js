@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type * as RDF from '@rdfjs/types';
+import { TermConverter } from '../lib/dictionary/TermConverter';
 
 export const ASSETS = join(__dirname, 'assets');
 
@@ -8,6 +10,14 @@ export const ASSETS = join(__dirname, 'assets');
  */
 export function readAsset(name: string): Uint8Array<ArrayBuffer> {
   return new Uint8Array(readFileSync(join(ASSETS, name)));
+}
+
+/**
+ * The HDT strings of the terms of the triples of quads, three per triple.
+ */
+export function tripleStrings(quads: RDF.Quad[]): string[] {
+  return quads.flatMap(quad => [ quad.subject, quad.predicate, quad.object ]
+    .map(term => TermConverter.termToString(term)));
 }
 
 /**

@@ -1,7 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { formatToContentType, readInputs } from '../../lib/cli/inputs';
+import type * as RDF from '@rdfjs/types';
+import { DataFactory } from 'rdf-data-factory';
+import { batchQuads, formatToContentType, readInputs, readInputStrings } from '../../lib/cli/inputs';
 import * as rdfParse from '../../lib/cli/rdfParse';
 import { loadRdfParser } from '../../lib/cli/rdfParse';
 import { asset, lines, runCli, serve, temporaryDirectory } from './util';
@@ -210,6 +212,29 @@ describe('the command line interface', () => {
         quads.push(quad);
       }
       expect(quads).toEqual([]);
+      const batches = [];
+      for await (const batch of readInputStrings([], { command: 'create', stdin: process.stdin })) {
+        batches.push(batch);
+      }
+      expect(batches).toEqual([]);
+    });
+
+    it('collect quads into batches', async() => {
+      const DF = new DataFactory();
+      const quads = [ 'a', 'b', 'c', 'd' ]
+        .map(value => DF.quad(DF.namedNode(value), DF.namedNode('p'), DF.literal(value)));
+      async function batches(count: number): Promise<RDF.Quad[][]> {
+        const result: RDF.Quad[][] = [];
+        for await (const batch of batchQuads((async function* () {
+          yield* quads.slice(0, count);
+        })(), 2)) {
+          result.push(batch);
+        }
+        return result;
+      }
+      await expect(batches(3)).resolves.toEqual([ quads.slice(0, 2), quads.slice(2, 3) ]);
+      await expect(batches(4)).resolves.toEqual([ quads.slice(0, 2), quads.slice(2, 4) ]);
+      await expect(batches(0)).resolves.toEqual([]);
     });
 
     it('load rdf-parse if it is installed', () => {
