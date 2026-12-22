@@ -188,8 +188,31 @@ await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks(
 Note that this rank directory is not part of the standard HDT format, and is only used by this library.
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 
-For files on servers that you can not write to, rank directories can be generated and used locally.
-and passed as the `ranks` and `indexRanks` options, such as `new ByteSourceFile('lod-a-lot.hdt.ranks')`.
+For files on servers that you can not write to, rank directories can be generated once and stored locally.
+The first time a document is opened over HTTP, its bitmaps are still read,
+after which its rank directories can be written to local files.
+These files can then be passed as the `ranks` and `indexRanks` options when opening the document later:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+import { ByteSourceFile, HdtDocument } from 'hdt-js';
+
+const url = 'http://example.org/lod-a-lot.hdt';
+
+// Once, which reads the bitmaps
+const document = await HdtDocument.fromUrl(url);
+await writeFile('lod-a-lot.hdt.ranks', await document.serializeRanks());
+await writeFile('lod-a-lot.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
+
+// Later, which does not read the bitmaps
+const later = await HdtDocument.fromUrl(url, {
+  ranks: new ByteSourceFile('lod-a-lot.hdt.ranks'),
+  indexRanks: new ByteSourceFile('lod-a-lot.hdt.index.v1-1.ranks'),
+});
+```
+
+If the remote file changes, the rank directories no longer match its bitmaps, which are then read again.
+
 For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
 with 28 billion triples in 325.7 GB and an index of 236 GB,
 reads 6.6 GB of bitmaps in about 3 minutes.
