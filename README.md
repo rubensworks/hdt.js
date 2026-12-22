@@ -134,7 +134,7 @@ const { type, value } = await document.countQuadsCardinality(null, DF.namedNode(
 ```
 
 The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is an estimate if `type` is `'estimate'`,
-such as for patterns with repeated variables.
+such as for patterns with repeated variables, and estimates are upper bounds.
 `countQuads` produces only the number.
 
 ### Indexes

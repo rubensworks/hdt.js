@@ -153,6 +153,22 @@ describe('HdtDocument as RDF/JS source', () => {
       await expect(document.countQuads(DF.namedNode(`${EX}s1`))).resolves.toBe(6);
       await expect(document.countQuads(undefined, undefined, undefined, DF.namedNode(`${EX}g`))).resolves.toBe(0);
     });
+
+    it('counts quads as exact or estimated cardinalities', async() => {
+      await expect(document.countQuadsCardinality()).resolves.toEqual({ type: 'exact', value: 12 });
+      await expect(document.countQuadsCardinality(s, undefined, s)).resolves.toEqual({ type: 'estimate', value: 12 });
+      await expect(document.countQuadsCardinality(undefined, undefined, undefined, DF.namedNode(`${EX}g`)))
+        .resolves.toEqual({ type: 'exact', value: 0 });
+    });
+
+    it('estimates the counts of patterns that need an index in documents without index', async() => {
+      const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { generateIndex: false });
+      const predicate = DF.namedNode(`${EX}p1`);
+      const all = (await doc.countQuadsCardinality()).value;
+      await expect(doc.countQuadsCardinality(undefined, predicate)).resolves.toEqual({ type: 'estimate', value: all });
+      await expect(doc.countQuads(undefined, predicate)).resolves.toBe(all);
+      await expect(doc.match(undefined, predicate).toArray()).resolves.toHaveLength(4);
+    });
   });
 
   describe('nodes', () => {
