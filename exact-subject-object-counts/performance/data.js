@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797318414926,
+  "lastUpdate": 1797938912936,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -167,6 +167,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.7,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "7e0669b69db1c24dca542ad369ed8b81818d9e07",
+          "message": "Merge master into exact-subject-object-counts\n\nMaster renamed countTriples to countQuadsCardinality, which produces a\ntype and a value, and searchTripleIds to matchTripleIds. The README\nnow says when cardinalities are estimates in those terms, and the\ntests of this branch use the new names. The internal searcher.count\nkeeps its count and exact. All 783 tests pass with full coverage, as\ndo the browser tests in Chromium.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:26:47Z",
+          "tree_id": "dd473db0b1ef1bcbba6de5d5bd197b21b627a568",
+          "url": "https://github.com/rubensworks/hdt.js/commit/7e0669b69db1c24dca542ad369ed8b81818d9e07"
+        },
+        "date": 1797938912654,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1235.6,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1441.7,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 294.7,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 90.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 187,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.1,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 10.053,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.42,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 40.729,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 34.477,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.976,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.1,
             "unit": "ms"
           }
         ]
