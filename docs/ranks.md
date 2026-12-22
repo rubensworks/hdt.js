@@ -7,9 +7,29 @@ It is specific to hdt.js: it is not part of the HDT standard, and other HDT tool
 
 ## Purpose
 
-The triples of HDT and its index are encoded with bitmaps,
-which are searched by rank (the number of ones before a position) and select (the position of the n-th one).
-Both need to know how many ones each part of a bitmap contains.
+The triples of HDT and its index are encoded with sequences and bitmaps.
+For example, sequence Y lists the predicates of all subjects, subject after subject,
+and bitmap Y has a one at the last predicate of each subject.
+Subjects are not stored, but follow from the positions of their predicates:
+
+```
+position    0   1   2   3   4   5
+sequence Y  p1  p2  p1  p2  p3  p4
+bitmap Y    0   1   1   0   0   1
+subject     1   1   2   3   3   3
+```
+
+Bitmaps are searched with two operations:
+
+- select(n) is the position of the n-th one, which leads from a subject to its positions.
+  The predicates of subject 3 are at positions select(2) + 1 = 3 to select(3) = 5.
+- rank(i) is the number of ones before position i, which leads from a position to its subject.
+  The subject at position 4 is rank(4) + 1 = 3, which is how patterns with an unbound subject find their subjects.
+
+Bitmap Z does the same for objects: it has a one at the last object of each position in sequence Y,
+so of each pair of a subject and a predicate.
+
+Both operations count ones, so they need to know how many ones each part of a bitmap contains.
 
 Bitmaps of at most `residentSize` bytes are loaded completely when a document is opened,
 and these counts are computed in memory.
