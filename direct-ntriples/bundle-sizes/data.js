@@ -1,0 +1,72 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1797965517162,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Bundle sizes": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "be79c8028b0a509b5ef169776f7a1aadf5538c7d",
+          "message": "Skip dictionary lookups of repeated subjects and predicates\n\nConsecutive triples often share their subject, and sometimes their\npredicate: in the first 2M lines, the subject changes in 38% of the\nlines of WatDiv 100 and in 9% of BSBM 10k, and the predicate in 58%\nand 88%. Their strings are fresh slices of the input, of which the Map\nlookups of DictionaryBuilder compute the hash every time, so\nDictionaryBuilder now remembers the last subject and predicate with\ntheir ids, and compares with them first.\n\nParsing the first 500 MB and adding the triples to the builders, 4\nruns:\n\n  WatDiv 100:  5670-5875 ms -> 4688-5621 ms\n  BSBM 10k:    2967-3122 ms -> 2717-2922 ms\n\nnode bin/hdt-js.js create, 3 runs interleaved with the previous commit:\n\n  WatDiv 100:  25.2-28.9 s -> 25.2-27.3 s\n  BSBM 10k:    12.3-12.9 s -> 11.7-12.7 s\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T18:24:52Z",
+          "tree_id": "539f051f72dcd0c97a2e8feccdeff1e7282973f8",
+          "url": "https://github.com/rubensworks/hdt.js/commit/be79c8028b0a509b5ef169776f7a1aadf5538c7d"
+        },
+        "date": 1797965516724,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 164659,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 49028,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 168213,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50713,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 164686,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 49038,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 168065,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50633,
+            "unit": "bytes"
+          }
+        ]
+      }
+    ]
+  }
+}
