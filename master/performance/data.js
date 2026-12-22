@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797256967586,
+  "lastUpdate": 1797920514945,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a6fd146faf84352c6c8d2e708e492a8dc7bb3e52",
+          "message": "Correct the doc comments of page sizes and the cache limit\n\nIPage.size was documented as the number of pages in its buffer, but\nPagedRegion sets it to the byte length of the buffer, which PageCache\nadds to its count of bytes.\n\nmaxBytes was documented as the limit on the bytes of unpinned pages,\nbut the count it is compared with includes pinned pages, which eviction\nskips, so pinned pages can take the cache over the limit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T06:20:05Z",
+          "tree_id": "833215065e254598a0720a4b1ba08b6d96464b50",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a6fd146faf84352c6c8d2e708e492a8dc7bb3e52"
+        },
+        "date": 1797920513455,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1821.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 2114.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 429.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 139.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 164.8,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.9,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 14.981,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.42,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 57.23,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 51.653,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 25.415,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.3,
             "unit": "ms"
           }
         ]
