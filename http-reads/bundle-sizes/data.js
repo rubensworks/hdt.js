@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797489190197,
+  "lastUpdate": 1797939493027,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -255,6 +255,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 52915,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "b4ff0bb3f4b704f4af73e5254d912ceb66a79bb4",
+          "message": "Document format version 2 of .ranks files\n\ndocs/ranks.md came from master, where .ranks files only hold rank\ndirectories in format version 1, while this branch writes version 2,\nwith sections for the file, the rank directories, the ranges that\nopening reads and sampled keys of the dictionary. The documentation\nnow explains the two new sections, their byte layout and validation,\nand its example is the version 2 file of synthetic.hdt, of 541 bytes,\nwhich serializeRanks writes on this branch.\n\nThe WatDiv numbers are measured on this branch with a residentSize of\n64 KiB and a local range server: opening over HTTP reads 1.89 MB in 14\nrequests without .ranks files and 335 KB in 7 requests with them,\nagainst 236 KB in 11 requests with version 1 files on master. Both\nproduce the same 2,528 quads for ?s schema:caption ?o.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T11:36:30Z",
+          "tree_id": "753fae2795e7a0a8f70952a54c2998e09794b893",
+          "url": "https://github.com/rubensworks/hdt.js/commit/b4ff0bb3f4b704f4af73e5254d912ceb66a79bb4"
+        },
+        "date": 1797939492423,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 172101,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 51353,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 175663,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 53035,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 172128,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 51364,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 175517,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 52946,
             "unit": "bytes"
           }
         ]
