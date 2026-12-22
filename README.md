@@ -485,6 +485,57 @@ While hdt.js is highly performant, the following features are missing in the Jav
 - **64-bit integers**: JavaScript has no 64-bit integers other than the slow `BigInt`. Due to this,
   positions beyond 2^32 need floating-point arithmetic instead of bit operations.
 
+## Command line
+
+Installing this package globally provides the `hdt-js` command:
+
+```bash
+$ npm install -g hdt-js
+```
+
+It reads HDT files, URLs of HDT files, and directories of [updatable datasets](#updatable-datasets):
+
+```bash
+# Statistics, or the header of an HDT file
+hdt-js info data.hdt
+hdt-js info data.hdt --header
+
+# Triples that match a pattern, as N-Triples, where ? and variables such as ?x match any term
+hdt-js search data.hdt '<http://example.org/s>' '?' '?'
+hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>' '?' --limit 10
+hdt-js search data.hdt '?x' '?p' '?x' --count
+hdt-js dump data.hdt > data.nt
+
+# The index and rank directories next to an HDT file
+hdt-js index data.hdt
+hdt-js ranks data.hdt
+
+# Writing and merging HDT files
+hdt-js create data.nt.gz -o data.hdt --index
+hdt-js cat a.hdt b.hdt --delete removed.nt --insert added.nt -o merged.hdt
+
+# Updatable datasets
+hdt-js dataset create my-dataset data.nt
+hdt-js dataset update my-dataset --delete removed.nt --insert added.nt
+hdt-js dataset compact my-dataset
+```
+
+`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options.
+
+N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
+Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
+which is not a dependency of this package, and is found if it is installed next to hdt-js or in the current directory,
+such as with `npm install -g rdf-parse`.
+Alternatively, other tools can convert them to N-Triples on standard input:
+
+```bash
+rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
+```
+
+Commands only write the files they are asked for.
+So searches over a file without index generate the index in memory each time it is needed,
+which `hdt-js index` avoids for large files.
+
 ## Development
 
 `yarn test` runs the tests in Node.js.

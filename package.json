@@ -24,7 +24,13 @@
     "linked data"
   ],
   "main": "index.js",
+  "bin": {
+    "hdt-js": "bin/hdt-js.js"
+  },
   "files": [
+    "bin/**/*.d.ts",
+    "bin/**/*.js",
+    "bin/**/*.js.map",
     "index.d.ts",
     "index.js",
     "index.js.map",
@@ -73,6 +79,7 @@
     "manual-git-changelog": "^1.0.0",
     "playwright": "^1.0.0",
     "pre-commit": "^2.0.0",
+    "rdf-parse": "^5.0.0",
     "tinybench": "^6.0.0",
     "ts-jest": "^29.0.0",
     "typescript": "^6.0.0",
