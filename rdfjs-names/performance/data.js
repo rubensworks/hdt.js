@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797923959266,
+  "lastUpdate": 1797924109392,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.9,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "713314e2e0572d86a35509d19f2f847f95b051c4",
+          "message": "Test estimated cardinalities without an index\n\nThese tests come from the pull request that added countQuadsCardinality\nnext to countTriples, which the rename makes redundant: counts of\npatterns with repeated variables, of named graphs, and of patterns that\nneed an index in a document that has none, which are estimates of all\ntriples. The README now also says that estimates are upper bounds, which\nholds for each of these cases.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T07:20:04Z",
+          "tree_id": "0a0f76ea46a3a0b7ebc45f00e35ff3dce46b0c27",
+          "url": "https://github.com/rubensworks/hdt.js/commit/713314e2e0572d86a35509d19f2f847f95b051c4"
+        },
+        "date": 1797924108550,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1613.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1985.5,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 423.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 122.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 163.9,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 3.3,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 14.22,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 5.542,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 56.036,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 50.285,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 26.478,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.1,
             "unit": "ms"
           }
         ]
