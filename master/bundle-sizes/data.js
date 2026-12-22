@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797934820033,
+  "lastUpdate": 1797935574035,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -535,6 +535,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/25bacb1aba5c2d1a5d774e44ce67b8ad82c3cc1c"
         },
         "date": 1797934819520,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163814,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48765,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167390,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50453,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163841,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48776,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167242,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50375,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "fd218e7349a5a10a523a880df186b284942aa0b4",
+          "message": "Explain rank and select with a small bitmap\n\nThe ranks documentation defined rank and select in one sentence, which\ndoes not show why HDT needs them. It now shows sequence Y and bitmap Y\nof three subjects, how select leads from a subject to the positions of\nits predicates, how rank leads from a position back to its subject, and\nthat bitmap Z does the same for objects, before explaining that both\ncount ones and so need the counts that rank directories store.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-22T10:31:24Z",
+          "tree_id": "99fa15d5d3b32751394cb942b0bb9c94b66fd3ef",
+          "url": "https://github.com/rubensworks/hdt.js/commit/fd218e7349a5a10a523a880df186b284942aa0b4"
+        },
+        "date": 1797935573660,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
