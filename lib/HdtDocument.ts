@@ -17,6 +17,7 @@ import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { WindowReader } from './io/WindowReader';
+import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
@@ -213,7 +214,7 @@ interface IHdtDocumentArgs {
 /**
  * An HDT document that can be searched by triple patterns.
  */
-export class HdtDocument {
+export class HdtDocument implements IRdfJsSourceExtended {
   public readonly source: IByteSource;
   public readonly header: string;
   public readonly dictionary: FourSectionDictionary;

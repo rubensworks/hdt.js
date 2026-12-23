@@ -2,6 +2,7 @@ import type * as RDF from '@rdfjs/types';
 import { AsyncIterator } from 'asynciterator';
 import type { QuadTermName } from '../DistinctTerms';
 import type { HdtUnion } from '../HdtUnion';
+import type { IRdfJsSourceExtended } from '../IRdfJsSourceExtended';
 import type { HdtDataset } from './HdtDataset';
 
 /**
@@ -13,7 +14,7 @@ import type { HdtDataset } from './HdtDataset';
  * Since query engines count the triples of patterns before they search them, queries see the newest generation.
  * Synchronous searches use the generation that is loaded, and start loading a newer one if it may exist.
  */
-export class HdtDatasetSource {
+export class HdtDatasetSource implements IRdfJsSourceExtended {
   public readonly dataset: HdtDataset;
   /**
    * Nodes and distinct terms are not available, since the number of segments can change.

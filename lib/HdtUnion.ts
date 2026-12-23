@@ -3,6 +3,7 @@ import type { AsyncIterator } from 'asynciterator';
 import type { PfcSection } from './dictionary/PfcSection';
 import type { QuadTermName } from './DistinctTerms';
 import type { HdtDocument } from './HdtDocument';
+import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IKeyedBatch, IOrderedBindingsSteps, ISeekableSearch, KeyedSteps } from './SubjectOrderedSearch';
 import { appendKeyed, createKeyedBatch, KeyedStepsIterator, lowerBoundKeys } from './SubjectOrderedSearch';
@@ -26,7 +27,7 @@ type TermFilter = [ Set<string>, Set<string>, Set<string> ];
  * Bindings that each document produces in the order of a component are merged in that order,
  * so that they can still be merge-joined.
  */
-export class HdtUnion {
+export class HdtUnion implements IRdfJsSourceExtended {
   public readonly documents: HdtDocument[];
   public readonly features: {
     quotedTripleFiltering: boolean;
