@@ -31,11 +31,10 @@ export interface ICommand {
    * The explanation in its help.
    */
   description: string;
-  options: IOptionsConfig;
   /**
-   * The options in its help, with their explanation.
+   * The options, in the order of its help.
    */
-  optionHelp: [ string, string ][];
+  options: IOptionsConfig;
   run: (context: ICommandContext, values: IOptionValues, positionals: string[]) => Promise<void>;
 }
 

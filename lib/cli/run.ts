@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseCommandArgs } from './args';
+import { describeOptions, HELP_OPTION, parseCommandArgs } from './args';
 import type { ICommand, ICommandContext } from './command';
 import { datasetClear, datasetCompact, datasetCreate, datasetImport, datasetUpdate } from './dataset';
 import { CliError, UsageError } from './errors';
@@ -56,7 +56,7 @@ Run hdt-js <command> --help for the arguments and options of a command.
  * The help of a command.
  */
 export function commandHelp(command: ICommand): string {
-  const options: [ string, string ][] = [ ...command.optionHelp, [ '-h, --help', 'Show this help' ]];
+  const options = describeOptions({ ...command.options, help: HELP_OPTION });
   const width = Math.max(...options.map(([ option ]) => option.length)) + 2;
   return `Usage: hdt-js ${command.name} ${command.arguments}
 
