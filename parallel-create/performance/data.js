@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797969974360,
+  "lastUpdate": 1798054160486,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -83,6 +83,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 2.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a2d45cb71ab1160b161644a7ef1829303d058170",
+          "message": "Merge cli into parallel-create\n\nThis brings in the descriptions of options where they are declared,\nwhich the --threads option of create now also has.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T19:27:54Z",
+          "tree_id": "68bdba790d7996763a855333a1e61dbbca81e649",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a2d45cb71ab1160b161644a7ef1829303d058170"
+        },
+        "date": 1798054160139,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1460.2,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1702,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 386.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 123.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 123.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 9.573,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.024,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 51.188,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 46.209,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 22.454,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.9,
             "unit": "ms"
           }
         ]
