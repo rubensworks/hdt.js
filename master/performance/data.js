@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798009656004,
+  "lastUpdate": 1798014878806,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -1175,6 +1175,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.8,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "d5cba70efc2549ff797eeeb97792a09659bf3fec",
+          "message": "Move the comment of HdtDocument back above its class\n\nThe comment of the class ended up above IHdtDocumentArgs when that\ninterface was added, so the class had no comment and the interface\nhad two.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T08:33:03Z",
+          "tree_id": "36d9ccb94e313cf22da7c046e4edb5e147662824",
+          "url": "https://github.com/rubensworks/hdt.js/commit/d5cba70efc2549ff797eeeb97792a09659bf3fec"
+        },
+        "date": 1798014878294,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1229.3,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1377.4,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 294.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 98.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 133.9,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 9.18,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.889,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 39.581,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 35.463,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 16.99,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 2.4,
             "unit": "ms"
           }
         ]
