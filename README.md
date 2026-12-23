@@ -501,6 +501,6 @@ a generated dataset of a million triples, after `yarn run build`.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
 
 ## License
-This software is written by [Ruben Taelman](http://rubensworks.net/) with the help of Claude.
+This software is written by [Ruben Taelman](http://rubensworks.net/) with the help of Claude (every line of code has been validated by a human).
 
 This code is released under the [MIT license](http://opensource.org/licenses/MIT).
