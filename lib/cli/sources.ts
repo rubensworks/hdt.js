@@ -5,6 +5,7 @@ import type { HdtUnion } from '../HdtUnion';
 import { ByteSourceFile, fileExists } from '../io/ByteSourceFile';
 import { ByteSourceHttp } from '../io/ByteSourceHttp';
 import type { IByteSource } from '../io/IByteSource';
+import type { IOptionsConfig } from './args';
 import { CliError } from './errors';
 
 /**
@@ -53,10 +54,22 @@ export interface IOpenedSource {
 /**
  * The options of open sources that are passed as files.
  */
-export const OPEN_OPTIONS = <const>{
-  index: { type: 'string' },
-  ranks: { type: 'string' },
-  indexRanks: { type: 'string' },
+export const OPEN_OPTIONS: IOptionsConfig = {
+  index: {
+    type: 'string',
+    value: 'file',
+    description: 'The index file, instead of the one next to the HDT file or URL',
+  },
+  ranks: {
+    type: 'string',
+    value: 'file',
+    description: 'The rank directory of the HDT file, instead of the one next to it',
+  },
+  indexRanks: {
+    type: 'string',
+    value: 'file',
+    description: 'The rank directory of the index, instead of the one next to it',
+  },
 };
 
 /**
