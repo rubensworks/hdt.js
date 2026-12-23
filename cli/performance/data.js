@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797969744382,
+  "lastUpdate": 1798053938925,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -167,6 +167,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 5.6,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f9ed9908ff61cfbcf1dcd467092492f09ceb5c62",
+          "message": "Describe options where they are declared\n\nEach command declared its options for the parser, and separately the\nlines of its help, so that an option could be renamed or added without\nits help. Options now have their description and the name of their value,\nfrom which the help is generated. The help of all commands is unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T19:21:16Z",
+          "tree_id": "dbe32c8950c4fd68483155daecfd9a580987634a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f9ed9908ff61cfbcf1dcd467092492f09ceb5c62"
+        },
+        "date": 1798053938223,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1026.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1153.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 205.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 64.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 102.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.6,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 7.118,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.103,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 30.013,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 25.184,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.874,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.3,
             "unit": "ms"
           }
         ]
