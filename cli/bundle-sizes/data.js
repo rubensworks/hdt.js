@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797969742239,
+  "lastUpdate": 1798053937066,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -87,6 +87,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/adf24e067cd230db3a875211568fa6afa17d5302"
         },
         "date": 1797969741731,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163814,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48765,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167390,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50453,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163841,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48776,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167242,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50375,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f9ed9908ff61cfbcf1dcd467092492f09ceb5c62",
+          "message": "Describe options where they are declared\n\nEach command declared its options for the parser, and separately the\nlines of its help, so that an option could be renamed or added without\nits help. Options now have their description and the name of their value,\nfrom which the help is generated. The help of all commands is unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T19:21:16Z",
+          "tree_id": "dbe32c8950c4fd68483155daecfd9a580987634a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f9ed9908ff61cfbcf1dcd467092492f09ceb5c62"
+        },
+        "date": 1798053936735,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
