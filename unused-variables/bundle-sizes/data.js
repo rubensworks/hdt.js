@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797938165492,
+  "lastUpdate": 1798029266685,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -151,6 +151,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/07583af5ed9f66dc576076d15763a7deaea24f1e"
         },
         "date": 1797938164952,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163988,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48841,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167567,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50539,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 164015,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48851,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167418,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50461,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "89593f203cc07d7337755eeb1232705db8ff0315",
+          "message": "Merge master into unused-variables\n\nConflicts:\n- HdtDocument: master moved the comment of the class back above the\n  class, after it had ended up above IHdtDocumentArgs. Kept\n  IMatchBindingsOptions and boundVariables of this branch, without the\n  stray comment.\n- HdtUnion: kept the imports of both sides.\n\nThe copy of Comunica's extended RDF/JS source that master added now also\nhas the members of comunica/comunica#1998, which this branch implements:\nthe unusedVariables option of matchBindings and getBindings, and the\nunusedVariables feature. tsc, lint, and all 787 tests pass, at 100%\ncoverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T12:26:58Z",
+          "tree_id": "04ce1eedf7ce40ac5575763f8c52e4b8700bced4",
+          "url": "https://github.com/rubensworks/hdt.js/commit/89593f203cc07d7337755eeb1232705db8ff0315"
+        },
+        "date": 1798029266387,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
