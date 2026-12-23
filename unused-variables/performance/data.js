@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797938167897,
+  "lastUpdate": 1798029268810,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "89593f203cc07d7337755eeb1232705db8ff0315",
+          "message": "Merge master into unused-variables\n\nConflicts:\n- HdtDocument: master moved the comment of the class back above the\n  class, after it had ended up above IHdtDocumentArgs. Kept\n  IMatchBindingsOptions and boundVariables of this branch, without the\n  stray comment.\n- HdtUnion: kept the imports of both sides.\n\nThe copy of Comunica's extended RDF/JS source that master added now also\nhas the members of comunica/comunica#1998, which this branch implements:\nthe unusedVariables option of matchBindings and getBindings, and the\nunusedVariables feature. tsc, lint, and all 787 tests pass, at 100%\ncoverage.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-23T12:26:58Z",
+          "tree_id": "04ce1eedf7ce40ac5575763f8c52e4b8700bced4",
+          "url": "https://github.com/rubensworks/hdt.js/commit/89593f203cc07d7337755eeb1232705db8ff0315"
+        },
+        "date": 1798029268073,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1082,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1105.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 212.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 70.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 99.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.5,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.401,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.828,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 29.831,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 26.01,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.932,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.2,
             "unit": "ms"
           }
         ]
