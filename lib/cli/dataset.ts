@@ -3,7 +3,7 @@ import type { ICommand } from './command';
 import { expectArguments } from './command';
 import { CliError, UsageError } from './errors';
 import { readInputs } from './inputs';
-import { INPUT_OPTION_HELP, INPUT_OPTIONS, inputOptions } from './write';
+import { INPUT_OPTIONS, inputOptions, UPDATE_OPTIONS } from './write';
 
 /**
  * Open a dataset, run a task with it, and close it.
@@ -27,7 +27,6 @@ export const datasetCreate: ICommand = {
   description: `Create an updatable dataset in a directory, from RDF files, HDT files, or URLs of HDT files,
 where - is standard input, which are read as by hdt-js create.`,
   options: INPUT_OPTIONS,
-  optionHelp: INPUT_OPTION_HELP,
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1, Number.POSITIVE_INFINITY);
     const [ directory, ...inputs ] = positionals;
@@ -43,7 +42,6 @@ export const datasetImport: ICommand = {
   description: `Create an updatable dataset in a directory from an HDT file, which becomes its first segment,
 together with its index if it has one. The files are linked if possible, and copied otherwise.`,
   options: {},
-  optionHelp: [],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 2);
     const dataset = await HdtDataset.import(positionals[0], positionals[1]);
@@ -57,16 +55,7 @@ export const datasetUpdate: ICommand = {
   summary: 'Delete and insert triples of a dataset',
   description: `Delete and then insert triples of a dataset, in one update that is durable once the command ends.
 Deleted triples that are not in the dataset are skipped.`,
-  options: {
-    ...INPUT_OPTIONS,
-    delete: { type: 'string', multiple: true },
-    insert: { type: 'string', multiple: true },
-  },
-  optionHelp: [
-    [ '--delete <input>', 'Delete the triples of an RDF or HDT file, or - for standard input, which can be repeated' ],
-    [ '--insert <input>', 'Insert the triples of an RDF or HDT file, or - for standard input, which can be repeated' ],
-    ...INPUT_OPTION_HELP,
-  ],
+  options: { ...UPDATE_OPTIONS, ...INPUT_OPTIONS },
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const deleted = <string[] | undefined>values.delete ?? [];
@@ -90,7 +79,6 @@ export const datasetCompact: ICommand = {
   summary: 'Merge all segments of a dataset into one',
   description: 'Merge all segments of a dataset into one, which makes queries faster.',
   options: {},
-  optionHelp: [],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     await withDataset(positionals[0], dataset => dataset.compact());
@@ -103,7 +91,6 @@ export const datasetClear: ICommand = {
   summary: 'Delete all triples of a dataset',
   description: 'Delete all triples of a dataset, which remains a dataset without triples.',
   options: {},
-  optionHelp: [],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     await withDataset(positionals[0], dataset => dataset.clear());

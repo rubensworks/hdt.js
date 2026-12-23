@@ -15,15 +15,6 @@ import { findIndexFile, isUrl, locationExists, OPEN_OPTIONS, openSource } from '
 const VARIABLE = /^\?([\w\u00B7\u00C0-\uFFFF-]*)$/u;
 
 /**
- * The help of the options of `OPEN_OPTIONS`.
- */
-export const OPEN_OPTION_HELP: [ string, string ][] = [
-  [ '--index <file>', 'The index file, instead of the one next to the HDT file or URL' ],
-  [ '--ranks <file>', 'The rank directory of the HDT file, instead of the one next to it' ],
-  [ '--index-ranks <file>', 'The rank directory of the index, instead of the one next to it' ],
-];
-
-/**
  * Get the options of opening sources.
  */
 export function openOptions(values: IOptionValues): IOpenOptions {
@@ -64,12 +55,11 @@ export const info: ICommand = {
   summary: 'Show the statistics of an HDT file, a URL of one, or a dataset',
   description: `Show the number of triples and distinct terms of an HDT file or a URL of one,
 and the files that are used with it, or the generation and segments of a dataset directory.`,
-  options: { ...OPEN_OPTIONS, header: { type: 'boolean' }, json: { type: 'boolean' }},
-  optionHelp: [
-    [ '--header', 'Print the header of the HDT file instead, as N-Triples' ],
-    [ '--json', 'Print as JSON' ],
-    ...OPEN_OPTION_HELP,
-  ],
+  options: {
+    header: { type: 'boolean', description: 'Print the header of the HDT file instead, as N-Triples' },
+    json: { type: 'boolean', description: 'Print as JSON' },
+    ...OPEN_OPTIONS,
+  },
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const location = positionals[0];
@@ -255,17 +245,11 @@ A missing term, ?, or a variable such as ?x matches any term,
 and a variable that occurs several times only matches equal terms.
 Quote the terms in the shell, since <, >, and ? have special meanings there.`,
   options: {
+    offset: { type: 'string', value: 'n', description: 'Skip the first n matching triples' },
+    limit: { type: 'string', value: 'n', description: 'Print at most n triples' },
+    count: { type: 'boolean', description: 'Print the number of matching triples instead' },
     ...OPEN_OPTIONS,
-    offset: { type: 'string' },
-    limit: { type: 'string' },
-    count: { type: 'boolean' },
   },
-  optionHelp: [
-    [ '--offset <n>', 'Skip the first n matching triples' ],
-    [ '--limit <n>', 'Print at most n triples' ],
-    [ '--count', 'Print the number of matching triples instead' ],
-    ...OPEN_OPTION_HELP,
-  ],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1, 4);
     const pattern = [ 1, 2, 3 ].map(position => parsePatternTerm(this.name, positionals[position]));
@@ -288,7 +272,6 @@ export const dump: ICommand = {
   summary: 'Print all triples, as N-Triples',
   description: 'Print all triples of an HDT file, a URL of one, or a dataset, as N-Triples.',
   options: OPEN_OPTIONS,
-  optionHelp: OPEN_OPTION_HELP,
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     await withSource(positionals[0], { ...openOptions(values), noIndex: true }, async(opened) => {
@@ -304,11 +287,14 @@ export const index: ICommand = {
   description: `Write the index of an HDT file or a URL of one, which speeds up searches of which the subject is a wildcard,
 to <file>.index.v1-1 next to the HDT file, where hdt-cpp also finds it.
 Commands only use an index, and do not generate one, if it is needed and none exists.`,
-  options: { output: { type: 'string', short: 'o' }, memoryBudget: { type: 'string' }},
-  optionHelp: [
-    [ '-o, --output <file>', 'The index file, which is required for URLs' ],
-    [ '--memory-budget <size>', 'The approximate maximum memory for sorting, such as 512M or 2G. Defaults to 1G' ],
-  ],
+  options: {
+    output: { type: 'string', short: 'o', value: 'file', description: 'The index file, which is required for URLs' },
+    memoryBudget: {
+      type: 'string',
+      value: 'size',
+      description: 'The approximate maximum memory for sorting, such as 512M or 2G. Defaults to 1G',
+    },
+  },
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const location = positionals[0];
@@ -333,15 +319,10 @@ which avoid that large files have to be read once when opening.
 They are written as <file>.ranks and <index file>.ranks next to local files,
 and to the current directory for URLs, from where they can be passed with --ranks and --index-ranks.`,
   options: {
-    output: { type: 'string', short: 'o' },
-    indexOutput: { type: 'string' },
-    index: { type: 'string' },
+    output: { type: 'string', short: 'o', value: 'file', description: 'The rank directory of the HDT file' },
+    indexOutput: { type: 'string', value: 'file', description: 'The rank directory of the index' },
+    index: OPEN_OPTIONS.index,
   },
-  optionHelp: [
-    [ '-o, --output <file>', 'The rank directory of the HDT file' ],
-    [ '--index-output <file>', 'The rank directory of the index' ],
-    [ '--index <file>', 'The index file, instead of the one next to the HDT file or URL' ],
-  ],
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const written = await writeRanks(positionals[0], {

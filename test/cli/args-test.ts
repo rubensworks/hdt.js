@@ -1,5 +1,5 @@
 import { Writable } from 'node:stream';
-import { parseCommandArgs, parseCount, parseSize } from '../../lib/cli/args';
+import { describeOptions, parseCommandArgs, parseCount, parseSize } from '../../lib/cli/args';
 import type { ICommand } from '../../lib/cli/command';
 import { expectArguments, requireOption } from '../../lib/cli/command';
 import { CliError, UsageError } from '../../lib/cli/errors';
@@ -9,12 +9,34 @@ import { collector } from './util';
 describe('parseCommandArgs', () => {
   it('passes options in kebab case, and returns them in camel case', () => {
     expect(parseCommandArgs('test', [ 'a', '--memory-budget', '1G', '-h', 'b' ], {
-      memoryBudget: { type: 'string' },
+      memoryBudget: { type: 'string', value: 'size', description: 'Memory' },
     })).toEqual({ values: { memoryBudget: '1G', help: true }, positionals: [ 'a', 'b' ]});
+  });
+
+  it('passes repeated and short options', () => {
+    expect(parseCommandArgs('test', [ '--insert', 'a', '-o', 'b', '--insert', 'c', '--json' ], {
+      insert: { type: 'string', value: 'input', multiple: true, description: 'Insert' },
+      output: { type: 'string', short: 'o', value: 'file', description: 'Output' },
+      json: { type: 'boolean', description: 'JSON' },
+    })).toEqual({ values: { insert: [ 'a', 'c' ], output: 'b', json: true }, positionals: []});
   });
 
   it('throws usage errors for unknown options', () => {
     expect(() => parseCommandArgs('test', [ '--unknown' ], {})).toThrow(UsageError);
+  });
+});
+
+describe('describeOptions', () => {
+  it('describes options in kebab case, with their short names and values', () => {
+    expect(describeOptions({
+      output: { type: 'string', short: 'o', value: 'file', description: 'The output' },
+      baseIri: { type: 'string', value: 'iri', description: 'The base' },
+      index: { type: 'boolean', description: 'The index' },
+    })).toEqual([
+      [ '-o, --output <file>', 'The output' ],
+      [ '--base-iri <iri>', 'The base' ],
+      [ '--index', 'The index' ],
+    ]);
   });
 });
 
