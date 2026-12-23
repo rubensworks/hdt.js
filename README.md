@@ -137,9 +137,6 @@ The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interfac
 such as for patterns with repeated variables, and estimates are upper bounds.
 `countQuads` produces only the number.
 
-Comunica answers `COUNT(*)` queries from exact counts without producing the bindings,
-and takes the plain counts of `countQuads` to be exact.
-
 ### Indexes
 
 Patterns of which the subject is a wildcard, but the predicate or object is not, require an additional index.
