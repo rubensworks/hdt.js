@@ -188,9 +188,6 @@ export interface IMatchOptions {
 }
 
 /**
- * An HDT document that can be searched by triple patterns.
- */
-/**
  * The parts of a document that its views with deletions share.
  */
 interface IHdtDocumentArgs {
@@ -213,6 +210,9 @@ interface IHdtDocumentArgs {
   orderedBindings: boolean;
 }
 
+/**
+ * An HDT document that can be searched by triple patterns.
+ */
 export class HdtDocument {
   public readonly source: IByteSource;
   public readonly header: string;
