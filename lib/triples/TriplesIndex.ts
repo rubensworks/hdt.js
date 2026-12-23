@@ -28,10 +28,15 @@ const INDEX_STAGING = 134_217_728;
  * The predicate index lists, per predicate, its Y positions in ascending order.
  */
 export class TriplesIndex {
+  // 1 marks the last entry of each object in objectArray
   public readonly objectBitmap: IBitmap;
+  // Y positions of the triples of each object, grouped by object, sorted by predicate and Y position
   public readonly objectArray: LogArray;
+  // 1 marks the last entry of each predicate in predicateArray
   public readonly predicateBitmap: IBitmap;
+  // Y positions of each predicate in arrayY, grouped by predicate, ascending
   public readonly predicateArray: LogArray;
+  // Number of triples of each predicate, indexed by predicate id - 1
   public readonly predicateCount: LogArray;
 
   public constructor(

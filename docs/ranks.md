@@ -3,7 +3,7 @@
 A `.ranks` file holds the rank directory of the bitmaps of an HDT file or of its index,
 so that hdt.js can open large files without first reading their bitmaps.
 It only contains counts, and no terms, triples or bits of the bitmaps, so it can always be generated again.
-It is specific to hdt.js: it is not part of the HDT standard, and other HDT tools ignore it.
+This ranks file is not part of the HDT standard, so other HDT tools will ignore it.
 
 ## Purpose
 
@@ -100,7 +100,7 @@ A superblock is 2,048 words of 32 bits of the bitmap, so 65,536 bits, of which t
 
 ## Validation
 
-- A file with another magic number or version, or with a wrong CRC, is an error, instead of being ignored.
+- A file with another magic number or version, or with a wrong CRC, raises an error.
 - Directories are matched to bitmaps by the offset of their header,
   and only used if their number of bits and their CRC equal those of the bitmap in its file,
   which costs a read of 4 bytes per bitmap.
