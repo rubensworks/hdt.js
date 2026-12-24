@@ -1,9 +1,4 @@
-import {
-  parseRankDirectory,
-  parseRanksFile,
-  serializeRankDirectory,
-  serializeRanksFile,
-} from '../../lib/structure/RankDirectory';
+import { parseRanksFile, serializeRanksFile } from '../../lib/structure/RankDirectory';
 import type { IRanksFile } from '../../lib/structure/RankDirectory';
 import { crc32c } from '../../lib/util/Crc';
 
@@ -15,7 +10,7 @@ function withCrc(bytes: Uint8Array): Uint8Array {
 }
 
 describe('Ranks files', () => {
-  it('serializes and parses all sections of version 2', () => {
+  it('serializes and parses all sections', () => {
     const file = {
       target: { size: 1_000, headerLength: 50, headerCrc: 123 },
       directories: [ ENTRY ],
@@ -35,10 +30,25 @@ describe('Ranks files', () => {
       .toEqual({ directories: new Map(), samples: []});
   });
 
-  it('parses version 1', () => {
-    const bytes = serializeRankDirectory([ ENTRY ]);
-    expect(parseRanksFile(bytes)).toEqual({ directories: new Map([[ 10, ENTRY ]]), samples: []});
-    expect(parseRankDirectory(bytes)).toEqual(new Map([[ 10, ENTRY ]]));
+  it('rejects files of earlier versions, which have no sections', () => {
+    // Magic and version 1, the number of bitmaps, one directory with 2 superblocks, and a CRC
+    const bytes = new Uint8Array(9 + 8 + 28 + 8 + 4);
+    const view = new DataView(bytes.buffer);
+    bytes.set(new TextEncoder().encode('HDTRANKS\u0001'));
+    view.setFloat64(9, 1, true);
+    view.setFloat64(17, ENTRY.offset, true);
+    view.setFloat64(25, ENTRY.bits, true);
+    view.setUint32(33, ENTRY.crc, true);
+    view.setFloat64(37, 2, true);
+    view.setUint32(45, 3, true);
+    view.setUint32(49, 2, true);
+    expect(() => parseRanksFile(withCrc(bytes))).toThrow('Invalid rank directory');
+  });
+
+  it('rejects sections that extend past the CRC', () => {
+    const bytes = serializeRanksFile({ directories: [ ENTRY ], samples: []});
+    new DataView(bytes.buffer).setUint32(10, 1_000, true);
+    expect(() => parseRanksFile(withCrc(bytes))).toThrow('Invalid rank directory');
   });
 
   it('skips sections it does not know', () => {
@@ -54,6 +64,9 @@ describe('Ranks files', () => {
     expect(() => parseRanksFile(new TextEncoder().encode('corrupt'))).toThrow('Invalid rank directory');
     const bytes = serializeRanksFile({ directories: [ ENTRY ], samples: []});
     expect(() => parseRanksFile(new Uint8Array([ 0, ...bytes.subarray(1) ]))).toThrow('Invalid rank directory');
+    const otherVersion = Uint8Array.from(bytes);
+    otherVersion[8] = 2;
+    expect(() => parseRanksFile(withCrc(otherVersion))).toThrow('Invalid rank directory');
     bytes[12]++;
     expect(() => parseRanksFile(bytes)).toThrow('Corrupt rank directory');
   });

@@ -2,7 +2,7 @@
 
 A `.ranks` file holds the rank directory of the bitmaps of an HDT file or of its index,
 so that hdt.js can open large files without first reading their bitmaps.
-Since format version 2, it also holds the byte ranges that opening reads and sampled keys of the dictionary,
+It also holds the byte ranges that opening reads and sampled keys of the dictionary,
 so that reading over HTTP needs fewer round trips.
 It only contains counts, offsets and short prefixes of some terms, and no triples or bits of the bitmaps,
 so it can always be generated again.
@@ -61,7 +61,7 @@ which is why paged bitmaps are otherwise read completely when opening.
 
 Opening a file reads its structures one after another, since each one points to the next,
 and over HTTP each of these reads costs a round trip.
-Version 2 adds two sections for this:
+Two sections of the file help with this:
 
 - The open ranges are the byte ranges that opening reads with default options.
   `fromUrl` fetches them in parallel, together with the `.ranks` files and the start of the HDT file.
@@ -102,7 +102,7 @@ Counts and offsets are 64-bit floats, which hold integers exactly up to 2<sup>53
 
 A file starts with the magic number `HDTRANKS` (8 bytes) and the format version (1 byte),
 and ends with the CRC-32C of all preceding bytes, as an unsigned integer (4 bytes).
-In version 2, the bytes in between are sections, each of a tag (1 byte),
+The bytes in between are sections, each of a tag (1 byte),
 the length of its content as an unsigned integer (4 bytes), and its content.
 Sections with an unknown tag are skipped, so that later versions can add sections.
 
@@ -127,12 +127,9 @@ The rank directory of a bitmap is:
 
 A superblock is 2,048 words of 32 bits of the bitmap, so 65,536 bits, of which the last one may be partial.
 
-Files of version 1, which earlier versions of hdt.js wrote, are still read.
-They have no sections: the number of bitmaps and their rank directories directly follow the version.
-
 ## Validation
 
-- A file with another magic number, a version other than 1 or 2, or a wrong CRC is invalid.
+- A file with another magic number, a version other than 1, a wrong CRC, or sections that do not end at the CRC is invalid.
   Opening only fails on an invalid file if its rank directories are needed.
 - Directories are matched to bitmaps by the offset of their header,
   and only used if their number of bits and their CRC equal those of the bitmap in its file,
@@ -147,7 +144,7 @@ They have no sections: the number of bitmaps and their rank directories directly
 The `.ranks` file of [`test/assets/synthetic.hdt`](../test/assets/synthetic.hdt), of 541 bytes:
 
 ```
-0x000  48 44 54 52 41 4e 4b 53 02   HDTRANKS, version 2
+0x000  48 44 54 52 41 4e 4b 53 01   HDTRANKS, version 1
 0x009  04 14 00 00 00               File section, 20 bytes
 0x00e  00 00 00 00 a0 82 e2 40      file of 37909 bytes
 0x016  00 00 00 00 00 f0 9a 40      header ends at byte 1724
@@ -172,7 +169,7 @@ The `.ranks` file of [`test/assets/synthetic.hdt`](../test/assets/synthetic.hdt)
 0x16c  03 a8 00 00 00               Samples section, 168 bytes
 0x171  00 00 00 00 00 00 10 40      4 dictionary sections
        ...
-0x219  d0 ef cb 3c                  CRC-32C of all preceding bytes
+0x219  6f 18 82 51                  CRC-32C of all preceding bytes
 ```
 
 Bitmap Y has a one per subject, and bitmap Z a one per pair of a subject and a predicate,
