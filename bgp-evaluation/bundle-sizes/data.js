@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093693334,
+  "lastUpdate": 1798094947113,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -535,6 +535,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/b9ded3e6139660b7b928b8a7b1489b6251628346"
         },
         "date": 1798093693064,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 211364,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61838,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 214145,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64233,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 211391,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61860,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 213998,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64147,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f75bcb16548e6aabf6ccea9d265e2f1e03ecbdb4",
+          "message": "Apply the README suggestions of http-promote again\n\nb9ded3e merged master with the last commit of http-promote as merge\nbase, but this branch only contained http-promote up to de14017. The\nmerge thereby took the two README suggestions that were applied to\nhttp-promote afterwards as already present here, and kept the paragraph\nand link that they removed. This applies them again, so that the diff\nof this branch with master is the same as before b9ded3e.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:47:38Z",
+          "tree_id": "340f811457dd74c4a3451bc8810a22c39bd36434",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f75bcb16548e6aabf6ccea9d265e2f1e03ecbdb4"
+        },
+        "date": 1798094946460,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
