@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798053937066,
+  "lastUpdate": 1798089566094,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -151,6 +151,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/f9ed9908ff61cfbcf1dcd467092492f09ceb5c62"
         },
         "date": 1798053936735,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 163814,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 48765,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 167390,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 50453,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 163841,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 48776,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 167242,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 50375,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "d47c208a5cf2a57cb58726b90517848703ca1f47",
+          "message": "Show the help of a command that gets no arguments\n\nAs requested in review: `hdt-js create` now prints the help of create,\ninstead of only the error that its arguments are missing. Every command\nneeds at least one argument, so this applies to all of them. As with\n`hdt-js` without a command, the help goes to standard error with exit\ncode 2. `hdt-js dataset` without a dataset command prints the list of\ncommands in the same way.\n\nAlso renames the README heading of the index and ranks commands, as\nsuggested in review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:18:02Z",
+          "tree_id": "b55002f30366c18a04d7daf25f01cfbe50f6b4ff",
+          "url": "https://github.com/rubensworks/hdt.js/commit/d47c208a5cf2a57cb58726b90517848703ca1f47"
+        },
+        "date": 1798089565317,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
