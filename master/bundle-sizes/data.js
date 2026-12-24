@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093447690,
+  "lastUpdate": 1798093737594,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -1687,6 +1687,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/b9f96180a115958b7369956cbbba58a79940e4b5"
         },
         "date": 1798093447219,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 192791,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 56046,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 195981,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 58277,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 192818,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 56068,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 195832,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 58187,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "cdc29f756917828d286c1398db4a1b891f7b0d1c",
+          "message": "Only alert on bundle size jumps beyond 10% after pushes\n\nThe threshold of 102% alerted on b9f9618, which grew the bundles by 2.2%\nas intended, and as its pull request already reported. Pull requests\nreport their bundle sizes before they are merged, so the alert after a\npush only needs to catch jumps that nobody saw. The largest growth of\none commit on master so far is 6.7% (big-collections), followed by 4.4%\n(a92cab7) and 2.2% (b9f9618), none of which needs an alert.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:27:34Z",
+          "tree_id": "3b092e0af384f03670e0868330663fcba32e202b",
+          "url": "https://github.com/rubensworks/hdt.js/commit/cdc29f756917828d286c1398db4a1b891f7b0d1c"
+        },
+        "date": 1798093737380,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
