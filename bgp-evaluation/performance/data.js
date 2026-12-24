@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093694909,
+  "lastUpdate": 1798094949438,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -755,6 +755,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.7,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f75bcb16548e6aabf6ccea9d265e2f1e03ecbdb4",
+          "message": "Apply the README suggestions of http-promote again\n\nb9ded3e merged master with the last commit of http-promote as merge\nbase, but this branch only contained http-promote up to de14017. The\nmerge thereby took the two README suggestions that were applied to\nhttp-promote afterwards as already present here, and kept the paragraph\nand link that they removed. This applies them again, so that the diff\nof this branch with master is the same as before b9ded3e.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:47:38Z",
+          "tree_id": "340f811457dd74c4a3451bc8810a22c39bd36434",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f75bcb16548e6aabf6ccea9d265e2f1e03ecbdb4"
+        },
+        "date": 1798094948908,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1193.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1352,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 276.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 82.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 131.6,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 5.646,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.079,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 38.174,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 35.291,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 16.403,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.5,
             "unit": "ms"
           }
         ]
