@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798088921919,
+  "lastUpdate": 1798089705680,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -498,6 +498,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "lookup ?P? (first 100), up to 100 quads",
             "value": 22.159,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.9,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "de9023b2ce63c1a1791ff3dfafe447ac3ab56916",
+          "message": "Merge master into http-promote\n\nMaster now has http-reads as a squash commit, of which the tree equals\nthe last commit of http-reads, so this changes no files of this branch.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:20:18Z",
+          "tree_id": "658ad873f113c629202f2ee0dd7919f13d6d9de9",
+          "url": "https://github.com/rubensworks/hdt.js/commit/de9023b2ce63c1a1791ff3dfafe447ac3ab56916"
+        },
+        "date": 1798089705287,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1685.6,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1796.7,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 365.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 121.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 158.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.165,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.625,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 49.602,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 44.017,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 21.899,
             "unit": "us"
           },
           {
