@@ -12,18 +12,19 @@ import { ByteSourceBlob } from './io/ByteSourceBlob';
 import { ByteSourceBuffer } from './io/ByteSourceBuffer';
 import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFile';
 import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
-import { ByteSourceHttp } from './io/ByteSourceHttp';
+import { ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
 import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
+import { PrefetchingByteSource, RecordingByteSource } from './io/PrefetchingByteSource';
 import { WindowReader } from './io/WindowReader';
 import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
 import { readCrc } from './structure/PagedBitmap';
-import type { IRankDirectoryEntry } from './structure/RankDirectory';
-import { parseRankDirectory, serializeRankDirectory } from './structure/RankDirectory';
+import type { IOpenRange, IRankDirectoryEntry, IRanksFile, IRanksFileTarget } from './structure/RankDirectory';
+import { parseRanksFile, serializeRanksFile } from './structure/RankDirectory';
 import type {
   IKeyedBatch,
   IOrderedBindingsSteps,
@@ -48,6 +49,7 @@ import { createTripleIdBatch } from './triples/TripleIdBatch';
 import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
+import { crc32c } from './util/Crc';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -238,6 +240,10 @@ function boundVariables(
 interface IHdtDocumentArgs {
   source: IByteSource;
   header: string;
+  /**
+   * The size of the file and the CRC of its start up to the end of the header, which identify it.
+   */
+  target: IRanksFileTarget;
   dictionary: FourSectionDictionary;
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
@@ -457,6 +463,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const headerLength = Number(headerCi.properties.length);
     const header = new TextDecoder().decode(headerLength > 0 ? await reader.window(position, headerLength) : undefined);
     position += headerLength;
+    // Identifies the file for ranks files
+    const target = {
+      size: await source.getSize(),
+      headerLength: position,
+      headerCrc: crc32c(await reader.window(0, position), 0, position),
+    };
 
     // Dictionary and triples
     const residentSize = source.inMemory ? Number.POSITIVE_INFINITY : options.residentSize ?? 67_108_864;
@@ -469,6 +481,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
       residentSize,
     );
     position += byteLength;
+    if (options.ranks && !source.inMemory && !source.readInto) {
+      // Sampled keys make remote lookups read fewer blocks, if they were made for this file.
+      // An invalid ranks file only fails opening if its rank directories are needed.
+      const file = await loadRanksFile(options.ranks).catch((): IRanksFile | undefined => void 0);
+      const samples = file?.target && sameTarget(file.target, target) ? file.samples : [];
+      for (const section of [ dictionary.shared, dictionary.subjects, dictionary.predicates, dictionary.objects ]) {
+        samples.some(sample => section.useSamples(sample));
+      }
+    }
     const triples = await BitmapTriples.read(reader, position, {
       residentCache,
       cache,
@@ -493,6 +514,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const document = new HdtDocument({
       source,
       header,
+      target,
       dictionary,
       triples,
       dataFactory: options.dataFactory ?? new DataFactory(),
@@ -639,15 +661,33 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * @param url The HDT file URL.
    * @param options Options.
    */
-  public static fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}): Promise<HdtDocument> {
-    // Rank directories are only fetched if bitmaps are loaded in pages
-    return HdtDocument.fromSource(new ByteSourceHttp(url, options), {
-      ...options,
-      index: options.index ?? new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1`, options)),
-      ranks: options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options)),
-      indexRanks: options.indexRanks ??
-        new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options)),
-    });
+  public static async fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}):
+  Promise<HdtDocument> {
+    const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options));
+    const indexRanks = options.indexRanks ??
+      new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options));
+    // The ranks files are fetched in parallel with the start of the file,
+    // after which the ranges that opening reads are fetched in parallel
+    const residentSize = options.residentSize ?? 67_108_864;
+    const openRanges = async(ranksSource: IByteSource | false): Promise<number[] | undefined> => {
+      if (!ranksSource) {
+        return;
+      }
+      const file = await loadRanksFile(ranksSource);
+      // Data of bitmaps that are loaded in pages is not read when opening
+      return file?.openRanges?.filter(({ bitmap }) => bitmap === undefined ||
+        Math.ceil((file.directories.get(bitmap)?.bits ?? 0) / 8) <= residentSize)
+        .flatMap(({ start, end }) => [ start, end ]);
+    };
+    const source = new PrefetchingByteSource(new ByteSourceHttp(url, options), openRanges(ranks), PREFIX_LENGTH);
+    const index = options.index ?? new OptionalByteSource(new PrefetchingByteSource(
+      new ByteSourceHttp(`${url}.index.v1-1`, options),
+      openRanges(indexRanks),
+      PREFIX_LENGTH,
+    ));
+    const document = await HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks });
+    source.release();
+    return document;
   }
 
   /**
@@ -756,17 +796,32 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * Serialize the rank directory of the bitmaps of the HDT file, so that bitmaps that are loaded in pages
-   * do not have to be read once when opening, which matters for large files that are read remotely.
+   * Serialize the ranks file of the HDT file, which helps reading it remotely.
+   * It contains the rank directories of the bitmaps, so that bitmaps that are loaded in pages
+   * do not have to be read once when opening, the ranges that opening reads, so that they can be read in parallel,
+   * and sampled keys of the dictionary, so that a lookup reads only the blocks between two samples.
    * Stored at `<file>.ranks`, it is found by `fromFile` and `fromUrl`.
+   * @param options Options.
+   * @param options.sampleSpan The number of bytes of dictionary text per sample.
    */
-  public async serializeRanks(): Promise<Uint8Array<ArrayBuffer>> {
-    return serializeRankDirectory(await Promise.all([ this.triples.bitmapY, this.triples.bitmapZ ]
-      .map(bitmap => rankDirectoryEntry(this.source, bitmap))));
+  public async serializeRanks(options: { sampleSpan?: number } = {}): Promise<Uint8Array<ArrayBuffer>> {
+    const bitmaps = [ this.triples.bitmapY, this.triples.bitmapZ ];
+    const directories = await Promise.all(bitmaps.map(bitmap => rankDirectoryEntry(this.source, bitmap)));
+    // The reads of opening remotely with default options
+    const recorder = new RecordingByteSource(this.source);
+    await HdtDocument.fromSource(recorder, { index: false });
+    const openRanges = recordedOpenRanges(recorder.ranges, bitmaps);
+    const { shared, subjects, predicates, objects } = this.dictionary;
+    const samples = [];
+    for (const section of [ shared, subjects, predicates, objects ]) {
+      samples.push(await section.computeSamples(options.sampleSpan ?? 65_536));
+    }
+    return serializeRanksFile({ target: this.args.target, directories, openRanges, samples });
   }
 
   /**
-   * Serialize the rank directory of the bitmaps of the index, which must have been read from an index source.
+   * Serialize the ranks file of the index, which must have been read from an index source.
+   * It contains the rank directories of the bitmaps of the index and the ranges that opening the index reads.
    * Stored at `<index file>.ranks`, it is found by `fromFile` and `fromUrl`.
    */
   public async serializeIndexRanks(): Promise<Uint8Array<ArrayBuffer>> {
@@ -774,8 +829,19 @@ export class HdtDocument implements IRdfJsSourceExtended {
     if (!index?.objectBitmap.location || !this.indexSource) {
       throw new Error('The index was not read from an index source');
     }
-    return serializeRankDirectory(await Promise.all([ index.objectBitmap, index.predicateBitmap ]
-      .map(bitmap => rankDirectoryEntry(this.indexSource!, bitmap))));
+    const bitmaps = [ index.objectBitmap, index.predicateBitmap ];
+    const directories = await Promise.all(bitmaps.map(bitmap => rankDirectoryEntry(this.indexSource!, bitmap)));
+    // The reads of opening the index remotely with default options
+    const recorder = new RecordingByteSource(this.indexSource);
+    const size = await recorder.getSize();
+    const reader = new WindowReader(new PagedRegion(recorder, new PageCache(134_217_728), 0, size, 16_384));
+    await TriplesIndex.read(reader, this.triples.numTriples, {
+      residentCache: new PageCache(Number.POSITIVE_INFINITY),
+      cache: new PageCache(134_217_728),
+      pageSize: 16_384,
+      residentSize: 67_108_864,
+    }, new PageCache(134_217_728), 16_384);
+    return serializeRanksFile({ directories, openRanges: recordedOpenRanges(recorder.ranges, bitmaps), samples: []});
   }
 
   /**
@@ -806,8 +872,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
           await this.indexSource.getSize(),
           Math.min(this.pageSize, 65_536),
         ));
-        return await TriplesIndex
+        const index = await TriplesIndex
           .read(reader, this.triples.numTriples, this.indexBitmapOptions(), this.cache, this.pageSize);
+        this.indexSource.release?.();
+        return index;
       } catch (error: unknown) {
         if (!(error instanceof OptionalSourceMissingError)) {
           throw error;
@@ -1928,12 +1996,20 @@ export class HdtDocument implements IRdfJsSourceExtended {
     if (knownSubjects !== null && knownPredicates !== null && knownObjects !== null) {
       return HdtDocument.idPatterns(knownSubjects, knownPredicates, knownObjects);
     }
-    // Terms are looked up together, so that their data is loaded in parallel
-    const ids = yield* allSteps([
+    // Terms are looked up together, so that their data is loaded in parallel,
+    // together with the index if the pattern needs it
+    const unbound = (term: RDF.Term | null | undefined): boolean => !term || term.termType === 'Variable';
+    const steps: Steps<number[] | undefined>[] = [
       this.termToIdsSteps(subject, TripleComponentRole.subject, pins),
       this.termToIdsSteps(predicate, TripleComponentRole.predicate, pins),
       this.termToIdsSteps(object, TripleComponentRole.object, pins),
-    ]);
+    ];
+    if (!this.synchronous && unbound(subject) && !(unbound(predicate) && unbound(object))) {
+      steps.push((function* (document: HdtDocument): Steps<undefined> {
+        yield* document.indexSteps();
+      })(this));
+    }
+    const ids = yield* allSteps(steps);
     return HdtDocument.idPatterns(ids[0], ids[1], ids[2]);
   }
 
@@ -2022,20 +2098,53 @@ export class HdtDocument implements IRdfJsSourceExtended {
 function rankDirectoryLoader(
   source: IByteSource | false | undefined,
 ): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
-  let loading: Promise<Map<number, IRankDirectoryEntry> | undefined> | undefined;
-  return () => loading ??= (async() => {
-    if (!source) {
-      return;
-    }
-    try {
-      return parseRankDirectory(await source.read(0, await source.getSize()));
-    } catch (error: unknown) {
-      if (error instanceof OptionalSourceMissingError) {
-        return;
+  return async() => source ? (await loadRanksFile(source))?.directories : undefined;
+}
+
+function sameTarget(a: IRanksFileTarget, b: IRanksFileTarget): boolean {
+  return a.size === b.size && a.headerLength === b.headerLength && a.headerCrc === b.headerCrc;
+}
+
+/**
+ * The ranges that opening reads, of which bitmap data is marked, followed by the CRCs of the bitmaps,
+ * which are read when opening if they are loaded in pages.
+ */
+function recordedOpenRanges(ranges: number[], bitmaps: IBitmap[]): IOpenRange[] {
+  const openRanges: IOpenRange[] = [];
+  for (let i = 0; i < ranges.length; i += 2) {
+    const [ start, end ] = [ ranges[i], ranges[i + 1] ];
+    const bitmap = bitmaps.find(({ location }) => location &&
+      start >= location.dataOffset && end <= location.dataOffset + location.dataLength + 4);
+    openRanges.push({ start, end, ...bitmap ? { bitmap: bitmap.location!.offset } : {}});
+  }
+  for (const { location } of bitmaps) {
+    const end = location!.dataOffset + location!.dataLength;
+    openRanges.push({ start: end, end: end + 4 });
+  }
+  return openRanges;
+}
+
+const ranksFiles = new WeakMap<IByteSource, Promise<IRanksFile | undefined>>();
+
+/**
+ * Load a ranks file once, which may not exist.
+ */
+function loadRanksFile(source: IByteSource): Promise<IRanksFile | undefined> {
+  let loading = ranksFiles.get(source);
+  if (!loading) {
+    loading = (async() => {
+      try {
+        return parseRanksFile(await source.read(0, await source.getSize()));
+      } catch (error: unknown) {
+        if (error instanceof OptionalSourceMissingError) {
+          return;
+        }
+        throw error;
       }
-      throw error;
-    }
-  })();
+    })();
+    ranksFiles.set(source, loading);
+  }
+  return loading;
 }
 
 /**
@@ -2106,6 +2215,10 @@ export class OptionalByteSource implements IByteSource {
 
   public read(offset: number, length: number): Promise<Uint8Array> {
     return this.source.read(offset, length);
+  }
+
+  public release(): void {
+    this.source.release?.();
   }
 
   public close(): Promise<void> {

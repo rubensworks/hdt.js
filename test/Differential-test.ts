@@ -81,7 +81,22 @@ const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
       residentSize: 0,
       fetch: createFetch({
         [`http://example.org/${name}.hdt`]: hdt,
-        [`http://example.org/${name}.hdt.ranks`]: await document.serializeRanks(),
+        [`http://example.org/${name}.hdt.ranks`]: await document.serializeRanks({ sampleSpan: 256 }),
+        [`http://example.org/${name}.hdt.index.v1-1`]: index,
+        [`http://example.org/${name}.hdt.index.v1-1.ranks`]: await document.serializeIndexRanks(),
+      }),
+    });
+  },
+  // Ranks files of which the opening ranges are read in parallel, and the samples bound lookups
+  'http with ranks files': async(name) => {
+    const hdt = readAsset(`${name}.hdt`);
+    const index = readAsset(`${name}.hdt.index.v1-1`);
+    const document = await HdtDocument.fromBuffer(hdt, { index: new ByteSourceBuffer(index) });
+    return HdtDocument.fromUrl(`http://example.org/${name}.hdt`, {
+      cacheSize: 8_192,
+      fetch: createFetch({
+        [`http://example.org/${name}.hdt`]: hdt,
+        [`http://example.org/${name}.hdt.ranks`]: await document.serializeRanks({ sampleSpan: 64 }),
         [`http://example.org/${name}.hdt.index.v1-1`]: index,
         [`http://example.org/${name}.hdt.index.v1-1.ranks`]: await document.serializeIndexRanks(),
       }),

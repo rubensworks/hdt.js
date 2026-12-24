@@ -31,4 +31,8 @@ export interface IByteSource {
    * Returns the number of bytes that were read, which is only smaller than requested at the end of the source.
    */
   readonly readInto?: (offset: number, target: Uint8Array) => number;
+  /**
+   * Optionally drop data that was prefetched for opening, once opening is done.
+   */
+  readonly release?: () => void;
 }

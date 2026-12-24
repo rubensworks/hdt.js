@@ -1,6 +1,6 @@
 import type { IByteSource } from './IByteSource';
 
-const PREFIX_LENGTH = 131_072;
+export const PREFIX_LENGTH = 131_072;
 
 /**
  * Options for an HTTP byte source.

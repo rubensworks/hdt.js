@@ -177,7 +177,7 @@ A lower `residentSize` also makes opening a document over HTTP read less data.
 
 Paged bitmaps must know how many ones each part of them contains, so they are read once when the document is opened.
 This is avoided by a rank directory, which is about 2,000 times smaller than the bitmaps,
-and which can be written next to the HDT file and its index:
+and which is stored in a ranks file that can be written next to the HDT file and its index:
 
 ```typescript
 import { writeFile } from 'node:fs/promises';
@@ -188,7 +188,8 @@ await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks(
 
 Note that this rank directory is not part of the standard HDT format, and is only used by this library.
 Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
-`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
+`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file,
+and only read their rank directories if a bitmap is paged.
 
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
 The first time a document is opened over HTTP, its bitmaps are still read,

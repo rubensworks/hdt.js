@@ -97,6 +97,20 @@ describe('HdtDocument lookups of terms with known ids', () => {
     expect(viaGetBindings(missing, p, o)).toEqual([]);
   });
 
+  it('finds the same bindings in documents that load data asynchronously, before their index is loaded', async() => {
+    const blob = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]));
+    const quad = quads.find(({ subject }) => subject.termType === 'NamedNode')!;
+    const matched = async(...terms: [RDF.Term, RDF.Term, RDF.Term]): Promise<string[]> =>
+      keys(await blob.matchBindings(BF, ...terms, DF.defaultGraph()).toArray());
+    // This lookup needs no index, and makes the ids of its terms known
+    await expect(matched(quad.subject, quad.predicate, o)).resolves.toEqual(viaSteps(quad.subject, quad.predicate, o));
+    expect((<any> blob).indexResult).toBeUndefined();
+    // Known ids are not looked up together with the index, so the search loads it
+    await expect(matched(s, quad.predicate, o)).resolves.toEqual(viaSteps(s, quad.predicate, o));
+    expect((<any> blob).indexResult).toBeDefined();
+    await blob.close();
+  });
+
   it('recognizes more terms than it keeps recently', async() => {
     const knows = DF.namedNode('http://ex.org/knows');
     const subjects = Array.from({ length: 20 }, (value, i) => DF.namedNode(`http://ex.org/person${i}`));
