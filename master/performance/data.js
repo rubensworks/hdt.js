@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798083253915,
+  "lastUpdate": 1798089306108,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -2099,6 +2099,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a92cab74c1fba4fa4839278caed6bc98042015c1",
+          "message": "Read files over HTTP in fewer sequential round trips using ranks file (#9)",
+          "timestamp": "2026-12-24T06:13:46+01:00",
+          "tree_id": "1d9624b5a93901de878b4ac4161cf706b7a97ea6",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a92cab74c1fba4fa4839278caed6bc98042015c1"
+        },
+        "date": 1798089305865,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1511.6,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1737.4,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 356,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 101.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 146.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.6,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 7.807,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.307,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 49.905,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 44.617,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 21.742,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.7,
             "unit": "ms"
           }
         ]
