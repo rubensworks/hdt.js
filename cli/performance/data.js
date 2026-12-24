@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798053938925,
+  "lastUpdate": 1798089567994,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -251,6 +251,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.3,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "d47c208a5cf2a57cb58726b90517848703ca1f47",
+          "message": "Show the help of a command that gets no arguments\n\nAs requested in review: `hdt-js create` now prints the help of create,\ninstead of only the error that its arguments are missing. Every command\nneeds at least one argument, so this applies to all of them. As with\n`hdt-js` without a command, the help goes to standard error with exit\ncode 2. `hdt-js dataset` without a dataset command prints the list of\ncommands in the same way.\n\nAlso renames the README heading of the index and ranks commands, as\nsuggested in review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:18:02Z",
+          "tree_id": "b55002f30366c18a04d7daf25f01cfbe50f6b4ff",
+          "url": "https://github.com/rubensworks/hdt.js/commit/d47c208a5cf2a57cb58726b90517848703ca1f47"
+        },
+        "date": 1798089567468,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1441.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1595.9,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 343.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 95.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 146.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.4,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.836,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.322,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 47.81,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 42.652,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 21.478,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.5,
             "unit": "ms"
           }
         ]
