@@ -4,6 +4,17 @@ import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
 import { ASSETS, createFetch, readAsset, readExpected } from './util';
 
+/**
+ * Count the triples that a search of the given pattern produces.
+ */
+async function countMatches(document: HdtDocument, s: number, p: number, o: number): Promise<number> {
+  let matches = 0;
+  for await (const batch of document.matchTripleIds(s, p, o)) {
+    matches += batch.length;
+  }
+  return matches;
+}
+
 // Compares results with those of hdt-cpp, in various loading modes.
 const modes: Record<string, (name: string) => Promise<HdtDocument>> = {
   memory: name => HdtDocument.fromFile(join(ASSETS, `${name}.hdt`), { loadIntoMemory: true }),
@@ -119,7 +130,12 @@ describe.each(cases)('HdtDocument compared to hdt-cpp for %s in %s mode', (name,
         }
       }
       expect([ s, p, o, offset, limit, actual ]).toEqual([ s, p, o, offset, limit, triples ]);
-      await expect(document.searcher.count(s, p, o)).resolves.toEqual({ count, exact });
+      // Unlike hdt-cpp, which counts all triples of the subject, counts of a subject and object are exact
+      const subjectObject = s > 0 && p === 0 && o > 0;
+      const matches = subjectObject ? await countMatches(document, s, p, o) : count;
+      expect(matches).toBeLessThanOrEqual(count);
+      await expect(document.searcher.count(s, p, o)).resolves
+        .toEqual({ count: matches, exact: subjectObject || exact });
     }
   });
 });
