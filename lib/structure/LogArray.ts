@@ -334,6 +334,33 @@ export class LogArray {
   }
 
   /**
+   * Binary search without steps, which is faster for the short ranges that joins look up, if the data is resident.
+   * @param value The value to find.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @return The index, -1 if not found, or undefined if the data is not resident.
+   */
+  public binarySearchResident(value: number, from: number, to: number): number | undefined {
+    if (!this.region.resident) {
+      return undefined;
+    }
+    let low = from;
+    let high = to - 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const current = this.get(mid);
+      if (current < value) {
+        low = mid + 1;
+      } else if (current > value) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * Binary search as steps, which only yield if values must be loaded.
    * @param value The value to find.
    * @param from First index (inclusive).

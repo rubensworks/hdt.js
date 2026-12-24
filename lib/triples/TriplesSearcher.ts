@@ -123,7 +123,8 @@ export class TriplesSearcher {
       const yFrom = triples.yStart(subject);
       const yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
       if (predicate > 0) {
-        const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+        const y = triples.arrayY.binarySearchResident(predicate, yFrom, yTo) ??
+          (yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins));
         if (y < 0) {
           return { count: 0, exact: true };
         }
@@ -134,7 +135,8 @@ export class TriplesSearcher {
         const zFrom = triples.zStart(y);
         const zTo = triples.zRangeEnd(y, y + 1, zFrom);
         if (object > 0) {
-          const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+          const z = triples.arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
           return { count: z < 0 || deletions?.has(z) ? 0 : 1, exact: true };
         }
         return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
@@ -387,7 +389,8 @@ export class TriplesSearcher {
     let zFrom = 0;
     let zTo = 0;
     try {
-      y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+      y = triples.arrayY.binarySearchResident(predicate, yFrom, yTo) ??
+          (yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins));
       if (y >= 0) {
         const loadingZ = triples.ensureZRange(y, y + 1, pins);
         if (loadingZ) {
@@ -397,7 +400,8 @@ export class TriplesSearcher {
         zTo = triples.zRangeEnd(y, y + 1, zFrom);
       }
       if (y >= 0 && object > 0) {
-        z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+        z = triples.arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
       }
     } finally {
       pins.release();
@@ -549,7 +553,8 @@ export class TriplesSearcher {
       for (let y = yFrom; y < yTo && remaining > 0; y++) {
         const zFrom = zTo;
         zTo = this.triples.zEndFrom(zFrom);
-        const z = yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+        const z = arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
         if (z >= 0 && !this.deletions?.has(z)) {
           if (skip > 0) {
             skip--;
