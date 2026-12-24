@@ -1,4 +1,5 @@
 import { ByteSourceBuffer } from '../../lib/io/ByteSourceBuffer';
+import type { IByteSource } from '../../lib/io/IByteSource';
 import { PageCache, PinSet } from '../../lib/io/PageCache';
 import { PagedRegion } from '../../lib/io/PagedRegion';
 import { WindowReader } from '../../lib/io/WindowReader';
@@ -163,6 +164,44 @@ describe('LogArray', () => {
       }
     }
     pins.release();
+  });
+
+  it('binary searches synchronously', async() => {
+    const values = Array.from({ length: 1_000 }, (_, i) => i * 2);
+    const resident = LogArray.fromValues(values, 11, cache);
+    const data = serialize(resident);
+    const buffer = new ByteSourceBuffer(data);
+    const synchronous: IByteSource = {
+      getSize: () => buffer.getSize(),
+      read: (offset, length) => buffer.read(offset, length),
+      close: async() => {},
+      inMemory: false,
+      readInto(offset: number, target: Uint8Array): number {
+        const bytes = data.subarray(offset, offset + target.length);
+        target.set(bytes);
+        return bytes.length;
+      },
+    };
+    const reader = new WindowReader(new PagedRegion(synchronous, cache, 0, data.length, 64));
+    // Few pages fit, so that they are evicted during searches
+    const { array: paged } = await LogArray.read(reader, 0, new PageCache(512), 16);
+    for (const array of [ resident, paged ]) {
+      for (const [ from, to ] of [[ 0, 1_000 ], [ 100, 900 ], [ 5, 5 ], [ 999, 1_000 ]]) {
+        for (const value of [ -1, 0, 1, 200, 201, 1_998, 2_000 ]) {
+          const expected = values.slice(from, to).indexOf(value);
+          expect(array.binarySearchSynchronously(value, from, to)).toBe(expected < 0 ? -1 : from + expected);
+        }
+      }
+    }
+    expect(paged.region.resident).toBe(false);
+  });
+
+  it('throws when binary searching data that does not load synchronously', async() => {
+    const values = Array.from({ length: 1_000 }, (_, i) => i);
+    const data = serialize(LogArray.fromValues(values, 10, cache));
+    const reader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
+    const { array } = await LogArray.read(reader, 0, new PageCache(512), 16);
+    expect(() => array.binarySearchSynchronously(500, 0, 1_000)).toThrow('Data could not be loaded synchronously');
   });
 
   it('passes on errors when finding lower bounds', async() => {

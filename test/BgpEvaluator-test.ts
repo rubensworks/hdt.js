@@ -519,16 +519,18 @@ describe('BgpEvaluator', () => {
     const [ s1, s2, s3 ] = [ 1, 2, 3 ].map(i => DF.namedNode(`${EX}s${i}`));
     const [ knows, name ] = [ 'knows', 'name' ].map(local => DF.namedNode(`${EX}${local}`));
     const [ x, y, n, p ] = [ 'x', 'y', 'n', 'p' ].map(variable => DF.variable(variable));
+    let bytes: Uint8Array<ArrayBuffer>;
     let document: HdtDocument;
 
     beforeAll(async() => {
-      document = await HdtDocument.fromBuffer(await collect(serializeHdt([
+      bytes = await collect(serializeHdt([
         DF.quad(s1, knows, s2),
         DF.quad(s1, knows, s3),
         DF.quad(s2, knows, s3),
         DF.quad(s1, name, DF.literal('one')),
         DF.quad(s2, name, DF.literal('two')),
-      ], { issued })));
+      ], { issued }));
+      document = await HdtDocument.fromBuffer(bytes);
     });
 
     it('produces one empty solution for no patterns', async() => {
@@ -562,6 +564,18 @@ describe('BgpEvaluator', () => {
     it('estimates single patterns exactly', async() => {
       await expect(runEstimate(document, [[ x, knows, y ]], [ x, y ])).resolves.toBe(3);
       await expect(runEstimate(document, [[ s1, p, y ]], [ p, y ])).resolves.toBe(3);
+    });
+
+    it('estimates single patterns exactly without an index, by searching them while their data is loaded', async() => {
+      const paged = await HdtDocument.fromBlob(new Blob([ bytes ]), {
+        pageSize: 64,
+        residentSize: 0,
+        index: false,
+        generateIndex: false,
+      });
+      await expect(runEstimate(paged, [[ x, knows, y ]], [ x, y ])).resolves.toBe(3);
+      await expect(runEstimate(paged, [[ x, name, DF.literal('two') ]], [ x ])).resolves.toBe(1);
+      await paged.close();
     });
 
     it('rejects variables that are both predicates and subjects or objects', async() => {

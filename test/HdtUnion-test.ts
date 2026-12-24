@@ -74,6 +74,7 @@ describe('HdtUnion', () => {
       await expect(union.countQuads(subject, predicate, object, G)).resolves.toBe(count.value);
     }
     await expect(union.countQuads(s, p, o, DF.namedNode(`${EX}g`))).resolves.toBe(0);
+    await expect(union.countQuadsCardinality(s, s, o)).resolves.toMatchObject({ type: 'estimate' });
     await expect(union.match(s, p, o, DF.namedNode(`${EX}g`)).toArray()).resolves.toEqual([]);
   });
 
@@ -84,7 +85,14 @@ describe('HdtUnion', () => {
     expect(union.countNodes).toBeUndefined();
     expect(union.matchNodes).toBeUndefined();
     expect(union.features)
-      .toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, bgp: false });
+      .toEqual({
+        quotedTripleFiltering: true,
+        indexNodes: false,
+        indexDistinctTerms: false,
+        unusedVariables: true,
+        offsetLimit: false,
+        bgp: false,
+      });
     expect(union.matchBgp).toBeUndefined();
     expect(union.countBgp).toBeUndefined();
   });
