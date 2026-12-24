@@ -125,16 +125,7 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
-
-Comunica can pass the `OFFSET` and `LIMIT` of a query of a single pattern to documents,
-such as `SELECT * { ?s ?p ?o } OFFSET 1000000 LIMIT 10`, as the `offset` and `limit` options of `matchBindings`.
-Documents then skip to the offset in their indexes instead of producing the skipped bindings,
-except that patterns with only a bound predicate skip per subject,
-and that patterns with a repeated variable, such as `?x <p> ?x`, and documents with deleted triples
-read the skipped triples.
-Bindings with an offset or limit are not ordered.
-
+which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
 ### Counting quads
 
 ```typescript
