@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093835235,
+  "lastUpdate": 1798095058342,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -419,6 +419,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "82f6246179760ac75468baa30bf65a5462ff96fe",
+          "message": "Move the BGP evaluation out of this pull request\n\nThe evaluation of basic graph patterns will be merged later, if at all,\nso this branch now only contains its own changes on master. These only\ndepend on http-promote, which is on master.\n\nThe README of master no longer explains how remote reads are combined,\nso maxRequests is only described with the options of fromUrl, along\nwith the advice for browsers over HTTP/1.1.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:49:35Z",
+          "tree_id": "a603974f766c9ee31bf28a72aefbf66299270a55",
+          "url": "https://github.com/rubensworks/hdt.js/commit/82f6246179760ac75468baa30bf65a5462ff96fe"
+        },
+        "date": 1798095058040,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1233.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1400.3,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 282.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 92.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 142.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.1,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.319,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.133,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 39.549,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 35.257,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.324,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.5,
             "unit": "ms"
           }
         ]
