@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798089030894,
+  "lastUpdate": 1798093694909,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -671,6 +671,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.6,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "b9ded3e6139660b7b928b8a7b1489b6251628346",
+          "message": "Merge master into bgp-evaluation\n\nMaster now has http-promote as a squash commit, of which the tree equals\nthe last commit of http-promote, so this only brings in the two README\nsuggestions that were applied there.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:26:54Z",
+          "tree_id": "19bed3df22f72df14b695b48b57302e874b0250f",
+          "url": "https://github.com/rubensworks/hdt.js/commit/b9ded3e6139660b7b928b8a7b1489b6251628346"
+        },
+        "date": 1798093694627,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1127.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1346.7,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 278.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 83.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 126.6,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.399,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.579,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 38.415,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 34.471,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 16.03,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.7,
             "unit": "ms"
           }
         ]
