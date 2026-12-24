@@ -1,5 +1,4 @@
 import { EndOfWindowError } from '../util/EndOfWindowError';
-import { PinSet } from './PageCache';
 import type { PagedRegion } from './PagedRegion';
 
 /**
@@ -20,14 +19,8 @@ export class WindowReader {
     if (offset >= end) {
       throw new EndOfWindowError();
     }
-    // Pages are pinned, as other loads can evict them before this continues
-    const pins = new PinSet();
-    try {
-      await this.region.ensure(offset, end, pins);
-      return this.region.bytes(offset, end);
-    } finally {
-      pins.release();
-    }
+    await this.region.ensure(offset, end);
+    return this.region.bytes(offset, end);
   }
 
   /**

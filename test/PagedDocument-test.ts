@@ -196,7 +196,7 @@ describe('HdtDocument with bitmaps of many pages', () => {
 
   it('reads ranks files over HTTP, of which the opening ranges are read in parallel', async() => {
     const url = 'http://example.org/data.hdt';
-    const indexed = await fromFile(path, paged);
+    const indexed = await HdtDocument.fromFile(path, paged);
     const files = {
       [url]: new Uint8Array(readFileSync(path)),
       [`${url}.ranks`]: await resident.serializeRanks({ sampleSpan: 1_024 }),

@@ -113,35 +113,6 @@ Repeated variables are bound once, and only match equal terms.
 A graph variable is bound to the default graph.
 Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
-### Evaluating basic graph patterns
-
-Triple patterns can be joined within the document, on term ids,
-so that only the terms of the projected variables are created:
-
-```typescript
-const person = DF.variable('person');
-const name = DF.variable('name');
-for await (const [ personTerm, nameTerm ] of document.queryBgp([
-  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/knows'), DF.namedNode('http://example.org/alice') ],
-  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/name'), name ],
-], [ person, name ])) {
-  console.log(personTerm, nameTerm);
-}
-```
-
-Patterns are ordered by their estimated number of solutions,
-and each next pattern is joined by looking up the bound terms of a batch of solutions at once,
-so that over HTTP, the parts of the file that a batch needs are read together.
-A pattern with a constant predicate and object, of which the subject is bound, can instead be semi-joined:
-its subjects are read once via the index, which over HTTP takes fewer round trips than looking up each subject.
-Over HTTP, the first pattern is scanned while the statistics of the others are read,
-and semi-joins that the plan likely needs are read in the background.
-Solutions contain duplicates, as in SPARQL without `DISTINCT`.
-Variables that occur once and are not projected are counted instead of enumerated.
-A variable can not be both a predicate and a subject or object.
-Projected variables that are not in the patterns are `undefined`.
-The options of the third argument are documented by `IBgpOptions`.
-
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
@@ -155,11 +126,6 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 
 Documents also implement Comunica's extended RDF/JS source interface,
 which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
-Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
-evaluated and estimated by the document, as `queryBgp` does.
-The evaluation of `matchBgp` starts right away, until its first solutions,
-since an engine may wait for the estimate of `countBgp` before reading them.
-
 ### Counting quads
 
 ```typescript
@@ -224,25 +190,6 @@ Note that this rank directory is not part of the standard HDT format, and is onl
 Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 `fromFile` only reads them if a bitmap is paged.
-
-Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cost as much as reading `readCost` bytes
-(256 KiB by default, which is about 20 ms at 100 Mbit/s):
-- A part of the file that was read in pages for as much as it would cost to read the rest of it,
-  such as a bitmap, an array, or the text of a dictionary section, is read completely in one request,
-  if it is at most 64 MiB and takes at most half of the cache.
-  Reading a part in pages then costs at most about twice as much as reading it completely upfront would have.
-  Larger parts are mostly read at random, so reading them completely would read much more than queries need.
-  Bitmaps of which all pages are loaded are used as if they were loaded completely, which is faster.
-- While a subject or object is located, the data that its search needs next is read along with it,
-  if that costs less than another round trip.
-
-`readCost: 0` disables both.
-
-At most `maxRequests` requests (64 by default) are made at once to each file,
-so that queries that need thousands of pages do not open as many connections, which servers may refuse.
-Further reads wait, and waiting reads that are less than `readCost / maxRequests` bytes apart are joined into one request.
-Browsers make at most 6 requests at once to servers over HTTP/1.1, and queue the others without joining them,
-so `maxRequests: 6` is faster there.
 
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
 The first time a document is opened over HTTP, its bitmaps are still read,
@@ -368,8 +315,8 @@ and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on d
 
 `fromUrl` additionally accepts a custom `fetch` function, `headers`,
 `readCost` (default 256 KiB), the cost of a request as a number of bytes,
-and `maxRequests` (default 64), the maximum number of concurrent requests to each file,
-as described under [Large files](#large-files).
+and `maxRequests` (default 64), the maximum number of concurrent requests to each file.
+Browsers over HTTP/1.1 are faster with `maxRequests: 6`.
 
 ### Custom sources
 
