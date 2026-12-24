@@ -225,18 +225,6 @@ Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 `fromFile` only reads them if a bitmap is paged.
 
-Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cost as much as reading `readCost` bytes
-(256 KiB by default, which is about 20 ms at 100 Mbit/s):
-- A part of the file that was read in pages for as much as it would cost to read the rest of it,
-  such as a bitmap, an array, or the text of a dictionary section, is read completely in one request,
-  if it takes at most half of the cache.
-  Reading a part in pages then costs at most about twice as much as reading it completely upfront would have.
-  Bitmaps of which all pages are loaded are used as if they were loaded completely, which is faster.
-- While a subject or object is located, the data that its search needs next is read along with it,
-  if that costs less than another round trip.
-
-`readCost: 0` disables both.
-
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
 The first time a document is opened over HTTP, its bitmaps are still read,
 after which its rank directories can be written to local files.
@@ -360,7 +348,7 @@ All methods to open HDT files accept the following options:
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function, `headers`,
-and `readCost` (default 256 KiB), the cost of a request as a number of bytes, as described under [Large files](#large-files).
+and `readCost` (default 256 KiB), the cost of a request as a number of bytes.
 
 ### Custom sources
 
