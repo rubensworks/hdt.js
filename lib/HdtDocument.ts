@@ -18,6 +18,7 @@ import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { PrefetchingByteSource, RecordingByteSource } from './io/PrefetchingByteSource';
 import { WindowReader } from './io/WindowReader';
+import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
@@ -56,12 +57,15 @@ import {
   noSteps,
   runItemStepsSynchronously,
   runSteps,
+  loaded,
   runStepsSynchronously,
   valueSteps,
 } from './util/Steps';
 
 const HDT_CONTAINER_PREFIX = '<http://purl.org/HDT/hdt#HDTv1';
 const TERM_CACHE_SIZE = 16_384;
+// The number of recently looked up terms per role that are recognized by reference, which is faster than by string
+const RECENT_TERMS = 8;
 // Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
 // Default cache size of local files, which are often queried repeatedly, so that their pages are not read again
@@ -190,8 +194,46 @@ export interface IMatchOptions {
 }
 
 /**
- * An HDT document that can be searched by triple patterns.
+ * Options for matching bindings.
  */
+export interface IMatchBindingsOptions {
+  /**
+   * Variables of which the values are not needed, such as variables that occur once in a query and are not projected,
+   * which are matched as wildcards without binding them, so that their terms are not decoded.
+   */
+  unusedVariables?: RDF.Variable[];
+  /**
+   * Number of matching bindings to skip, such as for the OFFSET of a query of a single pattern.
+   * Bindings with an offset or limit are not ordered.
+   */
+  offset?: number;
+  /**
+   * Maximum number of bindings to produce, such as for the LIMIT of a query of a single pattern.
+   */
+  limit?: number;
+}
+
+/**
+ * If the given options skip or limit bindings.
+ */
+function sliced(options: IMatchBindingsOptions | undefined): boolean {
+  return options?.offset !== undefined || options?.limit !== undefined;
+}
+
+/**
+ * The variables of the subject, predicate, and object of a pattern that are bound,
+ * which are all except unused ones that occur once, since the occurrences of a variable are compared.
+ */
+function boundVariables(
+  terms: (RDF.Term | null | undefined)[],
+  unused: RDF.Variable[] | undefined,
+): (RDF.Variable | undefined)[] {
+  return terms.map(term => term?.termType === 'Variable' && !(unused?.some(variable => variable.equals(term)) &&
+    terms.filter(other => other?.equals(term)).length === 1) ?
+    term :
+    undefined);
+}
+
 /**
  * The parts of a document that its views with deletions share.
  */
@@ -219,7 +261,10 @@ interface IHdtDocumentArgs {
   orderedBindings: boolean;
 }
 
-export class HdtDocument {
+/**
+ * An HDT document that can be searched by triple patterns.
+ */
+export class HdtDocument implements IRdfJsSourceExtended {
   public readonly source: IByteSource;
   public readonly header: string;
   public readonly dictionary: FourSectionDictionary;
@@ -238,6 +283,10 @@ export class HdtDocument {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    indexDistinctSubjectCounts: boolean;
+    indexDistinctObjectCounts: boolean;
+    unusedVariables: boolean;
+    offsetLimit: boolean;
   };
 
   /**
@@ -256,6 +305,7 @@ export class HdtDocument {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ) => RDF.Bindings[];
 
   /**
@@ -293,6 +343,12 @@ export class HdtDocument {
   private sourceIndex: { index: TriplesIndex | undefined } | undefined;
 
   private readonly predicateTerms: RDF.Term[];
+  /**
+   * Recently looked up IRIs per role and their ids, as joins look up the same term objects repeatedly.
+   */
+  private readonly recentTerms: (RDF.Term | undefined)[][] = [[], [], []];
+  private readonly recentIds: number[][][] = [[], [], []];
+  private readonly recentNext = [ 0, 0, 0 ];
   private readonly subjectTermKeys: Float64Array;
   private readonly subjectTerms: RDF.Term[];
   private readonly objectTermKeys: Float64Array;
@@ -339,15 +395,26 @@ export class HdtDocument {
     this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
+    const indexedCounts = this.synchronous && !this.deletions &&
+      (this.generateIndex || Boolean(base?.sourceIndex?.index));
     this.features = {
       quotedTripleFiltering: true,
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
+      // Distinct subjects and objects of a predicate are counted from the index, which deletions would make inexact.
+      // Objects are counted for all predicates at once, in one pass over the index.
+      indexDistinctSubjectCounts: indexedCounts,
+      indexDistinctObjectCounts: indexedCounts,
+      unusedVariables: true,
+      offsetLimit: true,
     };
     if (this.synchronous) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph) =>
-        runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
+        (sliced(options) ?
+          undefined :
+          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables)) ??
+        runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
@@ -469,6 +536,8 @@ export class HdtDocument {
       // Read an index upfront, so that all searches can be done synchronously.
       // If none exists, it is generated synchronously when needed.
       document.sourceIndex = { index: await document.readIndex() };
+      document.features.indexDistinctSubjectCounts ||= Boolean(document.sourceIndex.index);
+      document.features.indexDistinctObjectCounts ||= Boolean(document.sourceIndex.index);
       document.hasBlankNodes = document.containsBlankNodes();
     }
     if (options.eagerIndex) {
@@ -916,6 +985,79 @@ export class HdtDocument {
   }
 
   /**
+   * Synchronously search bindings like `bindingsSteps`, without steps,
+   * if the ids of all terms are known without looking them up, as in most lookups of joins.
+   * @return The bindings, or undefined if a term must be looked up.
+   */
+  protected knownBindings(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term | undefined,
+    unused: RDF.Variable[] | undefined,
+  ): RDF.Bindings[] | undefined {
+    const subjects = this.knownIds(subject, TripleComponentRole.subject);
+    const predicates = this.knownIds(predicate, TripleComponentRole.predicate);
+    const objects = this.knownIds(object, TripleComponentRole.object);
+    if (subjects === null || predicates === null || objects === null) {
+      return undefined;
+    }
+    if (!matchesDefaultGraph(graph) ||
+      (graph?.termType === 'Variable' && (subject.equals(graph) || predicate.equals(graph) || object.equals(graph)))) {
+      // The default graph is not a subject, predicate, or object
+      return [];
+    }
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
+    // Lookups of a subject and predicate, the most common ones, are searched without steps where possible
+    if (subjects?.length === 1 && predicates?.length === 1 && objects?.length !== 0 &&
+      this.synchronous && !this.deletions && !this.triples.paged) {
+      const batch = this.searcher.searchSubjectPredicateSynchronously(subjects[0], predicates[0], objects?.[0] ?? 0);
+      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable);
+    }
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const bindings: RDF.Bindings[] = [];
+    for (const [ s, p, o ] of HdtDocument.idPatterns(subjects, predicates, objects)) {
+      for (const step of this.searcher.searchSteps(s, p, o, options)) {
+        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable)) {
+          bindings.push(item);
+        }
+      }
+    }
+    return bindings;
+  }
+
+  /**
+   * Convert a batch of triple ids into bindings like `materializeBindingsSteps`, of data that is loaded synchronously.
+   */
+  protected materializeBindings(
+    batch: ITripleIdBatch,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+  ): RDF.Bindings[] {
+    if (variables[0]?.equals(variables[2])) {
+      batch = this.filterEqualSubjectObject(batch);
+    }
+    const { length } = batch;
+    const ids = [ batch.subjects, batch.predicates, batch.objects ];
+    const pins = new PinSet();
+    try {
+      const terms: RDF.Term[][] = [];
+      for (let position = 0; position < 3; position++) {
+        // Terms of non-variables are not needed
+        terms.push(variables[position] ?
+          runStepsSynchronously(this.resolveTerms(ids[position], length, position, pins)) :
+            []);
+      }
+      return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
    * Match bindings as steps, which also binds a graph variable to the default graph.
    * Undefined and null terms are wildcards that are not bound.
    */
@@ -925,15 +1067,14 @@ export class HdtDocument {
     predicate: RDF.Term | null | undefined,
     object: RDF.Term | null | undefined,
     graph: RDF.Term | null | undefined,
-    options: IMatchOptions = {},
+    options: IMatchBindingsOptions = {},
   ): ItemSteps<RDF.Bindings> {
     if (!matchesDefaultGraph(graph) ||
       (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term?.equals(graph)))) {
       // The default graph is not a subject, predicate, or object
       return noSteps();
     }
-    const variables = [ subject, predicate, object ]
-      .map(term => term?.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], options.unusedVariables);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
     return this.searchItemsSteps(
       subject,
@@ -1398,10 +1539,12 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions = {},
+    options: IMatchBindingsOptions = {},
   ): AsyncIterator<RDF.Bindings> {
-    if (subject && predicate && object && graph && options.offset === undefined && options.limit === undefined) {
-      const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph);
+    // Offsets and limits are applied in the order of the index, which can skip over triples without reading them
+    if (subject && predicate && object && graph && !sliced(options)) {
+      const ordered = this
+        .orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, options.unusedVariables);
       if (ordered) {
         return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
       }
@@ -1418,7 +1561,7 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions = {},
+    options: IMatchBindingsOptions = {},
   ): AsyncGenerator<RDF.Bindings[]> {
     return HdtDocument.batches(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }
@@ -1433,14 +1576,17 @@ export class HdtDocument {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): IOrderedBindingsSteps | undefined {
-    switch (this.bindingsOrder(subject, predicate, object, graph)) {
+    switch (this.bindingsOrder(subject, predicate, object, graph, unused)) {
       case 'subject': {
-        const search = this.subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph);
+        const search = this
+          .subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph, unused);
         return { steps: search.steps(), order: 'subject', search };
       }
       case 'predicate': {
-        const steps = this.predicateOrderedSteps(bindingsFactory, subject, <RDF.Variable> predicate, object, graph);
+        const steps = this
+          .predicateOrderedSteps(bindingsFactory, subject, <RDF.Variable> predicate, object, graph, unused);
         return { steps: termOrderSteps(steps), order: 'predicate' };
       }
       default:
@@ -1456,16 +1602,18 @@ export class HdtDocument {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): 'subject' | 'predicate' | undefined {
     if (this.orderedBindings && matchesDefaultGraph(graph) &&
       !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
+      // Bindings are not ordered on a variable that is not bound
+      const [ boundSubject, boundPredicate ] = boundVariables([ subject, predicate, object ], unused);
       // The object index orders the triples of an object on predicate first
-      if (subject.termType === 'Variable' &&
-        !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
+      if (boundSubject && !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
         return 'subject';
       }
       // Literals may have multiple ids, of which the triples are produced one after the other
-      if (predicate.termType === 'Variable' && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
+      if (boundPredicate && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
         object.termType !== 'Literal') {
         return 'predicate';
       }
@@ -1482,8 +1630,9 @@ export class HdtDocument {
     predicate: RDF.Variable,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): KeyedSteps {
-    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const pins = new PinSet();
@@ -1524,8 +1673,9 @@ export class HdtDocument {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): SubjectOrderedSearch {
-    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     return new SubjectOrderedSearch(
@@ -1844,6 +1994,13 @@ export class HdtDocument {
     object: RDF.Term | null | undefined,
     pins: PinSet,
   ): Steps<[number, number, number][]> {
+    // Joins look up the same IRIs many times, which is faster without starting steps
+    const knownSubjects = this.knownIds(subject, TripleComponentRole.subject);
+    const knownPredicates = this.knownIds(predicate, TripleComponentRole.predicate);
+    const knownObjects = this.knownIds(object, TripleComponentRole.object);
+    if (knownSubjects !== null && knownPredicates !== null && knownObjects !== null) {
+      return HdtDocument.idPatterns(knownSubjects, knownPredicates, knownObjects);
+    }
     // Terms are looked up together, so that their data is loaded in parallel,
     // together with the index if the pattern needs it
     const unbound = (term: RDF.Term | null | undefined): boolean => !term || term.termType === 'Variable';
@@ -1858,9 +2015,49 @@ export class HdtDocument {
       })(this));
     }
     const ids = yield* allSteps(steps);
-    const subjects = ids[0] ?? [ 0 ];
-    const predicates = ids[1] ?? [ 0 ];
-    const objects = ids[2] ?? [ 0 ];
+    return HdtDocument.idPatterns(ids[0], ids[1], ids[2]);
+  }
+
+  /**
+   * The ids of a term that are known without looking it up:
+   * undefined for a wildcard, the ids of an IRI that the dictionary cached, or null if it must be looked up.
+   */
+  protected knownIds(term: RDF.Term | null | undefined, role: TripleComponentRole): number[] | undefined | null {
+    if (!term || term.termType === 'Variable' || term.termType === 'DefaultGraph') {
+      return undefined;
+    }
+    if (term.termType !== 'NamedNode') {
+      return null;
+    }
+    const recentTerms = this.recentTerms[role];
+    for (let i = 0; i < RECENT_TERMS; i++) {
+      if (recentTerms[i] === term) {
+        return this.recentIds[role][i];
+      }
+    }
+    const id = this.dictionary.cachedId(term.value, role);
+    if (id === undefined) {
+      return null;
+    }
+    const ids = id > 0 ? [ id ] : [];
+    const slot = this.recentNext[role];
+    recentTerms[slot] = term;
+    this.recentIds[role][slot] = ids;
+    this.recentNext[role] = (slot + 1) % RECENT_TERMS;
+    return ids;
+  }
+
+  /**
+   * The patterns of ids of all combinations of the given ids, where undefined is a wildcard.
+   */
+  protected static idPatterns(
+    subjectIds: number[] | undefined,
+    predicateIds: number[] | undefined,
+    objectIds: number[] | undefined,
+  ): [number, number, number][] {
+    const subjects = subjectIds ?? [ 0 ];
+    const predicates = predicateIds ?? [ 0 ];
+    const objects = objectIds ?? [ 0 ];
     const patterns: [number, number, number][] = [];
     for (const s of subjects) {
       for (const p of predicates) {
@@ -1877,10 +2074,13 @@ export class HdtDocument {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
   ): boolean {
-    const variables = [ subject, predicate, object ]
-      .filter(term => term?.termType === 'Variable')
-      .map(term => term.value);
-    return new Set(variables).size < variables.length;
+    // Without allocating, as this is checked for every lookup
+    return HdtDocument.sameVariable(subject, predicate) || HdtDocument.sameVariable(subject, object) ||
+      HdtDocument.sameVariable(predicate, object);
+  }
+
+  protected static sameVariable(a: RDF.Term | null | undefined, b: RDF.Term | null | undefined): boolean {
+    return a?.termType === 'Variable' && b?.termType === 'Variable' && a.value === b.value;
   }
 
   protected static matchesRepeatedVariables(

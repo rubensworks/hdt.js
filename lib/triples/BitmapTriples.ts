@@ -15,9 +15,13 @@ export const TRIPLES_BITMAP = '<http://purl.org/HDT/hdt#triplesBitmap>';
  * and objects per subject-predicate pair in sequence Z (lists delimited by bitmap Z).
  */
 export class BitmapTriples {
+  // 1 marks the last predicate of each subject in arrayY
   public bitmapY: IBitmap;
+  // 1 marks the last object of each subject-predicate pair in arrayZ
   public bitmapZ: IBitmap;
+  // Predicate ids, grouped by subject
   public readonly arrayY: LogArray;
+  // Object ids, grouped by subject-predicate pair, in the order of arrayY
   public readonly arrayZ: LogArray;
   /**
    * If a bitmap is loaded in pages, of which the data must be loaded via `ensure` methods before it is used.

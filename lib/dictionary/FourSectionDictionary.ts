@@ -190,6 +190,14 @@ export class FourSectionDictionary {
   }
 
   /**
+   * The id of the given string if it was looked up recently, without looking it up.
+   * @return The id, 0 if it was not found, or undefined if it was not looked up recently.
+   */
+  public cachedId(value: string, role: TripleComponentRole): number | undefined {
+    return this.idCaches[role].get(value);
+  }
+
+  /**
    * Find the id of the given string as steps, which only yield if data must be loaded.
    * @return The id, or 0 if not found.
    */

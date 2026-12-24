@@ -10,6 +10,7 @@ import { Worker } from 'node:worker_threads';
 
 /* eslint-enable import/no-nodejs-modules */
 import type * as RDF from '@rdfjs/types';
+import { BigMap, BigSet } from 'big-collections';
 import { TermConverter } from '../dictionary/TermConverter';
 import type { IHdtDocumentOptions } from '../HdtDocument';
 import { HdtDocument } from '../HdtDocument';
@@ -506,7 +507,7 @@ export class HdtDataset {
     const { segments } = this.manifest;
     const documents = segments.map(segment => this.documents.get(segment.file)!);
     const existing = segments.map(segment => this.deletions.get(segment.file)!.deletions);
-    const deleted = segments.map(() => new Set<number>());
+    const deleted = segments.map(() => new BigSet<number>());
     const isLive = (input: number, position: number): boolean =>
       !existing[input]?.has(position) && !deleted[input].has(position);
 
@@ -521,7 +522,7 @@ export class HdtDataset {
     }
 
     // Quads that are deleted and inserted again are inserted into the new segment
-    const inserted = new Map<string, RDF.Quad>();
+    const inserted = new BigMap<string, RDF.Quad>();
     for (const quad of insertedQuads) {
       const key = [ quad.subject, quad.predicate, quad.object ].map(term => TermConverter.termToString(term)).join(' ');
       if (!inserted.has(key) && !await HdtDataset.isLiveIn(documents, quad, isLive)) {
