@@ -1,8 +1,10 @@
+import { BigMap } from 'big-collections';
 import { sortUtf8 } from './compareUtf8';
 
 const SUBJECT = 1;
 const OBJECT = 2;
-// Strings are spread over multiple maps, since a map can hold at most 2^24 entries
+// Strings are spread over maps by length, so that fewer maps exceed the 2^24 entries of a native map,
+// beyond which a BigMap searches multiple native maps
 const SHARDS = 16;
 // Estimated number of bytes per string besides its characters, while collecting and sorting
 const BYTES_PER_STRING = 128;
@@ -37,7 +39,7 @@ export class DictionaryBuilder {
    * An estimate of the number of bytes of memory that building the dictionary needs.
    */
   public estimatedBytes = 0;
-  private readonly nodeIds = Array.from({ length: SHARDS }, () => new Map<string, number>());
+  private readonly nodeIds = Array.from({ length: SHARDS }, () => new BigMap<string, number>());
   private readonly nodes: string[] = [];
   private roles = new Uint8Array(1_024);
   private readonly predicateIds = new Map<string, number>();
