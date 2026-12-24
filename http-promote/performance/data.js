@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798084924081,
+  "lastUpdate": 1798088921919,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -419,6 +419,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.6,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "de14017cbfdf993caab6b2b526c6b6f5fbca46d9",
+          "message": "Merge http-reads into http-promote\n\nThe README conflict was in the paragraphs that review removed from\nhttp-reads. This keeps the sentence of this branch on when the files are\nread, and removes the rest like http-reads does, including the bullet on\nreading bitmaps in pages over HTTP, which docs/ranks.md also describes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:07:10Z",
+          "tree_id": "658ad873f113c629202f2ee0dd7919f13d6d9de9",
+          "url": "https://github.com/rubensworks/hdt.js/commit/de14017cbfdf993caab6b2b526c6b6f5fbca46d9"
+        },
+        "date": 1798088921732,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1598.5,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1831.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 384.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 111.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 168.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.249,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.384,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 50.528,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 46.805,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 22.159,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.9,
             "unit": "ms"
           }
         ]
