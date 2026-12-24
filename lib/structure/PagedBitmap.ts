@@ -62,6 +62,24 @@ export class PagedBitmap implements IBitmap {
   }
 
   /**
+   * A fully loaded copy of this bitmap, if all its pages are loaded, which is faster to use.
+   */
+  public residentIfLoaded(): Bitmap | undefined {
+    const { region } = this;
+    if (!region.complete) {
+      return undefined;
+    }
+    // Padded like pages, so that words can be read beyond the data
+    const words = new Uint32Array(Math.ceil(region.length / 8) * 2 + 2);
+    const bytes = new Uint8Array(words.buffer);
+    for (const [ i, page ] of region.pages.entries()) {
+      const start = i * region.pageSize;
+      bytes.set(page!.bytes.subarray(0, Math.min(region.pageSize, region.length - start)), start);
+    }
+    return Bitmap.create(this.bits, words, this.location);
+  }
+
+  /**
    * Compute the rank directory of bitmap data by reading it once.
    * @param source The byte source.
    * @param start Offset of the data.
@@ -217,6 +235,47 @@ export class PagedBitmap implements IBitmap {
     }
     const start = this.superblockOf(k) * SUPER_BYTES;
     return this.region.ensure(start, Math.min(this.region.length, start + SUPER_BYTES), pins);
+  }
+
+  /**
+   * Bounds of the position of the k-th one, which are known without loading data.
+   * @return Start (inclusive) and end (exclusive) positions.
+   */
+  public selectBounds(k: number): [number, number] {
+    if (k < 1) {
+      return [ -1, 0 ];
+    }
+    if (k > this.ones) {
+      return [ this.bits, this.bits + 1 ];
+    }
+    const start = this.superblockOf(k) * WORDS_PER_SUPER * 32;
+    return [ start, Math.min(this.bits, start + (WORDS_PER_SUPER * 32)) ];
+  }
+
+  /**
+   * The number of bytes that `ensureSelectRange` loads at most.
+   */
+  public selectRangeBytes(fromK: number, toK: number): number {
+    const first = this.superblockOf(Math.max(1, Math.min(this.ones, fromK)));
+    const last = this.superblockOf(Math.max(1, Math.min(this.ones, toK)));
+    return (last - first + 1) * SUPER_BYTES;
+  }
+
+  /**
+   * Make sure that the k-th ones for all k in the given range can be selected.
+   * @param fromK First k (inclusive).
+   * @param toK Last k (inclusive).
+   * @param pins Optional pin set.
+   */
+  public ensureSelectRange(fromK: number, toK: number, pins?: PinSet): Promise<void> | undefined {
+    const from = Math.max(1, fromK);
+    const to = Math.min(this.ones, toK);
+    if (to < from) {
+      return undefined;
+    }
+    const start = this.superblockOf(from) * SUPER_BYTES;
+    const end = Math.min(this.region.length, (this.superblockOf(to) + 1) * SUPER_BYTES);
+    return this.region.ensure(start, end, pins);
   }
 
   public ensureNextOne(position: number, pins?: PinSet): Promise<void> | undefined {
@@ -403,15 +462,19 @@ export async function readBitmap(
   options: IReadBitmapOptions,
 ): Promise<{ bitmap: Promise<IBitmap>; byteLength: number }> {
   const header = await reader.parse(offset, parseBitmapHeader, 64);
-  if (header.dataLength <= options.residentSize) {
+  const source = reader.region.source;
+  // Over sources with a read cost, bitmaps with a rank directory are read in pages, which makes opening faster.
+  // Pages of a bitmap that is used much are read completely at once.
+  // An invalid ranks file only fails opening if the directory is needed to scan the bitmap
+  const directory = source.readCost ? await options.directory?.().catch((): undefined => void 0) : undefined;
+  if (header.dataLength <= options.residentSize && !directory?.has(offset)) {
     return Bitmap.read(reader, offset, options.residentCache);
   }
-  const source = reader.region.source;
   const location = { offset, dataOffset: offset + header.headerLength, dataLength: header.dataLength };
   const bitmap = (async() => {
     const pageSize = Math.max(SUPER_BYTES, options.pageSize - (options.pageSize % SUPER_BYTES));
     const region = new PagedRegion(source, options.cache, location.dataOffset, header.dataLength, pageSize);
-    const entry = (await options.directory?.())?.get(offset);
+    const entry = (directory ?? await options.directory?.())?.get(offset);
     let superRanks: Float64Array | undefined;
     // A directory of another file, such as an older version, is ignored
     if (entry?.bits === header.bits && entry.crc === await readCrc(source, location)) {

@@ -3,6 +3,7 @@ import { PinSet } from '../io/PageCache';
 import { PAGE_OVERLAP, PagedRegion } from '../io/PagedRegion';
 import type { WindowReader } from '../io/WindowReader';
 import { LogArray, parseLogArrayHeader } from '../structure/LogArray';
+import type { IDictionarySamples } from '../structure/RankDirectory';
 import { crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
@@ -60,6 +61,19 @@ function allocateBytes(length: number): Uint8Array {
 }
 
 /**
+ * Compare two byte strings, of which a prefix is smaller.
+ */
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i] !== b[i]) {
+      return a[i] - b[i];
+    }
+  }
+  return a.length - b.length;
+}
+
+/**
  * Compare a null-terminated string at the given position with a key, bytewise.
  * @return Negative, zero, or positive.
  */
@@ -106,6 +120,8 @@ export class PfcSection {
   private cursorData: Uint8Array = this.scratch;
   private sampleBytes: Uint8Array | undefined;
   private sampleOffsets: Float64Array | undefined;
+  // Sampled keys from a ranks file, which bound remote lookups to the blocks between two samples
+  private remoteSamples: IDictionarySamples | undefined;
 
   public constructor(header: IPfcHeader, blocks: LogArray, text: PagedRegion) {
     this.numStrings = header.numStrings;
@@ -200,6 +216,86 @@ export class PfcSection {
    */
   public blockOf(id: number): number {
     return Math.floor((id - 1) / this.blockSize);
+  }
+
+  /**
+   * Use sampled keys of this section, if they match it, so that a lookup that must wait for data
+   * only reads the blocks between two samples.
+   * @return If the samples are used.
+   */
+  public useSamples(samples: IDictionarySamples): boolean {
+    if (samples.textOffset !== this.text.start || samples.numStrings !== this.numStrings ||
+      samples.textLength !== this.text.length || samples.blocksPerSample < 1 ||
+      samples.separators.length !== Math.max(0, Math.ceil(this.numBlocks / samples.blocksPerSample) - 1)) {
+      return false;
+    }
+    this.remoteSamples = samples;
+    return true;
+  }
+
+  /**
+   * Compute sampled keys of this section, of which samples span about the given number of text bytes.
+   */
+  public async computeSamples(spanBytes: number): Promise<IDictionarySamples> {
+    const blocksPerSample = Math.max(1, Math.round(spanBytes / Math.max(1, this.text.length / this.numBlocks)));
+    const separators: Uint8Array[] = [];
+    const encoder = new TextEncoder();
+    for (let block = blocksPerSample; block < this.numBlocks; block += blocksPerSample) {
+      await this.ensureBlocks([ block - 1, block ]);
+      const previous = encoder.encode(this.extract(block * this.blockSize));
+      const first = encoder.encode(this.extract((block * this.blockSize) + 1));
+      // The shortest prefix that is larger than the previous string
+      let length = 0;
+      while (length < previous.length && first[length] === previous[length]) {
+        length++;
+      }
+      separators.push(first.slice(0, length + 1));
+    }
+    const { numStrings, text } = this;
+    return { textOffset: text.start, numStrings, textLength: text.length, blocksPerSample, separators };
+  }
+
+  /**
+   * The range of blocks that the candidate block of a key is in according to the samples, loading them.
+   * The block before the first block of the sample is included, since a key that is not in the section
+   * can be between it and the first string of the sample.
+   * @return The first and last block, or undefined if the samples do not match the data.
+   */
+  protected* sampledRangeSteps(key: Uint8Array, pins: PinSet): Steps<[number, number] | undefined> {
+    const { blocksPerSample, separators } = this.remoteSamples!;
+    let low = 0;
+    let high = separators.length;
+    // Number of separators that are not larger than the key
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (compareBytes(separators[mid], key) <= 0) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    const sample = low;
+    const first = Math.max(0, (sample * blocksPerSample) - 1);
+    const last = Math.min(this.numBlocks - 1, ((sample + 1) * blocksPerSample) - 1);
+    const loadingBlocks = this.blocks.ensure(first, last + 2, pins);
+    if (loadingBlocks) {
+      yield loadingBlocks;
+    }
+    const loadingText = this.text.ensure(this.blocks.get(first), this.blocks.get(last + 1), pins);
+    if (loadingText) {
+      yield loadingText;
+    }
+    if (sample > 0) {
+      // The separator must be a prefix of the first string of the sample
+      const separator = separators[sample - 1];
+      const start = this.blocks.get(sample * blocksPerSample);
+      const data = this.text.bytes(start, start + separator.length);
+      if (separator.some((byte, i) => data[i] !== byte)) {
+        this.remoteSamples = undefined;
+        return undefined;
+      }
+    }
+    return [ first, last ];
   }
 
   /**
@@ -347,6 +443,12 @@ export class PfcSection {
     }
     let low = 0;
     let high = this.numBlocks - 1;
+    if (this.remoteSamples) {
+      const range = yield* this.sampledRangeSteps(key, pins);
+      if (range) {
+        [ low, high ] = range;
+      }
+    }
     let candidate = -1;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);

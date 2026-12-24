@@ -50,6 +50,26 @@ describe('TriplesSearcher', () => {
     await expect(document.searcher.count(first[0], first[1], 100_000)).resolves.toEqual({ count: 0, exact: true });
   });
 
+  it('looks up subjects and predicates synchronously like searches', async() => {
+    const { numSubjects } = document.triples;
+    const all = await collect(document.searcher, 0, 0, 0);
+    const patterns = new Set<string>([ `${numSubjects + 1} 1 0`, `1 100000 0` ]);
+    for (let i = 0; i < all.length; i += 3) {
+      patterns.add(`${all[i]} ${all[i + 1]} 0`);
+      patterns.add(`${all[i]} ${all[i + 1]} ${all[i + 2]}`);
+      patterns.add(`${all[i]} ${all[i + 1]} 100000`);
+    }
+    for (const pattern of patterns) {
+      const [ s, p, o ] = pattern.split(' ').map(Number);
+      const batch = document.searcher.searchSubjectPredicateSynchronously(s, p, o);
+      const found: number[] = [];
+      for (let i = 0; i < batch.length; i++) {
+        found.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
+      }
+      await expect(collect(document.searcher, s, p, o)).resolves.toEqual(found);
+    }
+  });
+
   it('produces nothing for offsets beyond the results', async() => {
     await expect(collect(document.searcher, 0, 0, 1, { offset: 1_000_000 })).resolves.toEqual([]);
     await expect(collect(document.searcher, 0, 1, 0, { offset: 1_000_000 })).resolves.toEqual([]);

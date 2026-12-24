@@ -1,11 +1,11 @@
 import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
+import { BigSet } from 'big-collections';
 import { TripleComponentRole } from './dictionary/FourSectionDictionary';
 import { matchesDefaultGraph } from './dictionary/TermConverter';
 import type { HdtDocument } from './HdtDocument';
 import { PinSet } from './io/PageCache';
 import { StepsIterator } from './StepsIterator';
-import { LargeSet } from './util/LargeSet';
 import type { ItemSteps } from './util/Steps';
 import { noSteps, runStepsSynchronously } from './util/Steps';
 
@@ -101,6 +101,17 @@ export class DistinctTerms {
           return triples.numTriples;
       }
     }
+    if (query.patterns.length === 1 && pattern[0] === 0 && pattern[1] > 0 && pattern[2] === 0 &&
+      positions.includes(0) !== positions.includes(2) && !this.document.deletions) {
+      // Distinct subjects or objects of a predicate are counted from the index
+      const { searcher } = this.document;
+      const count = runStepsSynchronously(positions.includes(0) ?
+        searcher.countPredicateSubjectsSteps(pattern[1]) :
+        searcher.countPredicateObjectsSteps(pattern[1]));
+      if (count !== undefined) {
+        return count;
+      }
+    }
     let count = 0;
     for (const step of this.distinctIdSteps(query)) {
       count += (<number[][]> step).length;
@@ -124,7 +135,7 @@ export class DistinctTerms {
     const bitmap = !distinct && positions.length === 1 ?
       new Uint32Array(Math.ceil(sizes[positions[0]] / 32)) :
       undefined;
-    const seen = new LargeSet<number | string>();
+    const seen = new BigSet<number | string>();
     for (const [ s, p, o ] of query.patterns) {
       for (const step of this.document.searcher.searchSteps(s, p, o, {
         offset: 0,
@@ -181,7 +192,7 @@ export class DistinctTerms {
     }
     // Equal literals can have different ids, so tuples with those are deduplicated
     const objectIndex = idPositions.indexOf(2);
-    const seenTwins = new LargeSet<string>();
+    const seenTwins = new BigSet<string>();
     for (const step of this.distinctIdSteps(query)) {
       const tuples = <number[][]> step;
       const pins = new PinSet();

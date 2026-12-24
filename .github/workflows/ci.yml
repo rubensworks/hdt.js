@@ -270,9 +270,10 @@ jobs:
           output-file-path: bundle-sizes.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
-          # Bundle sizes are deterministic, so any increase above this threshold is real
-          alert-threshold: '102%'
-          comment-on-alert: true
+          # Pull requests already report their bundle sizes, so pushes only alert on jumps larger than any so far (6.7%)
+          alert-threshold: '110%'
+          # Only pushes to the default branch, since other branches would be compared with their own older results
+          comment-on-alert: ${{ github.ref_name == github.event.repository.default_branch }}
           alert-comment-cc-users: '@rubensworks'
           summary-always: true
           gh-repository: github.com/${{ github.repository }}
@@ -290,7 +291,8 @@ jobs:
           auto-push: true
           # Consecutive runs on shared CI machines differed up to 2.3x, so only regressions beyond 3x are alerted
           alert-threshold: '300%'
-          comment-on-alert: true
+          # Only pushes to the default branch, since other branches would be compared with their own older results
+          comment-on-alert: ${{ github.ref_name == github.event.repository.default_branch }}
           alert-comment-cc-users: '@rubensworks'
           summary-always: true
           gh-repository: github.com/${{ github.repository }}

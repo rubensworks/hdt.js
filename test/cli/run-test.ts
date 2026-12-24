@@ -33,6 +33,7 @@ describe('run', () => {
     const expected = expect.stringMatching(new RegExp(`^Usage: hdt-js ${name} .*\n {2}-h, --help {2,}Show this help\n$`, 'su'));
     await expect(runCli([ ...name.split(' '), '--help' ])).resolves.toMatchObject({ code: 0, stdout: expected });
     await expect(runCli([ 'help', ...name.split(' ') ])).resolves.toMatchObject({ code: 0, stdout: expected });
+    await expect(runCli(name.split(' '))).resolves.toMatchObject({ code: 2, stdout: '', stderr: expected });
   });
 
   it('rejects unknown commands', async() => {
@@ -41,6 +42,11 @@ describe('run', () => {
       stderr: 'hdt-js: Unknown command unknown\nRun hdt-js --help for help.\n',
     });
     await expect(runCli([ 'dataset' ])).resolves.toMatchObject({
+      code: 2,
+      stdout: '',
+      stderr: expect.stringMatching(/^Usage: hdt-js <command> \[options\]\n/u),
+    });
+    await expect(runCli([ 'help', 'dataset' ])).resolves.toMatchObject({
       code: 2,
       stderr: expect.stringContaining('Expected a dataset command'),
     });

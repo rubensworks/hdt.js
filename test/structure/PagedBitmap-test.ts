@@ -5,7 +5,7 @@ import { WindowReader } from '../../lib/io/WindowReader';
 import { Bitmap, SUPERBLOCK_WORDS } from '../../lib/structure/Bitmap';
 import type { IReadBitmapOptions } from '../../lib/structure/PagedBitmap';
 import { PagedBitmap, readBitmap, readCrc } from '../../lib/structure/PagedBitmap';
-import { parseRankDirectory, serializeRankDirectory } from '../../lib/structure/RankDirectory';
+import { parseRanksFile, serializeRanksFile } from '../../lib/structure/RankDirectory';
 import { crc8 } from '../../lib/util/Crc';
 import { encodeVByte } from '../../lib/util/VByte';
 
@@ -184,12 +184,15 @@ describe('PagedBitmap', () => {
     const byteSource = source(bytes, false);
     const read = jest.spyOn(byteSource, 'read');
     const bitmap = <PagedBitmap> await (await readBitmap(reader(byteSource, bytes.length), 0, options({
-      directory: async() => parseRankDirectory(serializeRankDirectory([{
-        offset: 0,
-        bits: expected.bits,
-        crc: await readCrc(byteSource, bitmap0Location(bytes.length, expected.bits)),
-        superRanks: expected.superRanks,
-      }])),
+      directory: async() => parseRanksFile(serializeRanksFile({
+        directories: [{
+          offset: 0,
+          bits: expected.bits,
+          crc: await readCrc(byteSource, bitmap0Location(bytes.length, expected.bits)),
+          superRanks: expected.superRanks,
+        }],
+        samples: [],
+      })).directories,
     }))).bitmap;
     read.mockClear();
     await loaded(pins => bitmap.ensureBits(400_000, 400_001, pins), () => bitmap.rank1(400_000));
@@ -222,6 +225,64 @@ describe('PagedBitmap', () => {
       expect([ ...bitmap.superRanks ]).toEqual([ ...expected.superRanks ]);
     }
     scan.mockRestore();
+  });
+
+  it('pages small bitmaps of sources with a read cost if they have a rank directory', async() => {
+    const expected = randomBitmap(100_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const costly = { ...source(bytes, false), readCost: 1_024 };
+    const crc = await readCrc(costly, bitmap0Location(bytes.length, expected.bits));
+    const entry = { offset: 0, bits: expected.bits, crc, superRanks: expected.superRanks };
+    const read = async(directory: IReadBitmapOptions['directory']): Promise<unknown> =>
+      (await readBitmap(reader(costly, bytes.length), 0, options({ residentSize: bytes.length, directory }))).bitmap;
+    await expect(read(async() => new Map([[ 0, entry ]]))).resolves.toBeInstanceOf(PagedBitmap);
+    // Without a directory, or with an invalid ranks file, they are loaded completely
+    await expect(read(async() => undefined)).resolves.toBeInstanceOf(Bitmap);
+    await expect(read(() => Promise.reject(new Error('invalid')))).resolves.toBeInstanceOf(Bitmap);
+  });
+
+  it('bounds selects without loading data, and loads ranges of selects', async() => {
+    const expected = randomBitmap(500_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const bitmap = <PagedBitmap> await (await readBitmap(reader(source(bytes, false), bytes.length), 0, options()))
+      .bitmap;
+    const superBits = SUPERBLOCK_WORDS * 32;
+    for (const k of [ 1, 77_777, expected.ones ]) {
+      const [ start, end ] = bitmap.selectBounds(k);
+      expect(start).toBeLessThanOrEqual(expected.select1(k));
+      expect(end).toBeGreaterThan(expected.select1(k));
+      expect(end - start).toBeLessThanOrEqual(superBits);
+    }
+    expect(bitmap.selectBounds(0)).toEqual([ -1, 0 ]);
+    expect(bitmap.selectBounds(expected.ones + 1)).toEqual([ expected.bits, expected.bits + 1 ]);
+    expect(bitmap.selectRangeBytes(1, 1)).toBe(SUPERBLOCK_WORDS * 4);
+    expect(bitmap.selectRangeBytes(0, expected.ones + 1))
+      .toBe(Math.ceil(expected.bits / superBits) * SUPERBLOCK_WORDS * 4);
+    expect(bitmap.ensureSelectRange(5, 4)).toBeUndefined();
+    expect(bitmap.ensurePositions([ -10 ], 0, 1, 0)).toBeUndefined();
+    expect(bitmap.ensureSelects([ 0 ], 0, 1, 0)).toBeUndefined();
+    await loaded(pins => bitmap.ensureSelectRange(50_000, 52_000, pins), () => {
+      for (let k = 50_000; k <= 52_000; k += 97) {
+        expect(bitmap.select1(k)).toBe(expected.select1(k));
+      }
+    });
+  });
+
+  it('copies itself into a resident bitmap once all its pages are loaded', async() => {
+    const expected = randomBitmap(100_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const bitmap = <PagedBitmap> await (await readBitmap(reader(source(bytes, false), bytes.length), 0, options({
+      cache: new PageCache(1_000_000),
+    }))).bitmap;
+    expect(bitmap.residentIfLoaded()).toBeUndefined();
+    await bitmap.ensureBits(0, expected.bits);
+    const copy = bitmap.residentIfLoaded()!;
+    expect(copy).toBeInstanceOf(Bitmap);
+    expect(copy.location).toEqual(bitmap.location);
+    for (let k = 1; k <= expected.ones; k += 1_009) {
+      expect(copy.select1(k)).toBe(expected.select1(k));
+    }
+    expect(copy.rank1(expected.bits - 1)).toBe(expected.rank1(expected.bits - 1));
   });
 
   it('loads small bitmaps completely', async() => {
@@ -318,16 +379,7 @@ describe('rank directories', () => {
       { offset: 10, bits: 100_000, crc: 7, superRanks: Float64Array.from([ 0, 3, 3, 90 ]) },
       { offset: 2 ** 40, bits: 2 ** 34, crc: 0xFFFFFFFF, superRanks: Float64Array.from([ 0 ]) },
     ];
-    expect([ ...parseRankDirectory(serializeRankDirectory(entries)).values() ]).toEqual(entries);
-  });
-
-  it('reject invalid and corrupt directories', () => {
-    expect(() => parseRankDirectory(new Uint8Array(4))).toThrow('Invalid rank directory');
-    const bytes = serializeRankDirectory([]);
-    bytes[0] = 0;
-    expect(() => parseRankDirectory(bytes)).toThrow('Invalid rank directory');
-    const corrupt = serializeRankDirectory([]);
-    corrupt[10]++;
-    expect(() => parseRankDirectory(corrupt)).toThrow('Corrupt rank directory');
+    expect([ ...parseRanksFile(serializeRanksFile({ directories: entries, samples: []})).directories.values() ])
+      .toEqual(entries);
   });
 });

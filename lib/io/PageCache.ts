@@ -29,6 +29,10 @@ export class PinSet {
   }
 
   public release(): void {
+    // Most searches of resident data pin nothing
+    if (this.pages.length === 0) {
+      return;
+    }
     for (const page of this.pages) {
       page.pins--;
     }

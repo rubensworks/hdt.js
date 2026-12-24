@@ -112,6 +112,10 @@ export async function run(args: string[], streams: ICliStreams): Promise<number>
       await (args.length === 0 ? context.stderr : context.stdout).write(help());
       return args.length === 0 ? 2 : 0;
     }
+    if (args.length === 1 && args[0] === 'dataset') {
+      await context.stderr.write(help());
+      return 2;
+    }
     if (args[0] === '--help' || args[0] === '-h') {
       await context.stdout.write(help());
       return 0;
@@ -125,6 +129,11 @@ export async function run(args: string[], streams: ICliStreams): Promise<number>
       return 0;
     }
     const [ command, rest ] = findCommand(args);
+    // Every command needs arguments, so without any its help is shown
+    if (rest.length === 0) {
+      await context.stderr.write(commandHelp(command));
+      return 2;
+    }
     const { values, positionals } = parseCommandArgs(command.name, rest, command.options);
     if (values.help) {
       await context.stdout.write(commandHelp(command));

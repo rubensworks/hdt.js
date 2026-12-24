@@ -1,12 +1,24 @@
 import { PinSet } from '../io/PageCache';
 import type { LogArray } from '../structure/LogArray';
+import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
-import { allSteps, runSteps } from '../util/Steps';
+import { allSteps, loadedSynchronously, runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 import type { TripleDeletions } from './TripleDeletions';
 import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
 import { createTripleIdBatch } from './TripleIdBatch';
 import type { TriplesIndex } from './TriplesIndex';
+
+// Positions of the object index that are compared per load when searching a predicate
+const PREDICATE_PROBES = 8;
+// Z values of a subject that are loaded together with its Y values, if they must be loaded
+const SUBJECT_PREFETCH = 16_384;
+// Positions of the object index of which subjects are loaded along with the predicates that bound them
+const SPECULATED_MATCHES = 4_096;
+// Entries of the object index that are read at once when counting distinct objects
+const OBJECT_COUNT_BATCH = 65_536;
+// Distinct objects per predicate id, for each index, which views of a document share
+const distinctObjectCounts = new WeakMap<TriplesIndex, Float64Array>();
 
 /**
  * Options for searching triples.
@@ -112,6 +124,7 @@ export class TriplesSearcher {
    */
   public* countSteps(subject: number, predicate: number, object: number, pins: PinSet): Steps<ITripleCount> {
     const { triples, deletions } = this;
+    triples.useLoadedBitmaps();
     if (subject > 0) {
       if (subject > triples.numSubjects) {
         return { count: 0, exact: true };
@@ -123,7 +136,8 @@ export class TriplesSearcher {
       const yFrom = triples.yStart(subject);
       const yTo = triples.yRangeEnd(subject, subject + 1, yFrom);
       if (predicate > 0) {
-        const y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+        const y = triples.arrayY.binarySearchResident(predicate, yFrom, yTo) ??
+          (yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins));
         if (y < 0) {
           return { count: 0, exact: true };
         }
@@ -134,10 +148,14 @@ export class TriplesSearcher {
         const zFrom = triples.zStart(y);
         const zTo = triples.zRangeEnd(y, y + 1, zFrom);
         if (object > 0) {
-          const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+          const z = triples.arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
           return { count: z < 0 || deletions?.has(z) ? 0 : 1, exact: true };
         }
         return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
+      }
+      if (object > 0) {
+        return { count: yield* this.countSubjectObjectSteps(yFrom, yTo, object, pins), exact: true };
       }
       const loadingZ = triples.ensureZRange(yFrom, yTo, pins);
       if (loadingZ) {
@@ -145,7 +163,7 @@ export class TriplesSearcher {
       }
       const zFrom = triples.zStart(yFrom);
       const zTo = triples.zRangeEnd(yFrom, yTo, zFrom);
-      return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: object === 0 };
+      return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
     }
     const deleted = deletions?.count ?? 0;
     if (predicate === 0 && object === 0) {
@@ -169,10 +187,34 @@ export class TriplesSearcher {
   }
 
   /**
+   * Count the predicates of a subject that have the given object, as steps.
+   * @param yFrom The first Y position of the subject.
+   * @param yTo The end of the Y positions of the subject.
+   * @param object The object.
+   * @param pins Pins of the loaded data.
+   */
+  protected* countSubjectObjectSteps(yFrom: number, yTo: number, object: number, pins: PinSet): Steps<number> {
+    const { triples, deletions } = this;
+    // Z lists of consecutive Y positions are consecutive, and contain the object at most once
+    let zTo = triples.paged ? yield* this.loadZListsSteps(yFrom, yTo, pins) : triples.zStart(yFrom);
+    let count = 0;
+    for (let y = yFrom; y < yTo; y++) {
+      const zFrom = zTo;
+      zTo = triples.zEndFrom(zFrom);
+      const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+      if (z >= 0 && !deletions?.has(z)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /**
    * Search the triples matching the given pattern, as steps.
    */
   public* searchSteps(subject: number, predicate: number, object: number, options: ISearchOptions): SearchSteps {
     const triples = this.triples;
+    triples.useLoadedBitmaps();
     if (options.limit <= 0) {
       return;
     }
@@ -246,6 +288,7 @@ export class TriplesSearcher {
     memo: ISubjectRangeMemo,
   ): SearchSteps {
     const triples = this.triples;
+    triples.useLoadedBitmaps();
     const to = Math.min(toSubject, triples.numSubjects + 1);
     if (fromSubject >= to) {
       return;
@@ -340,7 +383,46 @@ export class TriplesSearcher {
    * Get the index, only yielding if it was not loaded before.
    */
   protected* indexSteps(): Steps<TriplesIndex | undefined> {
-    return yield* this.getIndexSteps();
+    const index = yield* this.getIndexSteps();
+    index?.useLoadedBitmaps();
+    return index;
+  }
+
+  /**
+   * Find the triples of a subject and predicate, and optionally an object, like `searchSteps` without offset or limit,
+   * for documents of which all data loads synchronously, without bitmaps in pages or deletions.
+   * This avoids the overhead of steps for the lookups that joins do most.
+   * @param subject The subject id.
+   * @param predicate The predicate id.
+   * @param object The object id, or 0.
+   */
+  public searchSubjectPredicateSynchronously(subject: number, predicate: number, object: number): ITripleIdBatch {
+    const triples = this.triples;
+    if (subject > triples.numSubjects) {
+      return createTripleIdBatch(0);
+    }
+    const yFrom = triples.yStart(subject);
+    const y = triples.arrayY.binarySearchSynchronously(predicate, yFrom, triples.yEndFrom(yFrom));
+    if (y < 0) {
+      return createTripleIdBatch(0);
+    }
+    const zFrom = triples.zStart(y);
+    const zTo = triples.zEndFrom(zFrom);
+    if (object > 0 && triples.arrayZ.binarySearchSynchronously(object, zFrom, zTo) < 0) {
+      return createTripleIdBatch(0);
+    }
+    const count = object > 0 ? 1 : zTo - zFrom;
+    const batch = createTripleIdBatch(count);
+    batch.subjects.fill(subject, 0, count);
+    batch.predicates.fill(predicate, 0, count);
+    if (object > 0) {
+      batch.objects[0] = object;
+    } else {
+      loadedSynchronously(triples.arrayZ.ensure(zFrom, zTo));
+      triples.arrayZ.decode(zFrom, zTo, batch.objects, 0);
+    }
+    batch.length = count;
+    return batch;
   }
 
   /**
@@ -361,7 +443,12 @@ export class TriplesSearcher {
     let zFrom = 0;
     let zTo = 0;
     try {
-      y = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+      let resident = triples.arrayY.binarySearchResident(predicate, yFrom, yTo);
+      if (resident === undefined) {
+        yield* this.loadSubjectSteps(yFrom, yTo, pins);
+        resident = yield* triples.arrayY.binarySearchSteps(predicate, yFrom, yTo, pins);
+      }
+      y = resident;
       if (y >= 0) {
         const loadingZ = triples.ensureZRange(y, y + 1, pins);
         if (loadingZ) {
@@ -371,7 +458,8 @@ export class TriplesSearcher {
         zTo = triples.zRangeEnd(y, y + 1, zFrom);
       }
       if (y >= 0 && object > 0) {
-        z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+        z = triples.arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
       }
     } finally {
       pins.release();
@@ -386,6 +474,27 @@ export class TriplesSearcher {
       batch.length = 1;
       yield batch;
     }
+  }
+
+  /**
+   * Make sure the Y values of a subject are loaded, and if they must be loaded,
+   * load the Z range of the subject in parallel, and its Z values if that range is known,
+   * which searches of its predicates or objects need next.
+   */
+  protected* loadSubjectSteps(yFrom: number, yTo: number, pins: PinSet): Steps<void> {
+    const loadingY = this.triples.arrayY.ensure(yFrom, yTo, pins);
+    if (!loadingY) {
+      return;
+    }
+    const loadingZRange = this.triples.ensureZRange(yFrom, yTo, pins);
+    const loadingZ = loadingZRange ? undefined : this.ensureSubjectZ(yFrom, yTo, pins);
+    yield Promise.all([ loadingY, loadingZRange, loadingZ ]).then(() => {});
+  }
+
+  private ensureSubjectZ(yFrom: number, yTo: number, pins: PinSet): Promise<void> | undefined {
+    const zFrom = this.triples.zStart(yFrom);
+    const zTo = this.triples.zStart(yTo);
+    return zTo - zFrom <= SUBJECT_PREFETCH ? this.triples.arrayZ.ensure(zFrom, zTo, pins) : undefined;
   }
 
   /**
@@ -514,16 +623,14 @@ export class TriplesSearcher {
     let count = 0;
     const pins = new PinSet();
     try {
-      const loading = arrayY.ensure(yFrom, yTo, pins);
-      if (loading) {
-        yield loading;
-      }
+      yield* this.loadSubjectSteps(yFrom, yTo, pins);
       // Z lists of consecutive Y positions are consecutive
       let zTo = this.triples.paged ? yield* this.loadZListsSteps(yFrom, yTo, pins) : this.triples.zStart(yFrom);
       for (let y = yFrom; y < yTo && remaining > 0; y++) {
         const zFrom = zTo;
         zTo = this.triples.zEndFrom(zFrom);
-        const z = yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+        const z = arrayZ.binarySearchResident(object, zFrom, zTo) ??
+          (yield* arrayZ.binarySearchSteps(object, zFrom, zTo, pins));
         if (z >= 0 && !this.deletions?.has(z)) {
           if (skip > 0) {
             skip--;
@@ -569,6 +676,97 @@ export class TriplesSearcher {
     const to = this.predicateStart(index, predicate + 1);
     pins.release();
     yield* this.searchPredicateRange(index, predicate, from, to, options);
+  }
+
+  /**
+   * Count the distinct subjects of a predicate, which are its Y positions in the predicate index, as steps.
+   * Deletions are not taken into account.
+   * @param predicate The id of a predicate.
+   * @return The count, or undefined if there is no index.
+   */
+  public* countPredicateSubjectsSteps(predicate: number): Steps<number | undefined> {
+    const index = yield* this.indexSteps();
+    if (!index) {
+      return undefined;
+    }
+    if (predicate > index.predicateBitmap.ones) {
+      return 0;
+    }
+    const pins = new PinSet();
+    try {
+      const loading = this.ensurePredicateRange(index, predicate, pins);
+      if (loading) {
+        yield loading;
+      }
+      return this.predicateStart(index, predicate + 1) - this.predicateStart(index, predicate);
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * Count the distinct objects of a predicate, as steps.
+   * The first call counts them for all predicates in one pass over the object index,
+   * and the counts are kept for later calls.
+   * Deletions are not taken into account.
+   * @param predicate The id of a predicate.
+   * @return The count, or undefined if there is no index.
+   */
+  public* countPredicateObjectsSteps(predicate: number): Steps<number | undefined> {
+    const index = yield* this.indexSteps();
+    if (!index) {
+      return undefined;
+    }
+    let counts = distinctObjectCounts.get(index);
+    if (!counts) {
+      counts = yield* this.countObjectsPerPredicateSteps(index);
+      distinctObjectCounts.set(index, counts);
+    }
+    return counts[predicate] ?? 0;
+  }
+
+  /**
+   * Count the distinct objects of all predicates, as steps.
+   * The list of each object in the object index is sorted by predicate,
+   * so each predicate of an object starts a run of entries.
+   * @return The counts, by predicate id.
+   */
+  protected* countObjectsPerPredicateSteps(index: TriplesIndex): Steps<Float64Array> {
+    const { objectArray, objectBitmap } = index;
+    const { arrayY } = this.triples;
+    const counts = new Float64Array(index.predicateCount.length + 1);
+    const ys = new Float64Array(OBJECT_COUNT_BATCH);
+    // The predicate of the previous entry of the same object, or 0 at the start of an object
+    let previous = 0;
+    for (let from = 0; from < objectArray.length; from += OBJECT_COUNT_BATCH) {
+      const to = Math.min(objectArray.length, from + OBJECT_COUNT_BATCH);
+      const pins = new PinSet();
+      try {
+        const loadingList = objectArray.ensure(from, to, pins);
+        const loadingEnds = objectBitmap.ensureBits(from, to, pins);
+        if (loadingList ?? loadingEnds) {
+          yield Promise.all([ loadingList, loadingEnds ]).then(() => {});
+        }
+        objectArray.decode(from, to, ys, 0);
+        const loadingPredicates = arrayY.ensureIndexes(ys, 0, to - from, pins);
+        if (loadingPredicates) {
+          yield loadingPredicates;
+        }
+        for (let i = 0; i < to - from; i++) {
+          const predicate = arrayY.get(ys[i]);
+          if (predicate !== previous) {
+            counts[predicate]++;
+            previous = predicate;
+          }
+          if (objectBitmap.access(from + i)) {
+            previous = 0;
+          }
+        }
+      } finally {
+        pins.release();
+      }
+    }
+    return counts;
   }
 
   /**
@@ -929,49 +1127,160 @@ export class TriplesSearcher {
     const starts = index.objectBitmap.ensureSelect(object - 1, pins);
     const ends = index.objectBitmap.ensureSelect(object, pins);
     if (starts ?? ends) {
-      yield Promise.all([ starts, ends ]).then(() => {});
+      yield Promise.all([ starts, ends, this.speculateObject(index, object, pins) ]).then(() => {});
     }
     const from = object === 1 ? 0 : index.objectBitmap.select1(object - 1) + 1;
     const to = index.objectBitmap.select1(object) + 1;
     if (predicate === 0) {
       return [ from, to ];
     }
-    return [
-      yield* this.lowerBoundPredicate(index, from, to, predicate, pins),
-      yield* this.lowerBoundPredicate(index, from, to, predicate + 1, pins),
-    ];
+    const [ start, end ] = yield* this.lowerBoundsPredicate(index, from, to, [ predicate, predicate + 1 ], pins);
+    return [ start, end ];
   }
 
   /**
-   * First position in the given object index range with a predicate that is not smaller than the given one.
+   * Start loading the part of the object index that an object can span, while its range is loaded,
+   * if that costs less than another read of the source.
    */
-  protected* lowerBoundPredicate(
+  protected speculateObject(index: TriplesIndex, object: number, pins: PinSet): Promise<void> | undefined {
+    const { objectBitmap, objectArray } = index;
+    const cost = objectArray.region.source.readCost;
+    if (!cost || !(objectBitmap instanceof PagedBitmap)) {
+      return undefined;
+    }
+    const from = objectBitmap.selectBounds(object - 1)[0] + 1;
+    const to = Math.min(objectArray.length, objectBitmap.selectBounds(object)[1] + 1);
+    return ((to - from) * objectArray.bits) / 8 <= cost ? objectArray.ensure(from, to, pins) : undefined;
+  }
+
+  /**
+   * If the predicates of all given positions of the object index can be loaded at once
+   * for less than the cost of another read, which is checked only if the entries are loaded.
+   */
+  protected cheapPredicates(objectArray: LogArray, from: number, to: number): boolean {
+    const { arrayY } = this.triples;
+    const cost = arrayY.region.source.readCost;
+    if (!cost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
+      return false;
+    }
+    const { region } = arrayY;
+    const pages = new Set<number>();
+    for (let i = from; i < to; i++) {
+      if (!objectArray.isLoaded(i)) {
+        return false;
+      }
+      const page = Math.floor((objectArray.get(i) * arrayY.bits) / 8 / region.pageSize);
+      if (!region.pages[page]) {
+        pages.add(page);
+      }
+    }
+    return pages.size * region.pageSize <= cost;
+  }
+
+  /**
+   * Start loading the subjects of the positions that can still match, from the first to the last remaining position,
+   * if their index entries are loaded, and if that costs less than another read.
+   * Searches of the matches need them next.
+   */
+  protected speculateMatchSubjects(
+    objectArray: LogArray,
+    lows: number[],
+    highs: number[],
+    pins: PinSet,
+  ): Promise<void> | undefined {
+    const from = Math.min(...lows);
+    const to = Math.max(...highs);
+    if (to - from > SPECULATED_MATCHES) {
+      return undefined;
+    }
+    const ys = new Float64Array(to - from);
+    for (let i = from; i < to; i++) {
+      if (!objectArray.isLoaded(i)) {
+        return undefined;
+      }
+      ys[i - from] = objectArray.get(i);
+    }
+    return this.triples.speculateSubjectsOf(ys, pins);
+  }
+
+  /**
+   * First positions in the given object index range with a predicate that is not smaller than each given one.
+   * Since every comparison may need to load a value of the Y array,
+   * several positions are compared per load if loading is needed.
+   */
+  protected* lowerBoundsPredicate(
     index: TriplesIndex,
     from: number,
     to: number,
-    predicate: number,
+    predicates: number[],
     pins: PinSet,
-  ): Steps<number> {
+  ): Steps<number[]> {
     const { arrayY } = this.triples;
-    let low = from;
-    let high = to;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      const loadingIndex = index.objectArray.ensure(mid, mid + 1, pins);
+    const { objectArray } = index;
+    const lows = predicates.map(() => from);
+    const highs = predicates.map(() => to);
+    for (;;) {
+      // Binary search while the values are loaded
+      for (const [ i, predicate ] of predicates.entries()) {
+        while (lows[i] < highs[i]) {
+          const mid = Math.floor((lows[i] + highs[i]) / 2);
+          if (!objectArray.isLoaded(mid) || !arrayY.isLoaded(objectArray.get(mid))) {
+            break;
+          }
+          if (arrayY.get(objectArray.get(mid)) < predicate) {
+            lows[i] = mid + 1;
+          } else {
+            highs[i] = mid;
+          }
+        }
+      }
+      // Since this must wait for data anyway, several positions per range are compared per load
+      const probes: number[][] = [];
+      const ranges: number[] = [];
+      const compareAll = this.cheapPredicates(objectArray, Math.min(...lows), Math.max(...highs));
+      for (const [ i, low ] of lows.entries()) {
+        const high = highs[i];
+        const targetProbes: number[] = [];
+        if (compareAll || high - low <= PREDICATE_PROBES) {
+          for (let position = low; position < high; position++) {
+            targetProbes.push(position);
+          }
+        } else {
+          for (let j = 1; j <= PREDICATE_PROBES; j++) {
+            targetProbes.push(low + Math.floor(((high - low) * j) / (PREDICATE_PROBES + 1)));
+          }
+        }
+        for (const position of targetProbes) {
+          ranges.push(position, position + 1);
+        }
+        probes.push(targetProbes);
+      }
+      if (ranges.length === 0) {
+        return lows;
+      }
+      const loadingIndex = objectArray.ensureRanges(ranges, pins);
       if (loadingIndex) {
         yield loadingIndex;
       }
-      const y = index.objectArray.get(mid);
-      const loadingY = arrayY.ensure(y, y + 1, pins);
-      if (loadingY) {
-        yield loadingY;
+      const ys = new Float64Array(ranges.length / 2);
+      for (let j = 0; j < ys.length; j++) {
+        ys[j] = objectArray.get(ranges[j * 2]);
       }
-      if (arrayY.get(y) < predicate) {
-        low = mid + 1;
-      } else {
-        high = mid;
+      const loadingY = arrayY.ensureIndexes(ys, 0, ys.length, pins);
+      if (loadingY) {
+        const loadingSubjects = this.speculateMatchSubjects(objectArray, lows, highs, pins);
+        yield Promise.all([ loadingY, loadingSubjects ]).then(() => {});
+      }
+      for (const [ i, targetProbes ] of probes.entries()) {
+        for (const position of targetProbes) {
+          if (arrayY.get(objectArray.get(position)) < predicates[i]) {
+            lows[i] = position + 1;
+          } else {
+            highs[i] = position;
+            break;
+          }
+        }
       }
     }
-    return low;
   }
 }
