@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798085548977,
+  "lastUpdate": 1798089131842,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -246,6 +246,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "lookup ?P? (first 100), up to 100 quads",
             "value": 14.352,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.1,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "e0ff5dc57c679dc8949b711542c1b5d3be83f93a",
+          "message": "Merge bgp-evaluation into http-defaults\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:11:01Z",
+          "tree_id": "681836a749e2cd8d49099d088e36e74f20970789",
+          "url": "https://github.com/rubensworks/hdt.js/commit/e0ff5dc57c679dc8949b711542c1b5d3be83f93a"
+        },
+        "date": 1798089131448,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1011,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1087.5,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 206.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 57.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 88.7,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 5.239,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.879,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 28.783,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 25.88,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.216,
             "unit": "us"
           },
           {
