@@ -68,8 +68,9 @@ const TERM_CACHE_SIZE = 16_384;
 const RECENT_TERMS = 8;
 // Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
-// Default cache size of local files, which are often queried repeatedly, so that their pages are not read again
-const FILE_CACHE_SIZE = 536_870_912;
+// Default cache size, so that the pages of documents that are queried repeatedly are not read again,
+// which holds the pages of sequences of WatDiv queries over HTTP on 100 million triples
+const CACHE_SIZE = 536_870_912;
 // Default maximum size of bitmaps and block offsets of local files that are loaded completely, as hdt-cpp loads
 // all bitmaps, which only larger files exceed, for which memory would otherwise not be bounded
 const FILE_RESIDENT_SIZE = 1_073_741_824;
@@ -116,8 +117,7 @@ export interface IHdtDocumentOptions {
    */
   dictionaryPageSize?: number;
   /**
-   * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 512 MiB for `fromFile`, and 128 MiB
-   * otherwise.
+   * Maximum number of bytes of lazily loaded pages to keep in memory. Defaults to 512 MiB.
    */
   cacheSize?: number;
   /**
@@ -443,7 +443,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
-      new PageCache(options.cacheSize ?? 134_217_728, largeRegions);
+      new PageCache(options.cacheSize ?? CACHE_SIZE, largeRegions);
     const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
     // Opening reads the headers and resident parts, of which the rest of the file is not a sample
     const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize, false));
@@ -614,7 +614,6 @@ export class HdtDocument implements IRdfJsSourceExtended {
     try {
       document = await HdtDocument.fromSource(source, {
         ...options,
-        cacheSize: options.cacheSize ?? FILE_CACHE_SIZE,
         residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
         index,
         ranks,
