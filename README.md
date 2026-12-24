@@ -506,7 +506,7 @@ hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>
 hdt-js search data.hdt '?x' '?p' '?x' --count
 hdt-js dump data.hdt > data.nt
 
-# The index and rank directories next to an HDT file
+# Create index and rank directories next to an HDT file
 hdt-js index data.hdt
 hdt-js ranks data.hdt
 
@@ -520,7 +520,7 @@ hdt-js dataset update my-dataset --delete removed.nt --insert added.nt
 hdt-js dataset compact my-dataset
 ```
 
-`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options.
+`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options, as does a command without arguments.
 
 N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
 Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
