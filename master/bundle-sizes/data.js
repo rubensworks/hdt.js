@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798080972809,
+  "lastUpdate": 1798081144720,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -1303,6 +1303,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/a6e6ef6280e24798ef1e524dcbab54137119145b"
         },
         "date": 1798080972631,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 177586,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 51683,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 181010,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 53612,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 177613,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 51705,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 180863,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 53530,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "28d6f738bb608f43cec91b8138f57f2f4f7679f7",
+          "message": "Only alert on benchmark regressions after pushes to master\n\nResults are stored per branch, and a push is compared with the previous\nresult of its own branch. After master is merged into a branch, that\nprevious result predates master's changes, so they count as a\nregression. Merging master into faster-lookups (08e3d6d) was alerted as\n1.07 times larger bundles, which were the changes of master since the\nprevious push of that branch (44874b8). Pull requests already get a\ncomparison with their base commit in a comment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T02:57:23Z",
+          "tree_id": "edf733079f9b4aa139f2e085d3b07ec0d7a264f8",
+          "url": "https://github.com/rubensworks/hdt.js/commit/28d6f738bb608f43cec91b8138f57f2f4f7679f7"
+        },
+        "date": 1798081144384,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
