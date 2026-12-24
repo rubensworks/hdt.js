@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798054158569,
+  "lastUpdate": 1798096493957,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -127,6 +127,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 50531,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "043d12890994a80526a798c362c7501f4358633c",
+          "message": "Merge master into parallel-create\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T07:13:36Z",
+          "tree_id": "7df89e5d5e92dcb82dd2c569dc6af3a764380213",
+          "url": "https://github.com/rubensworks/hdt.js/commit/043d12890994a80526a798c362c7501f4358633c"
+        },
+        "date": 1798096493734,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 193078,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 56205,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 196258,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 58436,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 193105,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 56226,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 196109,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 58349,
             "unit": "bytes"
           }
         ]
