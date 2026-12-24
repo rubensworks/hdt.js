@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798084751315,
+  "lastUpdate": 1798088721485,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -503,6 +503,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "951f5811f8d424dfe8ca59e61ee03596cc66599d",
+          "message": "Keep version 1 of the ranks format\n\nAs suggested in review, the format does not need a new version before\n1.0.0. The layout with sections is now version 1, and files in the\nearlier layout without sections are no longer read.\n\nThose earlier files also end with a CRC of all preceding bytes, so they\npass the CRC check. Sections must now end exactly at the CRC, which\nrejects them as invalid instead of misreading their bytes as sections.\nAs before, opening only fails on an invalid file if its rank directories\nare needed, and such files can be generated again.\n\nThe serialization of the earlier layout only remains for the directories\nsection, and the tests that used it now go through ranks files.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:04:11Z",
+          "tree_id": "1d9624b5a93901de878b4ac4161cf706b7a97ea6",
+          "url": "https://github.com/rubensworks/hdt.js/commit/951f5811f8d424dfe8ca59e61ee03596cc66599d"
+        },
+        "date": 1798088721087,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1027.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1028.8,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 213.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 70.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 95.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.04,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.328,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 30.541,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 27.257,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.714,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.2,
             "unit": "ms"
           }
         ]
