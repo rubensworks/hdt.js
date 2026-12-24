@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798084749673,
+  "lastUpdate": 1798088719630,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -383,6 +383,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 57081,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "951f5811f8d424dfe8ca59e61ee03596cc66599d",
+          "message": "Keep version 1 of the ranks format\n\nAs suggested in review, the format does not need a new version before\n1.0.0. The layout with sections is now version 1, and files in the\nearlier layout without sections are no longer read.\n\nThose earlier files also end with a CRC of all preceding bytes, so they\npass the CRC check. Sections must now end exactly at the CRC, which\nrejects them as invalid instead of misreading their bytes as sections.\nAs before, opening only fails on an invalid file if its rank directories\nare needed, and such files can be generated again.\n\nThe serialization of the earlier layout only remains for the directories\nsection, and the tests that used it now go through ranks files.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T05:04:11Z",
+          "tree_id": "1d9624b5a93901de878b4ac4161cf706b7a97ea6",
+          "url": "https://github.com/rubensworks/hdt.js/commit/951f5811f8d424dfe8ca59e61ee03596cc66599d"
+        },
+        "date": 1798088719200,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 188590,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 54881,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 191855,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 57023,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 188617,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 54901,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 191706,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 56931,
             "unit": "bytes"
           }
         ]
