@@ -133,8 +133,10 @@ which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
 const { type, value } = await document.countQuadsCardinality(null, DF.namedNode('http://example.org/p'), null);
 ```
 
-The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is an estimate if `type` is `'estimate'`,
-such as for patterns with repeated variables, and estimates are upper bounds.
+The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is exact,
+except for patterns with a repeated variable, such as `?x <p> ?x`,
+and for patterns of which the subject is a wildcard but the predicate or object is not, in documents without an index.
+Then `type` is `'estimate'`, and `value` is an upper bound.
 `countQuads` produces only the number.
 
 ### Indexes

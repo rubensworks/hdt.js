@@ -146,13 +146,16 @@ export class TriplesSearcher {
         }
         return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
       }
+      if (object > 0) {
+        return { count: yield* this.countSubjectObjectSteps(yFrom, yTo, object, pins), exact: true };
+      }
       const loadingZ = triples.ensureZRange(yFrom, yTo, pins);
       if (loadingZ) {
         yield loadingZ;
       }
       const zFrom = triples.zStart(yFrom);
       const zTo = triples.zRangeEnd(yFrom, yTo, zFrom);
-      return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: object === 0 };
+      return { count: zTo - zFrom - (deletions?.countIn(zFrom, zTo) ?? 0), exact: true };
     }
     const deleted = deletions?.count ?? 0;
     if (predicate === 0 && object === 0) {
@@ -173,6 +176,29 @@ export class TriplesSearcher {
       count: index.predicateCount.get(predicate - 1) - (deletions?.countPredicate(predicate) ?? 0),
       exact: true,
     };
+  }
+
+  /**
+   * Count the predicates of a subject that have the given object, as steps.
+   * @param yFrom The first Y position of the subject.
+   * @param yTo The end of the Y positions of the subject.
+   * @param object The object.
+   * @param pins Pins of the loaded data.
+   */
+  protected* countSubjectObjectSteps(yFrom: number, yTo: number, object: number, pins: PinSet): Steps<number> {
+    const { triples, deletions } = this;
+    // Z lists of consecutive Y positions are consecutive, and contain the object at most once
+    let zTo = triples.paged ? yield* this.loadZListsSteps(yFrom, yTo, pins) : triples.zStart(yFrom);
+    let count = 0;
+    for (let y = yFrom; y < yTo; y++) {
+      const zFrom = zTo;
+      zTo = triples.zEndFrom(zFrom);
+      const z = yield* triples.arrayZ.binarySearchSteps(object, zFrom, zTo, pins);
+      if (z >= 0 && !deletions?.has(z)) {
+        count++;
+      }
+    }
+    return count;
   }
 
   /**

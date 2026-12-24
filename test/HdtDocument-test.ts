@@ -170,6 +170,15 @@ describe('HdtDocument', () => {
       expect(quads[0].graph).toEqual(DF.defaultGraph());
     });
 
+    it('counts the triples of a subject and object exactly', async() => {
+      await expect(document.countQuadsCardinality(DF.namedNode(`${EX}s1`), null, DF.literal('hello', 'en')))
+        .resolves.toEqual({ type: 'exact', value: 1 });
+      await expect(document.countQuadsCardinality(DF.namedNode(`${EX}s2`), null, DF.literal('x')))
+        .resolves.toEqual({ type: 'exact', value: 2 });
+      await expect(document.countQuadsCardinality(DF.namedNode(`${EX}s1`), null, DF.literal('x')))
+        .resolves.toEqual({ type: 'exact', value: 0 });
+    });
+
     it('finds literals with any language tag casing', async() => {
       await expect(collect(document.match(null, null, DF.literal('hallo', 'nl-be'))))
         .resolves.toEqual([ `${EX}s1 ${EX}p2 Literal:hallo` ]);
