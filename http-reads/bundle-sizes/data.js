@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797939493027,
+  "lastUpdate": 1798084749673,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -319,6 +319,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 52946,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "7741cb0b1388e137342d6a8979edc6c02ac7a1a9",
+          "message": "Merge master into http-reads\n\nConflicts with the merged lookups, counts and offsets of master:\n\n- HdtDocument.toIdPatternsSteps: master returns the ids of terms that it\n  already knows without steps, and otherwise this branch looks the terms\n  up together with the index. If all ids are known, there is no lookup to\n  overlap the index with, so the search loads it, as on master. A test\n  covers this for a document that loads its data asynchronously.\n- TriplesSearcher.searchSubjectPredicate: master's binary search of\n  resident data comes first. Otherwise this branch loads the subject's\n  Y values, with its Z range and values, before the search with steps.\n  For resident data that load was already a no-op.\n- TriplesSearcher constants and docs/ranks.md: both sides, with master's\n  wording of the sentence that both changed.\n\nCold WatDiv 1000 queries through Comunica over HTTP (one instance of each\nof the 20 templates) return the same results. Requests and bytes are the\nsame for 17 templates. C1 drops from 172,606 requests and 17.3 GB to 831\nrequests and 93 MB, C2 from 4,513 requests and 203 MB to 3,285 and 118 MB,\nand C3 from 1,195 to 1,024 requests. Master alone reads about as little\nfor these (870, 3,204 and 1,061 requests), so the gain comes from\nmaster's counts and features, not from this merge's resolutions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T03:57:40Z",
+          "tree_id": "24195b417ca762f8da6819975b055ee23a9a6c4e",
+          "url": "https://github.com/rubensworks/hdt.js/commit/7741cb0b1388e137342d6a8979edc6c02ac7a1a9"
+        },
+        "date": 1798084749299,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 189024,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 54987,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 192338,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 57171,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 189051,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 55009,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 192189,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 57081,
             "unit": "bytes"
           }
         ]
