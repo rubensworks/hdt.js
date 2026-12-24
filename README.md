@@ -314,7 +314,7 @@ All methods to open HDT files accept the following options:
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function, `headers`,
-and `readCost` (default 256 KiB), the cost of a request as a number of bytes, as described under [Large files](#large-files).
+and `readCost` (default 256 KiB), the cost of a request as a number of bytes.
 
 ### Custom sources
 
