@@ -2,7 +2,8 @@ import type * as RDF from '@rdfjs/types';
 import type { AsyncIterator } from 'asynciterator';
 import type { PfcSection } from './dictionary/PfcSection';
 import type { QuadTermName } from './DistinctTerms';
-import type { HdtDocument } from './HdtDocument';
+import type { HdtDocument, IMatchBindingsOptions } from './HdtDocument';
+import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IKeyedBatch, IOrderedBindingsSteps, ISeekableSearch, KeyedSteps } from './SubjectOrderedSearch';
 import { appendKeyed, createKeyedBatch, KeyedStepsIterator, lowerBoundKeys } from './SubjectOrderedSearch';
@@ -26,12 +27,14 @@ type TermFilter = [ Set<string>, Set<string>, Set<string> ];
  * Bindings that each document produces in the order of a component are merged in that order,
  * so that they can still be merge-joined.
  */
-export class HdtUnion {
+export class HdtUnion implements IRdfJsSourceExtended {
   public readonly documents: HdtDocument[];
   public readonly features: {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    unusedVariables: boolean;
+    offsetLimit: boolean;
     bgp: boolean;
   };
 
@@ -50,6 +53,7 @@ export class HdtUnion {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ) => RDF.Bindings[];
 
   /**
@@ -103,14 +107,30 @@ export class HdtUnion {
     // and basic graph patterns would have to be joined across documents
     this.features = documents.length === 1 ?
       documents[0].features :
-        { quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, bgp: false };
+        // Offsets of several documents would have to be counted over all of them
+        {
+          quotedTripleFiltering: true,
+          indexNodes: false,
+          indexDistinctTerms: false,
+          unusedVariables: true,
+          offsetLimit: false,
+          bgp: false,
+        };
     this.hasBlankNodes = documents.every(document => document.hasBlankNodes === false) ?
       false :
       documents.some(document => document.hasBlankNodes) || undefined;
     if (documents.every(document => document.getBindings)) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph) => this
-        .candidates(subject, predicate, object)
-        .flatMap(document => document.getBindings!(bindingsFactory, subject, predicate, object, graph));
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => {
+        const documents = this.candidates(subject, predicate, object);
+        if (documents.length === 1) {
+          return documents[0].getBindings!(bindingsFactory, subject, predicate, object, graph, options);
+        }
+        const unused = { unusedVariables: options?.unusedVariables };
+        const all = documents
+          .flatMap(document => document.getBindings!(bindingsFactory, subject, predicate, object, graph, unused));
+        const offset = options?.offset ?? 0;
+        return all.slice(offset, offset + (options?.limit ?? all.length));
+      };
     }
     if (documents.every(document => document.countDistinctTerms)) {
       this.countDistinctTerms = (termNames, filters) => documents
@@ -150,21 +170,29 @@ export class HdtUnion {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ): AsyncIterator<RDF.Bindings> {
+    const unused = options?.unusedVariables;
     const documents = this.candidates(subject, predicate, object);
     if (documents.length === 1) {
-      return documents[0].matchBindings(bindingsFactory, subject, predicate, object, graph);
+      return documents[0].matchBindings(bindingsFactory, subject, predicate, object, graph, options);
+    }
+    if (options?.offset !== undefined || options?.limit !== undefined) {
+      // Offsets of several documents are counted over all of them
+      return new StepsIterator(concatSteps(documents.map(document => () => document
+        .bindingsSteps(bindingsFactory, subject, predicate, object, graph, { unusedVariables: unused }))))
+        .transform({ offset: options.offset ?? 0, limit: options.limit ?? Number.POSITIVE_INFINITY });
     }
     // Without matching documents, the bindings are in the order that the documents would produce
     const order = documents.length === 0 ?
-      this.documents[0]?.bindingsOrder(subject, predicate, object, graph) :
+      this.documents[0]?.bindingsOrder(subject, predicate, object, graph, unused) :
       undefined;
     if (order) {
       const merge = new KeyedStepsMerge([]);
       return new KeyedStepsIterator(merge.steps(), order, merge);
     }
     const ordered = documents
-      .map(document => document.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph));
+      .map(document => document.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, unused));
     const [ first ] = ordered;
     if (first && ordered.every(steps => steps && steps.order === first.order)) {
       const all = <IOrderedBindingsSteps[]> ordered;
@@ -175,7 +203,7 @@ export class HdtUnion {
       steps?.steps.return();
     }
     return new StepsIterator(concatSteps(documents.map(document => () => document
-      .bindingsSteps(bindingsFactory, subject, predicate, object, graph))));
+      .bindingsSteps(bindingsFactory, subject, predicate, object, graph, options))));
   }
 
   /**

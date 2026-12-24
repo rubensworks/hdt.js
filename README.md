@@ -154,7 +154,7 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
+which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
 Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
 evaluated and estimated by the document, as `queryBgp` does.
 The evaluation of `matchBgp` starts right away, until its first solutions,
@@ -166,8 +166,10 @@ since an engine may wait for the estimate of `countBgp` before reading them.
 const { type, value } = await document.countQuadsCardinality(null, DF.namedNode('http://example.org/p'), null);
 ```
 
-The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is an estimate if `type` is `'estimate'`,
-such as for patterns with repeated variables, and estimates are upper bounds.
+The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is exact,
+except for patterns with a repeated variable, such as `?x <p> ?x`,
+and for patterns of which the subject is a wildcard but the predicate or object is not, in documents without an index.
+Then `type` is `'estimate'`, and `value` is an upper bound.
 `countQuads` produces only the number.
 
 ### Indexes
@@ -179,7 +181,7 @@ This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
 With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 
-Generating an index in memory needs about the size of the index and more, see [Limitations](#limitations).
+Generating an index in memory needs about the size of the index and more, see [Limitations](#limitations-of-this-library).
 If that would take more than `indexMemoryLimit` (default half of the memory available to the process),
 `fromFile` instead generates the index on disk when opening, writes it to `<file>.index.v1-1`,
 and reads it from there. If it can not be written, it is generated in memory.
@@ -264,17 +266,17 @@ These files can then be passed as the `ranks` and `indexRanks` options when open
 import { writeFile } from 'node:fs/promises';
 import { ByteSourceFile, HdtDocument } from 'hdt-js';
 
-const url = 'http://example.org/lod-a-lot.hdt';
+const url = 'http://lod-a-lot.lod.labs.vu.nl/data/LOD_a_lot_v1.hdt';
 
 // Once, which reads the bitmaps
 const document = await HdtDocument.fromUrl(url);
-await writeFile('lod-a-lot.hdt.ranks', await document.serializeRanks());
-await writeFile('lod-a-lot.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
+await writeFile('LOD_a_lot_v1.hdt.ranks', await document.serializeRanks());
+await writeFile('LOD_a_lot_v1.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
 
 // Later, which does not read the bitmaps
 const later = await HdtDocument.fromUrl(url, {
-  ranks: new ByteSourceFile('lod-a-lot.hdt.ranks'),
-  indexRanks: new ByteSourceFile('lod-a-lot.hdt.index.v1-1.ranks'),
+  ranks: new ByteSourceFile('LOD_a_lot_v1.hdt.ranks'),
+  indexRanks: new ByteSourceFile('LOD_a_lot_v1.hdt.index.v1-1.ranks'),
 });
 ```
 
@@ -530,7 +532,7 @@ const union = new HdtUnion([ base, delta ]);
 const bindingsStream = await engine.queryBindings('SELECT * WHERE { ?s ?p ?o }', { sources: [ union ] });
 ```
 
-### Limitations
+### Limitations of this library
 
 Only HDT files with the default format of hdt-cpp and hdt-java are supported:
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
@@ -539,7 +541,7 @@ Compressed (`.hdt.gz`) files must be decompressed first.
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results.
 
-### What JavaScript lacks
+### Limitations of JavaScript
 
 While hdt.js is highly performant, the following features are missing in the JavaScript language, which could make performance even better:
 
@@ -568,6 +570,6 @@ a generated dataset of a million triples, after `yarn run build`.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
 
 ## License
-This software is written by [Ruben Taelman](http://rubensworks.net/).
+This software is written by [Ruben Taelman](http://rubensworks.net/) with the help of Claude (every line of code has been validated by a human).
 
 This code is released under the [MIT license](http://opensource.org/licenses/MIT).

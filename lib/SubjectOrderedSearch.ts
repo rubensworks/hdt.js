@@ -9,14 +9,14 @@ import type { Steps } from './util/Steps';
 import { allSteps } from './util/Steps';
 
 /**
- * Bindings with the term that they are ordered on.
- */
-/**
  * Bindings, or a function that creates them once they are read,
  * since bindings that are skipped over do not need to be created.
  */
 export type LazyBindings = RDF.Bindings | (() => RDF.Bindings);
 
+/**
+ * Bindings with the term that they are ordered on.
+ */
 export interface IKeyedBatch {
   items: LazyBindings[];
   keys: RDF.Term[];

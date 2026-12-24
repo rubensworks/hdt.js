@@ -279,9 +279,6 @@ function* findTripleSteps(
 }
 
 /**
- * If the triple at the given position is deleted.
- */
-/**
  * Find which terms of a document are still used by triples that are not deleted.
  */
 async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promise<IUsage> {
