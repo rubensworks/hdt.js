@@ -125,16 +125,17 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
-
+which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
 ### Counting quads
 
 ```typescript
 const { type, value } = await document.countQuadsCardinality(null, DF.namedNode('http://example.org/p'), null);
 ```
 
-The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is an estimate if `type` is `'estimate'`,
-such as for patterns with repeated variables, and estimates are upper bounds.
+The [cardinality](https://rdf.js.org/query-spec/#queryresultcardinality-interface) is exact,
+except for patterns with a repeated variable, such as `?x <p> ?x`,
+and for patterns of which the subject is a wildcard but the predicate or object is not, in documents without an index.
+Then `type` is `'estimate'`, and `value` is an upper bound.
 `countQuads` produces only the number.
 
 ### Indexes
@@ -176,7 +177,7 @@ A lower `residentSize` also makes opening a document over HTTP read less data.
 
 Paged bitmaps must know how many ones each part of them contains, so they are read once when the document is opened.
 This is avoided by a rank directory, which is about 2,000 times smaller than the bitmaps,
-and which can be written next to the HDT file and its index:
+and which is stored in a ranks file that can be written next to the HDT file and its index:
 
 ```typescript
 import { writeFile } from 'node:fs/promises';
@@ -188,6 +189,7 @@ await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks(
 Note that this rank directory is not part of the standard HDT format, and is only used by this library.
 Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
+`fromFile` only reads them if a bitmap is paged.
 
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
 The first time a document is opened over HTTP, its bitmaps are still read,
@@ -317,7 +319,8 @@ All methods to open HDT files accept the following options:
 `indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
-`fromUrl` additionally accepts a custom `fetch` function and `headers`.
+`fromUrl` additionally accepts a custom `fetch` function, `headers`,
+and `readCost` (default 256 KiB), the cost of a request as a number of bytes.
 
 ### Custom sources
 
@@ -512,7 +515,7 @@ hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>
 hdt-js search data.hdt '?x' '?p' '?x' --count
 hdt-js dump data.hdt > data.nt
 
-# The index and rank directories next to an HDT file
+# Create index and rank directories next to an HDT file
 hdt-js index data.hdt
 hdt-js ranks data.hdt
 
@@ -526,7 +529,7 @@ hdt-js dataset update my-dataset --delete removed.nt --insert added.nt
 hdt-js dataset compact my-dataset
 ```
 
-`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options.
+`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options, as does a command without arguments.
 
 N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
 Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
@@ -558,6 +561,6 @@ a generated dataset of a million triples, after `yarn run build`.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
 
 ## License
-This software is written by [Ruben Taelman](http://rubensworks.net/) with the help of Claude.
+This software is written by [Ruben Taelman](http://rubensworks.net/) with the help of Claude (every line of code has been validated by a human).
 
 This code is released under the [MIT license](http://opensource.org/licenses/MIT).

@@ -6,7 +6,7 @@ import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
-import { runSteps } from '../util/Steps';
+import { loadedSynchronously, runSteps } from '../util/Steps';
 import { decodeVByte, encodeVByte } from '../util/VByte';
 
 // Number of values that are compared at once when a search must wait for data
@@ -331,6 +331,63 @@ export class LogArray {
         localPins.release();
       }
     }
+  }
+
+  /**
+   * Binary search without steps, which is faster for the short ranges that joins look up, if the data is resident.
+   * @param value The value to find.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @return The index, -1 if not found, or undefined if the data is not resident.
+   */
+  public binarySearchResident(value: number, from: number, to: number): number | undefined {
+    if (!this.region.resident) {
+      return undefined;
+    }
+    let low = from;
+    let high = to - 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const current = this.get(mid);
+      if (current < value) {
+        low = mid + 1;
+      } else if (current > value) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Binary search without steps, of data that loads synchronously.
+   * Values are not pinned, since each one is read right after it is loaded.
+   * @param value The value to find.
+   * @param from First index (inclusive).
+   * @param to Last index (exclusive).
+   * @return The index, or -1 if not found.
+   */
+  public binarySearchSynchronously(value: number, from: number, to: number): number {
+    const resident = this.binarySearchResident(value, from, to);
+    if (resident !== undefined) {
+      return resident;
+    }
+    let low = from;
+    let high = to - 1;
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      loadedSynchronously(this.ensure(mid, mid + 1));
+      const current = this.get(mid);
+      if (current < value) {
+        low = mid + 1;
+      } else if (current > value) {
+        high = mid - 1;
+      } else {
+        return mid;
+      }
+    }
+    return -1;
   }
 
   /**

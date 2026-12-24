@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
@@ -8,12 +8,15 @@ import type { IHdtDocumentOptions, IHdtFileOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceFile } from '../lib/io/ByteSourceFile';
 import type { PageCache } from '../lib/io/PageCache';
+import { PinSet } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
+import { serializeRanksFile } from '../lib/structure/RankDirectory';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
+import { runSteps } from '../lib/util/Steps';
 import { catHdt } from '../lib/write/catHdt';
 import { serializeHdt } from '../lib/write/serializeHdt';
-import { BF } from './util';
+import { BF, createFetch } from './util';
 
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
@@ -62,6 +65,10 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
     for (let i = 0; i < 80_000; i++) {
       quads.push(DF.quad(DF.namedNode(`${EX}s${i}`), DF.namedNode(`${EX}p${i % 5}`), DF.literal(`o${i % 1_000}`)));
+    }
+    // An object with many triples
+    for (let i = 0; i < 5_000; i++) {
+      quads.push(DF.quad(DF.namedNode(`${EX}s${i}`), DF.namedNode(`${EX}p${i % 2}`), DF.namedNode(`${EX}popular`)));
     }
     path = join(mkdtempSync(join(tmpdir(), 'hdt-paged-')), 'data.hdt');
     writeFileSync(path, await collect(serializeHdt(quads)));
@@ -124,6 +131,13 @@ describe('HdtDocument with bitmaps of many pages', () => {
         .toEqual(await resident.match(undefined, quad.predicate, quad.object).toArray());
     }
     await expect(document.termToIds(DF.literal('o-missing'), TripleComponentRole.object)).resolves.toEqual([]);
+    // Distinct subjects and objects of predicates, from parts of the index that are not loaded yet
+    for (let predicate = 1; predicate <= resident.dictionary.numPredicates; predicate++) {
+      await expect(runSteps(document.searcher.countPredicateSubjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateSubjectsSteps(predicate)));
+      await expect(runSteps(document.searcher.countPredicateObjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateObjectsSteps(predicate)));
+    }
   }
 
   it('produces the same results with paged bitmaps', async() => {
@@ -178,6 +192,48 @@ describe('HdtDocument with bitmaps of many pages', () => {
     await expect(fromFile(path, { ...paged, ranks: false })).resolves.toBeInstanceOf(HdtDocument);
     rmSync(`${path}.ranks`);
     rmSync(`${path}.index.v1-1.ranks`);
+  }, 60_000);
+
+  it('reads ranks files over HTTP, of which the opening ranges are read in parallel', async() => {
+    const url = 'http://example.org/data.hdt';
+    const indexed = await HdtDocument.fromFile(path, paged);
+    const files = {
+      [url]: new Uint8Array(readFileSync(path)),
+      [`${url}.ranks`]: await resident.serializeRanks({ sampleSpan: 1_024 }),
+      [`${url}.index.v1-1`]: new Uint8Array(readFileSync(`${path}.index.v1-1`)),
+      [`${url}.index.v1-1.ranks`]: await indexed.serializeIndexRanks(),
+    };
+    // Opening ranges of bitmap data are skipped if the bitmaps are paged
+    const document = await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) });
+    await expectSameResults(document);
+    const [ popular ] = (await resident.termToIds(DF.namedNode(`${EX}popular`), TripleComponentRole.object))!;
+    await expect(search(document, 0, 2, popular)).resolves.toEqual(await search(resident, 0, 2, popular));
+    // Subjects of which the pages are loaded cost nothing to load along
+    const fresh = await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) });
+    const ys = new Float64Array([ 1, 50_000 ]);
+    await fresh.triples.speculateSubjectsOf(ys, new PinSet());
+    expect(fresh.triples.speculateSubjectsOf(ys, new PinSet())).toBeUndefined();
+    // Without speculative reads, which cost more than another read here
+    await expectSameResults(await HdtDocument.fromUrl(url, { ...paged, readCost: 1, fetch: createFetch(files) }));
+
+    const opened = async(options: IHdtDocumentOptions): Promise<number> => {
+      const fetch = createFetch(files);
+      const document = await HdtDocument.fromUrl(url, { ...options, fetch });
+      const requests = fetch.requests.length;
+      await expect(search(document, 0, 0, 0, 1_000, 5)).resolves.toEqual(await search(resident, 0, 0, 0, 1_000, 5));
+      await expect(search(document, 0, 1, 0, 7, 5)).resolves.toEqual(await search(resident, 0, 1, 0, 7, 5));
+      await document.close();
+      return requests;
+    };
+    const withoutRanks = await opened({ ranks: false, indexRanks: false });
+    await expect(opened({})).resolves.toBeLessThan(withoutRanks);
+    // Opening ranges of bitmaps without directory are read
+    files[`${url}.ranks`] = serializeRanksFile({
+      directories: [],
+      openRanges: [{ start: 200_000, end: 200_010, bitmap: 5 }],
+      samples: [],
+    });
+    await expect(opened({})).resolves.toBe(withoutRanks + 3);
   }, 60_000);
 
   it('produces the same bindings in the order of subjects with paged bitmaps', async() => {

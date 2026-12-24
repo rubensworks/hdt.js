@@ -1,7 +1,9 @@
 import type * as RDF from '@rdfjs/types';
 import { AsyncIterator } from 'asynciterator';
 import type { QuadTermName } from '../DistinctTerms';
+import type { IMatchBindingsOptions } from '../HdtDocument';
 import type { HdtUnion } from '../HdtUnion';
+import type { IRdfJsSourceExtended } from '../IRdfJsSourceExtended';
 import type { HdtDataset } from './HdtDataset';
 
 /**
@@ -13,12 +15,18 @@ import type { HdtDataset } from './HdtDataset';
  * Since query engines count the triples of patterns before they search them, queries see the newest generation.
  * Synchronous searches use the generation that is loaded, and start loading a newer one if it may exist.
  */
-export class HdtDatasetSource {
+export class HdtDatasetSource implements IRdfJsSourceExtended {
   public readonly dataset: HdtDataset;
   /**
    * Nodes and distinct terms are not available, since the number of segments can change.
    */
-  public readonly features = { quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false };
+  public readonly features = {
+    quotedTripleFiltering: true,
+    indexNodes: false,
+    indexDistinctTerms: false,
+    unusedVariables: true,
+  };
+
   public readonly hasBlankNodes = undefined;
 
   /**
@@ -30,6 +38,7 @@ export class HdtDatasetSource {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ) => RDF.Bindings[];
 
   /**
@@ -42,8 +51,8 @@ export class HdtDatasetSource {
     this.dataset = dataset;
     // All segments are opened with the same options, so this does not change between generations
     if (dataset.source.getBindings) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph) => this
-        .loaded().getBindings!(bindingsFactory, subject, predicate, object, graph);
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => this
+        .loaded().getBindings!(bindingsFactory, subject, predicate, object, graph, options);
     }
     if (dataset.source.countDistinctTerms) {
       this.countDistinctTerms = (termNames, filters) => this.loaded().countDistinctTerms!(termNames, filters);
@@ -74,14 +83,18 @@ export class HdtDatasetSource {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ): AsyncIterator<RDF.Bindings> {
     if (!this.dataset.isStale()) {
-      return this.dataset.source.matchBindings(bindingsFactory, subject, predicate, object, graph);
+      return this.dataset.source.matchBindings(bindingsFactory, subject, predicate, object, graph, options);
     }
-    // Segments order the bindings of a pattern the same way, so the order is known before they are loaded
-    const order = this.dataset.source.documents[0]?.bindingsOrder(subject, predicate, object, graph);
+    // Segments order the bindings of a pattern the same way, so the order is known before they are loaded,
+    // except with an offset or limit, which are applied to bindings that are not ordered
+    const order = options?.offset !== undefined || options?.limit !== undefined ?
+      undefined :
+      this.dataset.source.documents[0]?.bindingsOrder(subject, predicate, object, graph, options?.unusedVariables);
     return new DeferredIterator(
-      this.newest().then(source => source.matchBindings(bindingsFactory, subject, predicate, object, graph)),
+      this.newest().then(source => source.matchBindings(bindingsFactory, subject, predicate, object, graph, options)),
       order,
     );
   }

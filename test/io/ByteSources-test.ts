@@ -113,6 +113,8 @@ describe('ByteSourceHttp', () => {
     const fetch = createFetch({ [url]: DATA });
     const source = new ByteSourceHttp(url, { fetch, headers: { 'x-a': 'b' }});
     expect(source.inMemory).toBe(false);
+    expect(source.readCost).toBe(262_144);
+    expect(new ByteSourceHttp(url, { readCost: 0 }).readCost).toBe(0);
     await expect(source.read(10, 3)).resolves.toEqual(new Uint8Array([ 10, 11, 12 ]));
     await expect(source.getSize()).resolves.toBe(100);
     expect(fetch.requests).toEqual([{ url, method: 'GET', range: 'bytes=10-12' }]);
