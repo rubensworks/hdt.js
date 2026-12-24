@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797939855209,
+  "lastUpdate": 1798085410167,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -503,6 +503,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4.8,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "156b9c91edd29df0d64310444f7761d086d79660",
+          "message": "Merge http-promote into bgp-evaluation\n\nThis brings in master through http-reads and http-promote. Conflicts:\n\n- Features of HdtDocument and HdtUnion, and their tests: master's\n  distinct counts, unused variables and offsets with this branch's bgp.\n- README: master's sentence on offsets and limits, followed by this\n  branch's paragraph on matchBgp and countBgp.\n\nMaster counts subject-object patterns exactly, so the evaluator's\nfallback of searching a pattern whose count is inexact was no longer\ncovered while it waits for data. A test now estimates patterns of a\npaged document without an index, which still takes that path.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T04:06:43Z",
+          "tree_id": "bdc74745b6a79b33468470da356593a34241e4f7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/156b9c91edd29df0d64310444f7761d086d79660"
+        },
+        "date": 1798085409967,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1038.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1200.6,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 279.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 87.7,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 128.3,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.1,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 5.831,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.816,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 34.715,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 31.433,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 15.531,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.4,
             "unit": "ms"
           }
         ]
