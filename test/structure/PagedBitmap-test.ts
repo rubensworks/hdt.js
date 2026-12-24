@@ -5,7 +5,7 @@ import { WindowReader } from '../../lib/io/WindowReader';
 import { Bitmap, SUPERBLOCK_WORDS } from '../../lib/structure/Bitmap';
 import type { IReadBitmapOptions } from '../../lib/structure/PagedBitmap';
 import { PagedBitmap, readBitmap, readCrc } from '../../lib/structure/PagedBitmap';
-import { parseRankDirectory, serializeRankDirectory } from '../../lib/structure/RankDirectory';
+import { parseRanksFile, serializeRanksFile } from '../../lib/structure/RankDirectory';
 import { crc8 } from '../../lib/util/Crc';
 import { encodeVByte } from '../../lib/util/VByte';
 
@@ -184,12 +184,15 @@ describe('PagedBitmap', () => {
     const byteSource = source(bytes, false);
     const read = jest.spyOn(byteSource, 'read');
     const bitmap = <PagedBitmap> await (await readBitmap(reader(byteSource, bytes.length), 0, options({
-      directory: async() => parseRankDirectory(serializeRankDirectory([{
-        offset: 0,
-        bits: expected.bits,
-        crc: await readCrc(byteSource, bitmap0Location(bytes.length, expected.bits)),
-        superRanks: expected.superRanks,
-      }])),
+      directory: async() => parseRanksFile(serializeRanksFile({
+        directories: [{
+          offset: 0,
+          bits: expected.bits,
+          crc: await readCrc(byteSource, bitmap0Location(bytes.length, expected.bits)),
+          superRanks: expected.superRanks,
+        }],
+        samples: [],
+      })).directories,
     }))).bitmap;
     read.mockClear();
     await loaded(pins => bitmap.ensureBits(400_000, 400_001, pins), () => bitmap.rank1(400_000));
@@ -376,16 +379,7 @@ describe('rank directories', () => {
       { offset: 10, bits: 100_000, crc: 7, superRanks: Float64Array.from([ 0, 3, 3, 90 ]) },
       { offset: 2 ** 40, bits: 2 ** 34, crc: 0xFFFFFFFF, superRanks: Float64Array.from([ 0 ]) },
     ];
-    expect([ ...parseRankDirectory(serializeRankDirectory(entries)).values() ]).toEqual(entries);
-  });
-
-  it('reject invalid and corrupt directories', () => {
-    expect(() => parseRankDirectory(new Uint8Array(4))).toThrow('Invalid rank directory');
-    const bytes = serializeRankDirectory([]);
-    bytes[0] = 0;
-    expect(() => parseRankDirectory(bytes)).toThrow('Invalid rank directory');
-    const corrupt = serializeRankDirectory([]);
-    corrupt[10]++;
-    expect(() => parseRankDirectory(corrupt)).toThrow('Corrupt rank directory');
+    expect([ ...parseRanksFile(serializeRanksFile({ directories: entries, samples: []})).directories.values() ])
+      .toEqual(entries);
   });
 });

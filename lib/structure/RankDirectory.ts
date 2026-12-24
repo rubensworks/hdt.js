@@ -2,7 +2,6 @@ import { crc32c } from '../util/Crc';
 
 // "HDTRANKS" followed by format version 1
 const MAGIC = [ 0x48, 0x44, 0x54, 0x52, 0x41, 0x4E, 0x4B, 0x53, 0x01 ];
-const VERSION_2 = 0x02;
 const TAG_DIRECTORIES = 1;
 const TAG_OPEN_RANGES = 2;
 const TAG_SAMPLES = 3;
@@ -28,21 +27,17 @@ export interface IRankDirectoryEntry {
 }
 
 /**
- * Serialize rank directories of the bitmaps of a file, which lets bitmaps be loaded in pages
+ * Serialize rank directories of the bitmaps of a file, which let bitmaps be loaded in pages
  * without first reading them completely.
- * The format is a magic number with a version, the number of bitmaps as a little-endian 64-bit float,
- * per bitmap its offset, number of bits, CRC, and number of superblocks, followed by the number of ones
- * per superblock as 32-bit integers, and finally a CRC-32C of all preceding bytes.
+ * This is the number of bitmaps as a little-endian 64-bit float, followed per bitmap by its offset,
+ * number of bits, CRC, and number of superblocks, and the number of ones per superblock as 32-bit integers.
  */
-export function serializeRankDirectory(entries: IRankDirectoryEntry[]): Uint8Array<ArrayBuffer> {
-  const length = MAGIC.length + 8 +
-    entries.reduce((sum, entry) => sum + 28 + ((entry.superRanks.length - 1) * 4), 0) + 4;
+function serializeDirectoryEntries(entries: IRankDirectoryEntry[]): Uint8Array {
+  const length = 8 + entries.reduce((sum, entry) => sum + 28 + ((entry.superRanks.length - 1) * 4), 0);
   const bytes = new Uint8Array(length);
   const view = new DataView(bytes.buffer);
-  bytes.set(MAGIC, 0);
-  let position = MAGIC.length;
-  view.setFloat64(position, entries.length, true);
-  position += 8;
+  view.setFloat64(0, entries.length, true);
+  let position = 8;
   for (const { offset, bits, crc, superRanks } of entries) {
     const supers = superRanks.length - 1;
     view.setFloat64(position, offset, true);
@@ -55,24 +50,7 @@ export function serializeRankDirectory(entries: IRankDirectoryEntry[]): Uint8Arr
       position += 4;
     }
   }
-  view.setUint32(position, crc32c(bytes, 0, position), true);
   return bytes;
-}
-
-/**
- * Parse rank directories of the bitmaps of a file.
- * @param bytes The serialized directories.
- * @return The directories by the offset of their bitmap.
- */
-export function parseRankDirectory(bytes: Uint8Array): Map<number, IRankDirectoryEntry> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < MAGIC.length + 12 || MAGIC.some((byte, i) => bytes[i] !== byte)) {
-    throw new Error('Invalid rank directory');
-  }
-  if (view.getUint32(bytes.length - 4, true) !== crc32c(bytes, 0, bytes.length - 4)) {
-    throw new Error('Corrupt rank directory');
-  }
-  return parseDirectoryEntries(view, MAGIC.length);
 }
 
 function parseDirectoryEntries(view: DataView, start: number): Map<number, IRankDirectoryEntry> {
@@ -152,8 +130,8 @@ export interface IRanksFile {
 }
 
 /**
- * Serialize a ranks file of format version 2, which consists of tagged sections
- * that each have a byte length, so that unknown sections can be skipped, followed by a CRC-32C.
+ * Serialize a ranks file, which consists of a magic number with the format version, tagged sections
+ * that each have a byte length, so that unknown sections can be skipped, and a CRC-32C.
  */
 export function serializeRanksFile(file: Omit<IRanksFile, 'directories'> & { directories: IRankDirectoryEntry[] }):
 Uint8Array<ArrayBuffer> {
@@ -166,9 +144,7 @@ Uint8Array<ArrayBuffer> {
     view.setUint32(16, file.target.headerCrc, true);
     sections.push([ TAG_FILE, bytes ]);
   }
-  // Directories in the same layout as version 1, without magic and CRC
-  const directories = serializeRankDirectory(file.directories);
-  sections.push([ TAG_DIRECTORIES, directories.subarray(MAGIC.length, -4) ]);
+  sections.push([ TAG_DIRECTORIES, serializeDirectoryEntries(file.directories) ]);
   if (file.openRanges) {
     const bytes = new Uint8Array(8 + (file.openRanges.length * 24));
     const view = new DataView(bytes.buffer);
@@ -204,7 +180,6 @@ Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(length);
   const view = new DataView(bytes.buffer);
   bytes.set(MAGIC, 0);
-  bytes[MAGIC.length - 1] = VERSION_2;
   let position = MAGIC.length;
   for (const [ tag, section ] of sections) {
     bytes[position] = tag;
@@ -217,14 +192,11 @@ Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Parse a ranks file of format version 1 or 2.
+ * Parse a ranks file.
  */
 export function parseRanksFile(bytes: Uint8Array): IRanksFile {
-  if (bytes.length >= MAGIC.length && bytes[MAGIC.length - 1] !== VERSION_2) {
-    return { directories: parseRankDirectory(bytes), samples: []};
-  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < MAGIC.length + 4 || MAGIC.slice(0, -1).some((byte, i) => bytes[i] !== byte)) {
+  if (bytes.length < MAGIC.length + 4 || MAGIC.some((byte, i) => bytes[i] !== byte)) {
     throw new Error('Invalid rank directory');
   }
   if (view.getUint32(bytes.length - 4, true) !== crc32c(bytes, 0, bytes.length - 4)) {
@@ -237,6 +209,10 @@ export function parseRanksFile(bytes: Uint8Array): IRanksFile {
     const length = view.getUint32(position + 1, true);
     const start = position + 5;
     position = start + length;
+    // Sections end at the CRC, which also rejects files of earlier versions without sections
+    if (position > bytes.length - 4) {
+      throw new Error('Invalid rank directory');
+    }
     if (tag === TAG_FILE) {
       file.target = {
         size: view.getFloat64(start, true),

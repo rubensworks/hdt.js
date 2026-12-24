@@ -224,26 +224,6 @@ Note that this rank directory is not part of the standard HDT format, and is onl
 Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 `fromFile` only reads them if a bitmap is paged.
-Entries that do not match the bitmaps, for example because the HDT file was replaced, are ignored,
-in which case those bitmaps are read once when opening, as without a rank directory.
-`serializeIndexRanks` requires the index to be read from a file or URL, not generated.
-
-`.ranks` files also make reading over HTTP need fewer round trips, of which each costs the latency of the server:
-- They contain the byte ranges that opening reads, which `fromUrl` reads in parallel,
-  together with the `.ranks` files and the start of the HDT file,
-  instead of one after another as the structures of the file point to each other.
-- Over HTTP, bitmaps that have a rank directory are read in pages whatever their size,
-  so that opening reads none of their data.
-- The `.ranks` file of the HDT file contains a key of about every 64 KiB of each dictionary section,
-  so that looking up a term reads the blocks between two keys at once, instead of searching in several rounds.
-  These keys are only used if the HDT file is the one they were made for,
-  which is checked via its size and the CRC of its start up to the end of its header.
-
-For example, for [WatDiv](https://dsg.uwaterloo.ca/watdiv/) with 10.9 million triples (78 MB, with an index of 38 MB),
-of which the `.ranks` files are 10 KB and 1 KB,
-opening it over HTTP needs 2 round trips instead of 10.
-With 50 ms of latency and 100 Mbit/s, opening it and matching one triple pattern takes 0.3 to 0.7 seconds
-instead of 0.9 to 2 seconds.
 
 Over HTTP, every request also costs a round trip, which `fromUrl` assumes to cost as much as reading `readCost` bytes
 (256 KiB by default, which is about 20 ms at 100 Mbit/s):
