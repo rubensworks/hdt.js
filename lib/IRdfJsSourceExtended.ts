@@ -8,6 +8,11 @@ import type { QuadTermName } from './DistinctTerms';
  */
 export interface IRdfJsBindingsOptions {
   /**
+   * Variables of the pattern of which their values must not be bound.
+   * Only passed if the source declares the `unusedVariables` feature.
+   */
+  unusedVariables?: RDF.Variable[];
+  /**
    * The number of bindings to skip.
    * Only passed if the source declares the `offsetLimit` feature.
    */
@@ -24,7 +29,8 @@ export interface IRdfJsBindingsOptions {
  * `@comunica/actor-query-source-identify-rdfjs`, which sources of this library implement.
  * It is copied so that this library does not depend on Comunica.
  * It includes `countQuadsCardinality` of comunica/comunica#2136,
- * and the `offsetLimit` feature and options of `matchBindings` of comunica/comunica#2134.
+ * the `offsetLimit` feature and options of `matchBindings` of comunica/comunica#2134,
+ * and the `unusedVariables` feature and options of comunica/comunica#1998.
  */
 export interface IRdfJsSourceExtended extends RDF.Source {
   /**
@@ -62,6 +68,11 @@ export interface IRdfJsSourceExtended extends RDF.Source {
      * Sources that would need to produce the skipped bindings should not set this.
      */
     offsetLimit?: boolean;
+    /**
+     * If this is true, `matchBindings` and `getBindings` accept the `unusedVariables` option,
+     * and do not bind those variables.
+     */
+    unusedVariables?: boolean;
   };
 
   /**
@@ -126,6 +137,7 @@ export interface IRdfJsSourceExtended extends RDF.Source {
    * @param predicate The predicate, which can be a variable.
    * @param object The object, which can be a variable.
    * @param graph The graph, which can be a variable.
+   * @param options Options, which are only passed if the source declares the corresponding feature.
    */
   getBindings?: (
     bindingsFactory: RDF.BindingsFactory,
@@ -133,6 +145,7 @@ export interface IRdfJsSourceExtended extends RDF.Source {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IRdfJsBindingsOptions,
   ) => RDF.Bindings[];
 
   /**

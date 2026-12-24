@@ -189,6 +189,31 @@ export interface IMatchOptions {
 }
 
 /**
+ * Options for matching bindings.
+ */
+export interface IMatchBindingsOptions {
+  /**
+   * Variables of which the values are not needed, such as variables that occur once in a query and are not projected,
+   * which are matched as wildcards without binding them, so that their terms are not decoded.
+   */
+  unusedVariables?: RDF.Variable[];
+}
+
+/**
+ * The variables of the subject, predicate, and object of a pattern that are bound,
+ * which are all except unused ones that occur once, since the occurrences of a variable are compared.
+ */
+function boundVariables(
+  terms: (RDF.Term | null | undefined)[],
+  unused: RDF.Variable[] | undefined,
+): (RDF.Variable | undefined)[] {
+  return terms.map(term => term?.termType === 'Variable' && !(unused?.some(variable => variable.equals(term)) &&
+    terms.filter(other => other?.equals(term)).length === 1) ?
+    term :
+    undefined);
+}
+
+/**
  * The parts of a document that its views with deletions share.
  */
 interface IHdtDocumentArgs {
@@ -233,6 +258,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    unusedVariables: boolean;
   };
 
   /**
@@ -251,6 +277,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    options?: IMatchBindingsOptions,
   ) => RDF.Bindings[];
 
   /**
@@ -339,10 +366,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
+      unusedVariables: true,
     };
     if (this.synchronous) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph) =>
-        runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph));
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
+        runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
@@ -853,15 +881,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term | null | undefined,
     object: RDF.Term | null | undefined,
     graph: RDF.Term | null | undefined,
-    options: IMatchOptions = {},
+    options: IMatchOptions & IMatchBindingsOptions = {},
   ): ItemSteps<RDF.Bindings> {
     if (!matchesDefaultGraph(graph) ||
       (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term?.equals(graph)))) {
       // The default graph is not a subject, predicate, or object
       return noSteps();
     }
-    const variables = [ subject, predicate, object ]
-      .map(term => term?.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], options.unusedVariables);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
     return this.searchItemsSteps(
       subject,
@@ -1326,10 +1353,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions = {},
+    options: IMatchOptions & IMatchBindingsOptions = {},
   ): AsyncIterator<RDF.Bindings> {
     if (subject && predicate && object && graph && options.offset === undefined && options.limit === undefined) {
-      const ordered = this.orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph);
+      const ordered = this
+        .orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, options.unusedVariables);
       if (ordered) {
         return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
       }
@@ -1346,7 +1374,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions = {},
+    options: IMatchOptions & IMatchBindingsOptions = {},
   ): AsyncGenerator<RDF.Bindings[]> {
     return HdtDocument.batches(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }
@@ -1361,14 +1389,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): IOrderedBindingsSteps | undefined {
-    switch (this.bindingsOrder(subject, predicate, object, graph)) {
+    switch (this.bindingsOrder(subject, predicate, object, graph, unused)) {
       case 'subject': {
-        const search = this.subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph);
+        const search = this
+          .subjectOrderedSearch(bindingsFactory, <RDF.Variable> subject, predicate, object, graph, unused);
         return { steps: search.steps(), order: 'subject', search };
       }
       case 'predicate': {
-        const steps = this.predicateOrderedSteps(bindingsFactory, subject, <RDF.Variable> predicate, object, graph);
+        const steps = this
+          .predicateOrderedSteps(bindingsFactory, subject, <RDF.Variable> predicate, object, graph, unused);
         return { steps: termOrderSteps(steps), order: 'predicate' };
       }
       default:
@@ -1384,16 +1415,18 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): 'subject' | 'predicate' | undefined {
     if (this.orderedBindings && matchesDefaultGraph(graph) &&
       !(graph.termType === 'Variable' && [ subject, predicate, object ].some(term => term.equals(graph)))) {
+      // Bindings are not ordered on a variable that is not bound
+      const [ boundSubject, boundPredicate ] = boundVariables([ subject, predicate, object ], unused);
       // The object index orders the triples of an object on predicate first
-      if (subject.termType === 'Variable' &&
-        !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
+      if (boundSubject && !(predicate.termType === 'Variable' && object.termType !== 'Variable')) {
         return 'subject';
       }
       // Literals may have multiple ids, of which the triples are produced one after the other
-      if (predicate.termType === 'Variable' && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
+      if (boundPredicate && subject.termType !== 'Variable' && subject.termType !== 'Literal' &&
         object.termType !== 'Literal') {
         return 'predicate';
       }
@@ -1410,8 +1443,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Variable,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): KeyedSteps {
-    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const pins = new PinSet();
@@ -1452,8 +1486,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term,
+    unused?: RDF.Variable[],
   ): SubjectOrderedSearch {
-    const variables = [ subject, predicate, object ].map(term => term.termType === 'Variable' ? term : undefined);
+    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph.termType === 'Variable' ? graph : undefined;
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     return new SubjectOrderedSearch(
