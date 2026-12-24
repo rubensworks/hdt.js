@@ -113,7 +113,21 @@ async function compareWithExpected(document, name) {
       }
     }
     assertEqual(ids, triples, `ids of ${description}`);
-    assertEqual(await document.searcher.count(s, p, o), { count, exact }, `count of ids of ${description}`);
+    // Unlike hdt-cpp, which counts all triples of the subject, counts of a subject and object are exact
+    const subjectObject = s > 0 && p === 0 && o > 0;
+    let matches = count;
+    if (subjectObject) {
+      matches = 0;
+      for await (const batch of document.matchTripleIds(s, p, o)) {
+        matches += batch.length;
+      }
+    }
+    assertEqual(matches <= count, true, `count of ids of ${description} at most that of hdt-cpp`);
+    assertEqual(
+      await document.searcher.count(s, p, o),
+      { count: matches, exact: subjectObject || exact },
+      `count of ids of ${description}`,
+    );
 
     // Patterns of terms, of which results are complete, and of which bound terms only occur as one string
     const pattern = [ s, p, o ]
@@ -141,7 +155,7 @@ async function compareWithExpected(document, name) {
     );
     assertEqual(
       await document.countQuadsCardinality(...pattern),
-      { type: exact ? 'exact' : 'estimate', value: count },
+      { type: subjectObject || exact ? 'exact' : 'estimate', value: matches },
       `count of ${description}`,
     );
   }
