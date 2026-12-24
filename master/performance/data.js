@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093739174,
+  "lastUpdate": 1798096276565,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -2346,6 +2346,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "lookup ?P? (first 100), up to 100 quads",
             "value": 21.835,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a310786ced6abcfa97b82ff0a5453c98990246c",
+          "message": "Add the hdt-js command line interface (#13)",
+          "timestamp": "2026-12-24T08:09:49+01:00",
+          "tree_id": "2391a2a8e3975d9a99bd5d7b01b5f3626fe8af64",
+          "url": "https://github.com/rubensworks/hdt.js/commit/4a310786ced6abcfa97b82ff0a5453c98990246c"
+        },
+        "date": 1798096276337,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1504.7,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1852.7,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 390.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 121.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 167.7,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.659,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.06,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 51.404,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 46.441,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 21.933,
             "unit": "us"
           },
           {
