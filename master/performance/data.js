@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798093450079,
+  "lastUpdate": 1798093739174,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -2267,6 +2267,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 4,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "cdc29f756917828d286c1398db4a1b891f7b0d1c",
+          "message": "Only alert on bundle size jumps beyond 10% after pushes\n\nThe threshold of 102% alerted on b9f9618, which grew the bundles by 2.2%\nas intended, and as its pull request already reported. Pull requests\nreport their bundle sizes before they are merged, so the alert after a\npush only needs to catch jumps that nobody saw. The largest growth of\none commit on master so far is 6.7% (big-collections), followed by 4.4%\n(a92cab7) and 2.2% (b9f9618), none of which needs an alert.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:27:34Z",
+          "tree_id": "3b092e0af384f03670e0868330663fcba32e202b",
+          "url": "https://github.com/rubensworks/hdt.js/commit/cdc29f756917828d286c1398db4a1b891f7b0d1c"
+        },
+        "date": 1798093738989,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1477.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1794.5,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 387.7,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 109.9,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 167.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 8.084,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.367,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 50.466,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 45.989,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 21.835,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 5,
             "unit": "ms"
           }
         ]
