@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798080974422,
+  "lastUpdate": 1798081146355,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -1763,6 +1763,90 @@ window.BENCHMARK_DATA = {
           {
             "name": "dataset update of one quad",
             "value": 3.5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "28d6f738bb608f43cec91b8138f57f2f4f7679f7",
+          "message": "Only alert on benchmark regressions after pushes to master\n\nResults are stored per branch, and a push is compared with the previous\nresult of its own branch. After master is merged into a branch, that\nprevious result predates master's changes, so they count as a\nregression. Merging master into faster-lookups (08e3d6d) was alerted as\n1.07 times larger bundles, which were the changes of master since the\nprevious push of that branch (44874b8). Pull requests already get a\ncomparison with their base commit in a comment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T02:57:23Z",
+          "tree_id": "edf733079f9b4aa139f2e085d3b07ec0d7a264f8",
+          "url": "https://github.com/rubensworks/hdt.js/commit/28d6f738bb608f43cec91b8138f57f2f4f7679f7"
+        },
+        "date": 1798081146010,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1063.4,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1259.2,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 280.7,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 87.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 124.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 5.806,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.408,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 39.229,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 33.087,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 15.428,
+            "unit": "us"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.6,
             "unit": "ms"
           }
         ]
