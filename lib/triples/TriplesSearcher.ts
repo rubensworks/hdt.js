@@ -1,7 +1,7 @@
 import { PinSet } from '../io/PageCache';
 import type { LogArray } from '../structure/LogArray';
 import type { Steps } from '../util/Steps';
-import { allSteps, runSteps } from '../util/Steps';
+import { allSteps, loadedSynchronously, runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 import type { TripleDeletions } from './TripleDeletions';
 import type { ITripleCount, ITripleIdBatch } from './TripleIdBatch';
@@ -374,6 +374,43 @@ export class TriplesSearcher {
    */
   protected* indexSteps(): Steps<TriplesIndex | undefined> {
     return yield* this.getIndexSteps();
+  }
+
+  /**
+   * Find the triples of a subject and predicate, and optionally an object, like `searchSteps` without offset or limit,
+   * for documents of which all data loads synchronously, without bitmaps in pages or deletions.
+   * This avoids the overhead of steps for the lookups that joins do most.
+   * @param subject The subject id.
+   * @param predicate The predicate id.
+   * @param object The object id, or 0.
+   */
+  public searchSubjectPredicateSynchronously(subject: number, predicate: number, object: number): ITripleIdBatch {
+    const triples = this.triples;
+    if (subject > triples.numSubjects) {
+      return createTripleIdBatch(0);
+    }
+    const yFrom = triples.yStart(subject);
+    const y = triples.arrayY.binarySearchSynchronously(predicate, yFrom, triples.yEndFrom(yFrom));
+    if (y < 0) {
+      return createTripleIdBatch(0);
+    }
+    const zFrom = triples.zStart(y);
+    const zTo = triples.zEndFrom(zFrom);
+    if (object > 0 && triples.arrayZ.binarySearchSynchronously(object, zFrom, zTo) < 0) {
+      return createTripleIdBatch(0);
+    }
+    const count = object > 0 ? 1 : zTo - zFrom;
+    const batch = createTripleIdBatch(count);
+    batch.subjects.fill(subject, 0, count);
+    batch.predicates.fill(predicate, 0, count);
+    if (object > 0) {
+      batch.objects[0] = object;
+    } else {
+      loadedSynchronously(triples.arrayZ.ensure(zFrom, zTo));
+      triples.arrayZ.decode(zFrom, zTo, batch.objects, 0);
+    }
+    batch.length = count;
+    return batch;
   }
 
   /**

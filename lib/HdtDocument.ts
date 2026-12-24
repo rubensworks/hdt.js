@@ -917,6 +917,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
     }
     const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
+    // Lookups of a subject and predicate, the most common ones, are searched without steps where possible
+    if (subjects?.length === 1 && predicates?.length === 1 && objects?.length !== 0 &&
+      this.synchronous && !this.deletions && !this.triples.paged) {
+      const batch = this.searcher.searchSubjectPredicateSynchronously(subjects[0], predicates[0], objects?.[0] ?? 0);
+      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable);
+    }
     const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const bindings: RDF.Bindings[] = [];
     for (const [ s, p, o ] of HdtDocument.idPatterns(subjects, predicates, objects)) {
