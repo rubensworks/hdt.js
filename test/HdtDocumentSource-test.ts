@@ -6,8 +6,10 @@ import { DistinctTerms } from '../lib/DistinctTerms';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
 import { PinSet } from '../lib/io/PageCache';
+import { TripleDeletions } from '../lib/triples/TripleDeletions';
 import { TriplesIndex } from '../lib/triples/TriplesIndex';
-import { runSteps } from '../lib/util/Steps';
+import { TriplesSearcher } from '../lib/triples/TriplesSearcher';
+import { runSteps, runStepsSynchronously } from '../lib/util/Steps';
 import { BF, readAsset } from './util';
 
 const DF = new DataFactory();
@@ -45,9 +47,18 @@ describe('HdtDocument as RDF/JS source', () => {
   it('has features', () => {
     expect(document.synchronous).toBe(true);
     expect(document.features)
-      .toEqual({ quotedTripleFiltering: true, indexNodes: true, indexDistinctTerms: true, unusedVariables: true });
+      .toEqual({
+        quotedTripleFiltering: true,
+        indexNodes: true,
+        indexDistinctTerms: true,
+        indexDistinctSubjectCounts: true,
+        indexDistinctObjectCounts: true,
+        unusedVariables: true,
+      });
     expect(blobDocument.synchronous).toBe(false);
     expect(blobDocument.features.indexDistinctTerms).toBe(false);
+    expect(blobDocument.features.indexDistinctSubjectCounts).toBe(false);
+    expect(blobDocument.features.indexDistinctObjectCounts).toBe(false);
     expect(blobDocument.getBindings).toBeUndefined();
     expect(blobDocument.countDistinctTerms).toBeUndefined();
     expect(blobDocument.matchDistinctTerms).toBeUndefined();
@@ -247,10 +258,95 @@ describe('HdtDocument as RDF/JS source', () => {
 
     it('caches counts', () => {
       const spy = jest.spyOn(document.searcher, 'searchSteps');
-      document.countDistinctTerms!([ 'object' ], [ undefined, DF.namedNode(`${EX}p2`) ]);
-      document.countDistinctTerms!([ 'object' ], [ undefined, DF.namedNode(`${EX}p2`) ]);
+      document.countDistinctTerms!([ 'subject', 'object' ], [ undefined, DF.namedNode(`${EX}p2`) ]);
+      document.countDistinctTerms!([ 'subject', 'object' ], [ undefined, DF.namedNode(`${EX}p2`) ]);
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
+    });
+
+    describe('of the subjects and objects of a predicate', () => {
+      const p1 = DF.namedNode(`${EX}p1`);
+      let subjects: number;
+      let objects: number;
+
+      beforeAll(async() => {
+        const quads = await document.match(undefined, p1).toArray();
+        subjects = new Set(quads.map(quad => quad.subject.value)).size;
+        // Objects are counted by id, as in the differential tests
+        objects = (await Promise.all(quads.map(quad => document.termToIds(quad.object, TripleComponentRole.object))))
+          .flat().filter((id, i, ids) => ids.indexOf(id) === i).length;
+      });
+
+      it('are counted from the index', () => {
+        const spy = jest.spyOn(document.searcher, 'searchSteps');
+        const distinctTerms = new DistinctTerms(document);
+        expect(distinctTerms.count([ 'subject' ], [ undefined, p1 ])).toBe(subjects);
+        expect(distinctTerms.count([ 'object' ], [ undefined, p1 ])).toBe(objects);
+        const filters = [ undefined, p1, undefined, DF.defaultGraph() ];
+        expect(distinctTerms.count([ 'graph', 'predicate', 'subject' ], filters)).toBe(subjects);
+        expect(distinctTerms.count([ 'graph', 'predicate', 'object' ], filters)).toBe(objects);
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+        expect(subjects).toBeGreaterThan(1);
+        expect(objects).toBeGreaterThan(1);
+      });
+
+      it('are counted for predicates that are not in the index', async() => {
+        expect(runStepsSynchronously(document.searcher.countPredicateSubjectsSteps(1_000))).toBe(0);
+        expect(runStepsSynchronously(document.searcher.countPredicateObjectsSteps(1_000))).toBe(0);
+        await expect(runSteps(blobDocument.searcher.countPredicateSubjectsSteps(1_000))).resolves.toBe(0);
+      });
+
+      it('are counted from an index that must be loaded', async() => {
+        const id = await document.dictionary.stringToId(`${EX}p1`, TripleComponentRole.predicate);
+        await expect(runSteps(blobDocument.searcher.countPredicateSubjectsSteps(id))).resolves.toBe(subjects);
+        await expect(runSteps(blobDocument.searcher.countPredicateObjectsSteps(id))).resolves.toBe(objects);
+      });
+
+      it('count objects in one pass for all predicates', async() => {
+        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+        const spy = jest.spyOn(<any> TriplesSearcher.prototype, 'countObjectsPerPredicateSteps');
+        const p2 = DF.namedNode(`${EX}p2`);
+        doc.countDistinctTerms!([ 'object' ], [ undefined, p1 ]);
+        doc.countDistinctTerms!([ 'object' ], [ undefined, p2 ]);
+        // Views of the document share the counts
+        doc.withDeletions(undefined).countDistinctTerms!([ 'object' ], [ undefined, p2 ]);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+      });
+
+      it('are counted without an index', async() => {
+        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { index: false, generateIndex: false });
+        expect(doc.features.indexDistinctSubjectCounts).toBe(false);
+        expect(doc.features.indexDistinctObjectCounts).toBe(false);
+        expect(doc.withDeletions(undefined).features.indexDistinctSubjectCounts).toBe(false);
+        expect(doc.countDistinctTerms!([ 'subject' ], [ undefined, p1 ])).toBe(subjects);
+        expect(doc.countDistinctTerms!([ 'object' ], [ undefined, p1 ])).toBe(objects);
+        expect(runStepsSynchronously(doc.searcher.countPredicateObjectsSteps(1))).toBeUndefined();
+      });
+
+      it('are counted from an index that may not be generated', async() => {
+        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+          index: new ByteSourceBuffer(readAsset('edge.hdt.index.v1-1')),
+          generateIndex: false,
+        });
+        expect(doc.features.indexDistinctSubjectCounts).toBe(true);
+        expect(doc.features.indexDistinctObjectCounts).toBe(true);
+        expect(doc.withDeletions(undefined).features.indexDistinctSubjectCounts).toBe(true);
+        expect(doc.countDistinctTerms!([ 'subject' ], [ undefined, p1 ])).toBe(subjects);
+        expect(doc.countDistinctTerms!([ 'object' ], [ undefined, p1 ])).toBe(objects);
+      });
+
+      it('are counted exactly with deletions', async() => {
+        const quads = await document.match(undefined, p1).toArray();
+        const all = await document.match().toArray();
+        const first = all.findIndex(quad => quad.equals(quads[0]));
+        const view = document.withDeletions(await TripleDeletions.create(document.triples, [ first ]));
+        expect(view.features.indexDistinctSubjectCounts).toBe(false);
+        expect(view.features.indexDistinctObjectCounts).toBe(false);
+        const remaining = new Set((await view.match(undefined, p1).toArray()).map(quad => quad.subject.value)).size;
+        expect(view.countDistinctTerms!([ 'subject' ], [ undefined, p1 ])).toBe(remaining);
+      });
     });
 
     it('deduplicates tuples of large ids', () => {
@@ -260,8 +356,11 @@ describe('HdtDocument as RDF/JS source', () => {
         searcher: document.searcher,
         toIdPatternsSteps: document.toIdPatternsSteps.bind(document),
       };
-      expect(new DistinctTerms(large).count([ 'predicate', 'object' ], filters))
-        .toBe(document.countDistinctTerms!([ 'predicate', 'object' ], filters));
+      // Pairs of subjects and objects of all triples are not distinct, since triples also differ in predicates
+      expect(new DistinctTerms(large).count([ 'subject', 'object' ]))
+        .toBe(document.countDistinctTerms!([ 'subject', 'object' ]));
+      expect(new DistinctTerms(large).count([ 'subject', 'object' ], filters))
+        .toBe(document.countDistinctTerms!([ 'subject', 'object' ], filters));
     });
 
     it('limits the number of cached counts', () => {

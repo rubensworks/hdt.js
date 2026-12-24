@@ -261,6 +261,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    indexDistinctSubjectCounts: boolean;
+    indexDistinctObjectCounts: boolean;
     unusedVariables: boolean;
   };
 
@@ -370,11 +372,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
+    const indexedCounts = this.synchronous && !this.deletions &&
+      (this.generateIndex || Boolean(base?.sourceIndex?.index));
     this.features = {
       quotedTripleFiltering: true,
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
+      // Distinct subjects and objects of a predicate are counted from the index, which deletions would make inexact.
+      // Objects are counted for all predicates at once, in one pass over the index.
+      indexDistinctSubjectCounts: indexedCounts,
+      indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
     };
     if (this.synchronous) {
@@ -485,6 +493,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
       // Read an index upfront, so that all searches can be done synchronously.
       // If none exists, it is generated synchronously when needed.
       document.sourceIndex = { index: await document.readIndex() };
+      document.features.indexDistinctSubjectCounts ||= Boolean(document.sourceIndex.index);
+      document.features.indexDistinctObjectCounts ||= Boolean(document.sourceIndex.index);
       document.hasBlankNodes = document.containsBlankNodes();
     }
     if (options.eagerIndex) {

@@ -11,6 +11,7 @@ import type { PageCache } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
 import { TripleDeletions } from '../lib/triples/TripleDeletions';
+import { runSteps } from '../lib/util/Steps';
 import { catHdt } from '../lib/write/catHdt';
 import { serializeHdt } from '../lib/write/serializeHdt';
 import { BF } from './util';
@@ -124,6 +125,13 @@ describe('HdtDocument with bitmaps of many pages', () => {
         .toEqual(await resident.match(undefined, quad.predicate, quad.object).toArray());
     }
     await expect(document.termToIds(DF.literal('o-missing'), TripleComponentRole.object)).resolves.toEqual([]);
+    // Distinct subjects and objects of predicates, from parts of the index that are not loaded yet
+    for (let predicate = 1; predicate <= resident.dictionary.numPredicates; predicate++) {
+      await expect(runSteps(document.searcher.countPredicateSubjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateSubjectsSteps(predicate)));
+      await expect(runSteps(document.searcher.countPredicateObjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateObjectsSteps(predicate)));
+    }
   }
 
   it('produces the same results with paged bitmaps', async() => {
