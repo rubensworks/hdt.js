@@ -1,13 +1,17 @@
 /* eslint-disable no-console */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 
 /**
- * Benchmarks of real time over a generated dataset of about a million triples, for tracking performance in CI,
+ * Benchmarks over a generated dataset of about a million triples, for tracking performance in CI,
  * in the format of the customSmallerIsBetter tool of github-action-benchmark.
+ * Most are timings, which vary with the machine.
+ * Reads over HTTP are also counted in requests and bytes, which do not.
  *
  * node perf/scale.js measure [library root] > results.json
  * node perf/scale.js min <results.json>... > results.json
@@ -29,6 +33,15 @@ const EX = 'http://example.org/';
 const PEOPLE = 125_000;
 const CITIES = 1_000;
 const LOOKUPS = 2_000;
+// Patterns per shape over HTTP, each on a newly opened document
+const REMOTE_PATTERNS = 10;
+// Milliseconds before each HTTP response, so that timings over HTTP mostly count sequential round trips
+const LATENCY = 10;
+// Pages and costs of requests 16 times smaller than the defaults, as if this file were 16 times larger,
+// and paged bitmaps, which the defaults only page in files of more than 500M triples
+const SMALL_PAGES = { pageSize: 1_024, dictionaryPageSize: 4_096, readCost: 16_384, residentSize: 16_384 };
+// Units of counts, which do not vary between runs
+const COUNTS = new Set([ 'requests', 'bytes' ]);
 const type = DF.namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type');
 const person = DF.namedNode('http://xmlns.com/foaf/0.1/Person');
 const name = DF.namedNode('http://xmlns.com/foaf/0.1/name');
@@ -37,6 +50,12 @@ const label = DF.namedNode('http://www.w3.org/2000/01/rdf-schema#label');
 const age = DF.namedNode(`${EX}age`);
 const city = DF.namedNode(`${EX}city`);
 const integer = DF.namedNode('http://www.w3.org/2001/XMLSchema#integer');
+const string = 'http://www.w3.org/2001/XMLSchema#string';
+const [ subjectVariable, predicateVariable, objectVariable ] = [ 's', 'p', 'o' ].map(value => DF.variable(value));
+// Bindings as their entries, which costs less than any bindings of an engine
+const bindingsFactory = <RDF.BindingsFactory> <unknown> {
+  bindings: (entries: [RDF.Variable, RDF.Term][]) => entries,
+};
 const personOf = (i: number): RDF.NamedNode => DF.namedNode(`${EX}person/${i}`);
 const cityOf = (i: number): RDF.NamedNode => DF.namedNode(`${EX}city/${i % CITIES}`);
 
@@ -55,6 +74,60 @@ function* quads(from = 0, to = PEOPLE): Generator<RDF.Quad> {
       yield DF.quad(subject, knows, personOf((i + offset) % PEOPLE));
     }
   }
+}
+
+function toNTriples(term: RDF.Term): string {
+  if (term.termType !== 'Literal') {
+    return `<${term.value}>`;
+  }
+  if (term.language) {
+    return `"${term.value}"@${term.language}`;
+  }
+  return term.datatype.value === string ? `"${term.value}"` : `"${term.value}"^^<${term.datatype.value}>`;
+}
+
+function writeNTriples(path: string, triples: Iterable<RDF.Quad>): void {
+  const file = openSync(path, 'w');
+  let lines: string[] = [];
+  for (const quad of triples) {
+    lines.push(`${toNTriples(quad.subject)} ${toNTriples(quad.predicate)} ${toNTriples(quad.object)} .\n`);
+    if (lines.length === 65_536) {
+      writeSync(file, lines.join(''));
+      lines = [];
+    }
+  }
+  writeSync(file, lines.join(''));
+  closeSync(file);
+}
+
+/**
+ * A fetch function that serves files from memory, answering each request after a delay, and counts them.
+ */
+function serve(files: Map<string, Uint8Array>): { fetch: typeof fetch; counts: { requests: number; bytes: number }} {
+  const counts = { requests: 0, bytes: 0 };
+  const serveFile = async(input: string, init: RequestInit = {}): Promise<Response> => {
+    counts.requests++;
+    await new Promise(done => setTimeout(done, LATENCY));
+    const file = files.get(new URL(input).pathname.slice(1));
+    if (!file) {
+      return new Response(null, { status: 404 });
+    }
+    if (init.method === 'HEAD') {
+      return new Response(null, { headers: [[ 'content-length', String(file.length) ]]});
+    }
+    const [ , first, last ] = /^bytes=(\d+)-(\d+)$/u.exec(new Headers(init.headers).get('range')!)!;
+    const start = Number(first);
+    const end = Math.min(Number(last), file.length - 1);
+    if (start >= file.length) {
+      return new Response(null, { status: 416 });
+    }
+    counts.bytes += end - start + 1;
+    return new Response(file.slice(start, end + 1), {
+      status: 206,
+      headers: [[ 'content-range', `bytes ${start}-${end}/${file.length}` ]],
+    });
+  };
+  return { fetch: <typeof fetch> <unknown> serveFile, counts };
 }
 
 async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> {
@@ -91,6 +164,20 @@ async function time(runs: number, task: () => Promise<unknown>): Promise<number>
   return median(times);
 }
 
+/**
+ * The median time in microseconds per input of running a task on each input, after a first pass over them.
+ */
+async function microseconds<T>(inputs: T[], task: (input: T) => Promise<unknown>): Promise<number> {
+  const run = async(): Promise<void> => {
+    for (const input of inputs) {
+      await task(input);
+    }
+  };
+  // A first pass warms the caches and the optimizing compiler
+  await run();
+  return await time(5, run) * 1000 / inputs.length;
+}
+
 let seed = 42;
 function random(n: number): number {
   seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
@@ -103,7 +190,7 @@ async function measure(root: string): Promise<IEntry[]> {
   const entries: IEntry[] = [];
   const add = (entryName: string, value: number, unit = 'ms'): void => {
     entries.push({ name: entryName, unit, value: Number(value.toFixed(unit === 'ms' ? 1 : 3)) });
-    console.error(`${entryName}: ${value.toFixed(3)} ${unit}`);
+    console.error(`${entryName}: ${COUNTS.has(unit) ? value : value.toFixed(3)} ${unit}`);
   };
   const directory = mkdtempSync(join(tmpdir(), 'hdt-js-scale-'));
   try {
@@ -153,17 +240,98 @@ async function measure(root: string): Promise<IEntry[]> {
       [ '?P? (first 100)', () => [ null, [ name, knows, age ][random(3)], null ] ],
     ];
     for (const [ shape, pattern ] of lookups) {
-      const patterns = Array.from({ length: LOOKUPS }, pattern);
-      // A first pass warms the caches and the optimizing compiler
-      const run = async(): Promise<void> => {
-        for (const [ subject, predicate, object ] of patterns) {
+      add(`lookup ${shape}, up to 100 quads`, await microseconds(
+        Array.from({ length: LOOKUPS }, pattern),
+        async([ subject, predicate, object ]) => {
           for await (const batch of document.matchQuadBatches(subject, predicate, object, undefined, { limit: 100 })) {
             batch.at(0);
           }
+        },
+      ), 'us');
+    }
+
+    // Comunica matches bindings, such as for the bound terms of bind joins, and counts patterns to plan joins
+    const people = (length = LOOKUPS): number[] => Array.from({ length }, () => random(PEOPLE));
+    add('bindings SP?', await microseconds(people(), i => document
+      .matchBindings(bindingsFactory, personOf(i), knows, objectVariable).toArray()), 'us');
+    add('bindings ?PO, in the order of subjects', await microseconds(people(), i => document
+      .matchBindings(bindingsFactory, subjectVariable, city, cityOf(i)).toArray()), 'us');
+    add('bindings ?P? with an unused subject, up to 100', await microseconds(people(), i => document
+      .matchBindings(bindingsFactory, subjectVariable, [ name, knows, age ][i % 3], objectVariable, undefined, {
+        unusedVariables: [ subjectVariable ],
+        limit: 100,
+      }).toArray()), 'us');
+    // Skipping to an offset in a predicate takes milliseconds, so there are fewer of these
+    add('bindings ?P? from an offset, 10', await microseconds(people(LOOKUPS / 10), i => document
+      .matchBindings(bindingsFactory, subjectVariable, knows, objectVariable, undefined, { offset: i, limit: 10 })
+      .toArray()), 'us');
+    add('bindings ??? from an offset, 10', await microseconds(people(), i => document
+      .matchBindings(bindingsFactory, subjectVariable, predicateVariable, objectVariable, undefined, {
+        offset: i * 8,
+        limit: 10,
+      }).toArray()), 'us');
+    add('count S?O', await microseconds(people(), i => document
+      .countQuadsCardinality(personOf(i), null, personOf((i + 7) % PEOPLE))), 'us');
+    add('count ?PO', await microseconds(people(), i => document
+      .countQuadsCardinality(null, knows, personOf(i))), 'us');
+    add('count ??O', await microseconds(people(), i => document
+      .countQuadsCardinality(null, null, cityOf(i))), 'us');
+    const predicates = [ type, name, label, age, city, knows ];
+    const distinctTimes: number[] = [];
+    for (let run = 0; run < 5; run++) {
+      // Distinct counts are cached, so each run counts them on a newly opened document
+      const opened = await library.HdtDocument.fromFile(path);
+      await opened.getIndex();
+      const start = performance.now();
+      for (const predicate of predicates) {
+        opened.countDistinctTerms!([ 'subject' ], [ undefined, predicate ]);
+        opened.countDistinctTerms!([ 'object' ], [ undefined, predicate ]);
+      }
+      distinctTimes.push(performance.now() - start);
+      await opened.close();
+    }
+    add('distinct subjects and objects of each predicate', median(distinctTimes));
+
+    // Cold patterns over HTTP, of 6 shapes, each counted and then matched like Comunica does
+    const server = serve(new Map([
+      [ 'people.hdt', bytes ],
+      [ 'people.hdt.index.v1-1', readFileSync(`${path}.index.v1-1`) ],
+      [ 'people.hdt.ranks', await document.serializeRanks() ],
+      [ 'people.hdt.index.v1-1.ranks', await document.serializeIndexRanks() ],
+    ]));
+    // The same patterns, whichever benchmarks come before
+    seed = 42;
+    const remoteLookups: typeof lookups = [ ...lookups, [ 'SP?', () => [ personOf(random(PEOPLE)), knows, null ] ]];
+    const remotePatterns = remoteLookups.flatMap(([ , pattern ]) => Array.from({ length: REMOTE_PATTERNS }, pattern));
+    for (const [ suffix, options ] of <const> [[ '', {}], [ ' with small pages', SMALL_PAGES ]]) {
+      const opening = { requests: 0, bytes: 0 };
+      const milliseconds = await time(3, async() => {
+        server.counts.requests = 0;
+        server.counts.bytes = 0;
+        const remote = await library.HdtDocument.fromUrl('http://hdt.test/people.hdt', { ...options, fetch: server.fetch });
+        Object.assign(opening, server.counts);
+        for (const [ subject, predicate, object ] of remotePatterns) {
+          await remote.countQuadsCardinality(subject, predicate, object);
+          await remote.matchBindings(
+            bindingsFactory,
+            subject ?? subjectVariable,
+            predicate ?? predicateVariable,
+            object ?? objectVariable,
+            undefined,
+            { limit: 100 },
+          ).toArray();
         }
-      };
-      await run();
-      add(`lookup ${shape}, up to 100 quads`, await time(5, run) * 1000 / LOOKUPS, 'us');
+        await remote.close();
+      });
+      const patterns = `${remotePatterns.length} patterns over HTTP${suffix}`;
+      if (suffix === '') {
+        // Opening does not depend on the page size
+        add('open over HTTP: requests', opening.requests, 'requests');
+        add('open over HTTP: bytes', opening.bytes, 'bytes');
+      }
+      add(`${patterns}: requests`, server.counts.requests, 'requests');
+      add(`${patterns}: bytes`, server.counts.bytes, 'bytes');
+      add(`${patterns}, ${LATENCY} ms per request`, milliseconds);
     }
     await document.close();
 
@@ -173,6 +341,17 @@ async function measure(root: string): Promise<IEntry[]> {
       await dataset.update({ insert: [ DF.quad(personOf(next++), type, person) ]});
     }));
     await dataset.close();
+
+    // The command line interface of the given library, if it has one
+    const cli = join(root, 'bin', 'hdt-js.js');
+    if (existsSync(cli)) {
+      const ntriples = join(directory, 'people.nt');
+      writeNTriples(ntriples, quads());
+      add('hdt-js create from 1M N-Triples', await time(1, () => promisify(execFile)(
+        process.execPath,
+        [ cli, 'create', ntriples, '-o', join(directory, 'created.hdt') ],
+      )));
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -189,6 +368,10 @@ function minimum(results: IEntry[][]): IEntry[] {
   }));
 }
 
+function format(entry: IEntry): string {
+  return `${COUNTS.has(entry.unit) ? entry.value.toLocaleString('en-US') : entry.value} ${entry.unit}`;
+}
+
 function compare(
   head: IEntry[],
   base: IEntry[],
@@ -200,25 +383,38 @@ function compare(
   const rows = head.map((entry) => {
     const previous = base.find(other => other.name === entry.name);
     if (!previous) {
-      return `| ${entry.name} | ${entry.value} ${entry.unit} | | new |`;
+      return { entry, row: `| ${entry.name} | ${format(entry)} | | new |` };
     }
     const ratio = entry.value / previous.value;
-    const flag = ratio > 1.2 ? ' :warning:' : (ratio < 0.8 ? ' :rocket:' : '');
-    return `| ${entry.name} | ${entry.value} ${entry.unit} | ${previous.value} ${previous.unit} | ${ratio.toFixed(2)}${flag} |`;
+    // Counts do not vary between runs, so any change is flagged
+    const [ worse, better ] = COUNTS.has(entry.unit) ? [ 1, 1 ] : [ 1.2, 0.8 ];
+    const change = ratio > worse ? 'worse' : (ratio < better ? 'better' : undefined);
+    const flag = change === 'worse' ? ' :warning:' : (change === 'better' ? ' :rocket:' : '');
+    return {
+      entry,
+      change,
+      row: `| ${entry.name} | ${format(entry)} | ${format(previous)} | ${ratio.toFixed(2)}${flag} |`,
+    };
   });
-  const slower = head.filter((entry) => {
-    const previous = base.find(other => other.name === entry.name);
-    return previous && entry.value / previous.value > 1.2;
-  }).length;
+  const summary = (counts: boolean, worse: string, better: string): string => {
+    const compared = rows.filter(({ entry }) => COUNTS.has(entry.unit) === counts &&
+      base.some(other => other.name === entry.name));
+    const number = (change?: string): number => compared.filter(row => row.change === change).length;
+    return `${number('worse')} ${worse}, ${number('better')} ${better}, ${number()} unchanged`;
+  };
+  const header = '| Benchmark | This pull request | Base | Ratio |\n|-|-|-|-|\n';
+  const changed = rows.filter(({ change }) => change);
   return [
     '<!-- performance-comparison -->\n\n# Performance\n\n',
-    slower === 0 ?
-      'No benchmark is more than 20% slower.\n\n' :
-      `${slower} of ${head.length} benchmarks are more than 20% slower.\n\n`,
-    '| Benchmark | This pull request | Base | Ratio |\n|-|-|-|-|\n',
-    rows.join('\n'),
-    `\n\nThe best of 2 runs each of ${headSha} and the base commit ${baseSha}, on the same CI machine. `,
-    'Shared CI machines vary by about 10% between runs, so only larger changes are meaningful.\n\n',
+    `Timings: ${summary(false, 'more than 20% slower', 'more than 20% faster')}.\n`,
+    `Requests and bytes over HTTP: ${summary(true, 'more', 'fewer')}.\n\n`,
+    changed.length > 0 ? `${header}${changed.map(({ row }) => row).join('\n')}\n\n` : '',
+    `<details><summary>All ${rows.length} benchmarks</summary>\n\n${header}`,
+    rows.map(({ row }) => row).join('\n'),
+    '\n\n</details>\n\n',
+    `The best of 2 runs each of ${headSha} and the base commit ${baseSha}, on the same CI machine. `,
+    'Shared CI machines vary by about 10% between runs, so only larger changes of timings are meaningful. ',
+    'Requests and bytes do not vary between runs, so any change of them is.\n\n',
     `See the [history of the base branch](${history}). Measured by [this CI run](${runUrl}).\n`,
   ].join('');
 }
