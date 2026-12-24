@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797939853156,
+  "lastUpdate": 1798085408619,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -383,6 +383,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 60136,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "156b9c91edd29df0d64310444f7761d086d79660",
+          "message": "Merge http-promote into bgp-evaluation\n\nThis brings in master through http-reads and http-promote. Conflicts:\n\n- Features of HdtDocument and HdtUnion, and their tests: master's\n  distinct counts, unused variables and offsets with this branch's bgp.\n- README: master's sentence on offsets and limits, followed by this\n  branch's paragraph on matchBgp and countBgp.\n\nMaster counts subject-object patterns exactly, so the evaluator's\nfallback of searching a pattern whose count is inexact was no longer\ncovered while it waits for data. A test now estimates patterns of a\npaged document without an index, which still takes that path.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T04:06:43Z",
+          "tree_id": "bdc74745b6a79b33468470da356593a34241e4f7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/156b9c91edd29df0d64310444f7761d086d79660"
+        },
+        "date": 1798085408407,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 211798,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61952,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 214628,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64385,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 211825,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61973,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 214481,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64297,
             "unit": "bytes"
           }
         ]
