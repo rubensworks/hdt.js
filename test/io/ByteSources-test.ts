@@ -106,6 +106,43 @@ describe('ByteSourceFile', () => {
   });
 });
 
+/**
+ * A fetch of which responses wait until they are released, which records the started ranges and the concurrency.
+ */
+function createGatedFetch(
+  files: Record<string, Uint8Array<ArrayBuffer>>,
+  options: { ranges?: boolean } = {},
+): typeof fetch & { started: string[]; peak: number; release: () => Promise<void>; releaseAll: () => Promise<void> } {
+  const inner = createFetch(files, options);
+  const gates: (() => void)[] = [];
+  let active = 0;
+  const fetchFunction = async(input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    gated.started.push((<Record<string, string>> init!.headers).range);
+    active++;
+    gated.peak = Math.max(gated.peak, active);
+    await new Promise<void>(resolve => gates.push(resolve));
+    active--;
+    return inner(input, init);
+  };
+  const gated = Object.assign(fetchFunction, {
+    started: <string[]> [],
+    peak: 0,
+    async release(): Promise<void> {
+      gates.shift()!();
+      // Let the response and the start of the next requests through
+      for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    },
+    async releaseAll(): Promise<void> {
+      while (gates.length > 0) {
+        await gated.release();
+      }
+    },
+  });
+  return gated;
+}
+
 describe('ByteSourceHttp', () => {
   const url = 'http://example.org/data';
 
@@ -194,5 +231,108 @@ describe('ByteSourceHttp', () => {
     await expect(source.read(10, 1)).resolves.toEqual(new Uint8Array([ 10 ]));
     expect(fetch.requests).toHaveLength(1);
     spy.mockRestore();
+  });
+
+  describe('with a maximum of concurrent requests', () => {
+    const large = new Uint8Array(50_000).map((_, i) => i % 251);
+
+    it('makes reads wait, and joins waiting reads that are close', async() => {
+      const fetch = createGatedFetch({ [url]: large });
+      // Waiting reads less than 1024 / 2 bytes apart are joined
+      const source = new ByteSourceHttp(url, { fetch, readCost: 1_024, maxRequests: 2 });
+      const ranges = [
+        [ 0, 10 ],
+        [ 5_000, 10 ],
+        [ 20_000, 10 ],
+        [ 20_000, 5 ],
+        [ 20_100, 10 ],
+        [ 20_700, 10 ],
+        [ 40_000, 10 ],
+      ];
+      const reads = ranges.map(([ offset, length ]) => source.read(offset, length));
+      expect(fetch.started).toEqual([ 'bytes=0-9', 'bytes=5000-5009' ]);
+      await fetch.release();
+      expect(fetch.started.slice(2)).toEqual([ 'bytes=20000-20109' ]);
+      await fetch.release();
+      expect(fetch.started.slice(3)).toEqual([ 'bytes=20700-20709' ]);
+      await fetch.releaseAll();
+      expect(fetch.started.slice(4)).toEqual([ 'bytes=40000-40009' ]);
+      expect(fetch.peak).toBe(2);
+      const results = await Promise.all(reads);
+      expect(results).toEqual(ranges.map(([ offset, length ]) => large.subarray(offset, offset + length)));
+    });
+
+    it('joins waiting reads on both sides of the oldest one', async() => {
+      const fetch = createGatedFetch({ [url]: large });
+      const source = new ByteSourceHttp(url, { fetch, readCost: 1_024, maxRequests: 1 });
+      const ranges = [[ 100, 10 ], [ 5_000, 10 ], [ 4_500, 10 ], [ 5_500, 10 ], [ 1_000, 10 ], [ 30_000, 10 ]];
+      const reads = ranges.map(([ offset, length ]) => source.read(offset, length));
+      await fetch.releaseAll();
+      expect(fetch.started)
+        .toEqual([ 'bytes=100-109', 'bytes=4500-5509', 'bytes=1000-1009', 'bytes=30000-30009' ]);
+      expect(fetch.peak).toBe(1);
+      const results = await Promise.all(reads);
+      expect(results).toEqual(ranges.map(([ offset, length ]) => large.subarray(offset, offset + length)));
+    });
+
+    it('does not join reads into requests of more than 16 MiB', async() => {
+      const huge = new Uint8Array(27_000_000);
+      huge[20_000_000] = 3;
+      const fetch = createGatedFetch({ [url]: huge });
+      const source = new ByteSourceHttp(url, { fetch, maxRequests: 1 });
+      const reads = [
+        source.read(0, 1),
+        source.read(9_001_000, 9_000_000),
+        source.read(1_000, 9_000_000),
+        source.read(18_001_000, 8_000_000),
+      ];
+      await fetch.releaseAll();
+      expect(fetch.started).toEqual([
+        'bytes=0-0',
+        'bytes=9001000-18000999',
+        'bytes=1000-9000999',
+        'bytes=18001000-26000999',
+      ]);
+      expect((await reads[3])[1_999_000]).toBe(3);
+    });
+
+    it('rejects all joined reads of a request that fails', async() => {
+      const fetch = createGatedFetch({});
+      const source = new ByteSourceHttp(url, { fetch, maxRequests: 1 });
+      const errors = [ source.read(0, 1), source.read(10, 1), source.read(12, 1) ]
+        .map(read => read.then(() => '', (error: Error) => error.message));
+      await fetch.releaseAll();
+      expect(fetch.started).toEqual([ 'bytes=0-0', 'bytes=10-12' ]);
+      await expect(Promise.all(errors)).resolves
+        .toEqual(Array.from({ length: 3 }, () => 'Could not read http://example.org/data (HTTP status 404)'));
+    });
+
+    it('serves waiting reads from the full body if ranges are not supported', async() => {
+      const fetch = createGatedFetch({ [url]: DATA }, { ranges: false });
+      const source = new ByteSourceHttp(url, { fetch, maxRequests: 1 });
+      const reads = [ source.read(10, 3), source.read(20, 2) ];
+      await fetch.releaseAll();
+      expect(fetch.started).toEqual([ 'bytes=10-12' ]);
+      await expect(reads[1]).resolves.toEqual(new Uint8Array([ 20, 21 ]));
+    });
+
+    it('starts at most 64 requests by default, and joins no reads without a maximum', async() => {
+      const fetch = createGatedFetch({ [url]: large });
+      const source = new ByteSourceHttp(url, { fetch });
+      const reads = Array.from({ length: 70 }, (_, i) => source.read(i * 100, 10));
+      expect(fetch.started).toHaveLength(64);
+      await fetch.releaseAll();
+      // Reads that wait are joined if they are less than 256 KiB / 64 apart
+      expect(fetch.started.slice(64)).toEqual([ 'bytes=6400-6909' ]);
+      await Promise.all(reads);
+
+      const unlimited = createGatedFetch({ [url]: large });
+      const unlimitedSource = new ByteSourceHttp(url, { fetch: unlimited, maxRequests: Number.POSITIVE_INFINITY });
+      const adjacent = [ unlimitedSource.read(0, 10), unlimitedSource.read(10, 10), unlimitedSource.read(20, 10) ];
+      expect(unlimited.started).toEqual([ 'bytes=0-9', 'bytes=10-19', 'bytes=20-29' ]);
+      await unlimited.releaseAll();
+      expect(unlimited.peak).toBe(3);
+      await Promise.all(adjacent);
+    });
   });
 });

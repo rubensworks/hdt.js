@@ -265,6 +265,16 @@ describe('PagedRegion', () => {
       expect(source.read).toHaveBeenCalledTimes(5);
     });
 
+    it('does not read regions completely of more than 64 MiB', async() => {
+      const source = { ...createSource(), readCost: 1 };
+      const mib = 1_048_576;
+      const region = new PagedRegion(source, new PageCache(1_024 * mib), 0, 80 * mib, 16 * mib);
+      for (const offset of [ 0, 16, 32, 48, 64 ]) {
+        await region.ensure(offset * mib, (offset * mib) + 1);
+      }
+      expect(source.read).toHaveBeenCalledTimes(5);
+    });
+
     it('does not read regions completely that take more than half of the cache', async() => {
       const source = { ...createSource(), readCost: 1 };
       const region = new PagedRegion(source, new PageCache(100), 10, 80, 16);

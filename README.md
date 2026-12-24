@@ -334,7 +334,7 @@ All methods to open HDT files accept the following options:
 | `storeIndex` | writes `<file>.index.v1-1` for `fromFile` | A function that stores the chunks of an index once it is generated, of which failures are ignored. |
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
-| `cacheSize` | 512 MiB for `fromFile`, 128 MiB otherwise | Maximum number of bytes of read pages to keep in memory. |
+| `cacheSize` | 512 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `residentSize` | 1 GiB for `fromFile`, 64 MiB otherwise, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
 | `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
 | `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
@@ -348,7 +348,9 @@ All methods to open HDT files accept the following options:
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
 `fromUrl` additionally accepts a custom `fetch` function, `headers`,
-and `readCost` (default 256 KiB), the cost of a request as a number of bytes.
+`readCost` (default 256 KiB), the cost of a request as a number of bytes,
+and `maxRequests` (default 64), the maximum number of concurrent requests to each file.
+Browsers over HTTP/1.1 are faster with `maxRequests: 6`.
 
 ### Custom sources
 
@@ -521,6 +523,57 @@ While hdt.js is highly performant, the following features are missing in the Jav
   which bitmaps need for rank and select.
 - **64-bit integers**: JavaScript has no 64-bit integers other than the slow `BigInt`. Due to this,
   positions beyond 2^32 need floating-point arithmetic instead of bit operations.
+
+## Command line
+
+Installing this package globally provides the `hdt-js` command:
+
+```bash
+$ npm install -g hdt-js
+```
+
+It reads HDT files, URLs of HDT files, and directories of [updatable datasets](#updatable-datasets):
+
+```bash
+# Statistics, or the header of an HDT file
+hdt-js info data.hdt
+hdt-js info data.hdt --header
+
+# Triples that match a pattern, as N-Triples, where ? and variables such as ?x match any term
+hdt-js search data.hdt '<http://example.org/s>' '?' '?'
+hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>' '?' --limit 10
+hdt-js search data.hdt '?x' '?p' '?x' --count
+hdt-js dump data.hdt > data.nt
+
+# Create index and rank directories next to an HDT file
+hdt-js index data.hdt
+hdt-js ranks data.hdt
+
+# Writing and merging HDT files
+hdt-js create data.nt.gz -o data.hdt --index
+hdt-js cat a.hdt b.hdt --delete removed.nt --insert added.nt -o merged.hdt
+
+# Updatable datasets
+hdt-js dataset create my-dataset data.nt
+hdt-js dataset update my-dataset --delete removed.nt --insert added.nt
+hdt-js dataset compact my-dataset
+```
+
+`hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options, as does a command without arguments.
+
+N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
+Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
+which is not a dependency of this package, and is found if it is installed next to hdt-js or in the current directory,
+such as with `npm install -g rdf-parse`.
+Alternatively, other tools can convert them to N-Triples on standard input:
+
+```bash
+rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
+```
+
+Commands only write the files they are asked for.
+So searches over a file without index generate the index in memory each time it is needed,
+which `hdt-js index` avoids for large files.
 
 ## Development
 
