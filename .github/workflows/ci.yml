@@ -270,8 +270,8 @@ jobs:
           output-file-path: bundle-sizes.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           auto-push: true
-          # Bundle sizes are deterministic, so any increase above this threshold is real
-          alert-threshold: '102%'
+          # Pull requests already report their bundle sizes, so pushes only alert on jumps larger than any so far (6.7%)
+          alert-threshold: '110%'
           # Only pushes to the default branch, since other branches would be compared with their own older results
           comment-on-alert: ${{ github.ref_name == github.event.repository.default_branch }}
           alert-comment-cc-users: '@rubensworks'
