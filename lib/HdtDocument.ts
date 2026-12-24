@@ -200,6 +200,22 @@ export interface IMatchBindingsOptions {
    * which are matched as wildcards without binding them, so that their terms are not decoded.
    */
   unusedVariables?: RDF.Variable[];
+  /**
+   * Number of matching bindings to skip, such as for the OFFSET of a query of a single pattern.
+   * Bindings with an offset or limit are not ordered.
+   */
+  offset?: number;
+  /**
+   * Maximum number of bindings to produce, such as for the LIMIT of a query of a single pattern.
+   */
+  limit?: number;
+}
+
+/**
+ * If the given options skip or limit bindings.
+ */
+function sliced(options: IMatchBindingsOptions | undefined): boolean {
+  return options?.offset !== undefined || options?.limit !== undefined;
 }
 
 /**
@@ -264,6 +280,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     indexDistinctSubjectCounts: boolean;
     indexDistinctObjectCounts: boolean;
     unusedVariables: boolean;
+    offsetLimit: boolean;
   };
 
   /**
@@ -384,10 +401,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexDistinctSubjectCounts: indexedCounts,
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
+      offsetLimit: true,
     };
     if (this.synchronous) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => this
-        .knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables) ??
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
+        (sliced(options) ?
+          undefined :
+          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables)) ??
         runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
@@ -974,7 +994,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term | null | undefined,
     object: RDF.Term | null | undefined,
     graph: RDF.Term | null | undefined,
-    options: IMatchOptions & IMatchBindingsOptions = {},
+    options: IMatchBindingsOptions = {},
   ): ItemSteps<RDF.Bindings> {
     if (!matchesDefaultGraph(graph) ||
       (graph?.termType === 'Variable' && [ subject, predicate, object ].some(term => term?.equals(graph)))) {
@@ -1446,9 +1466,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions & IMatchBindingsOptions = {},
+    options: IMatchBindingsOptions = {},
   ): AsyncIterator<RDF.Bindings> {
-    if (subject && predicate && object && graph && options.offset === undefined && options.limit === undefined) {
+    // Offsets and limits are applied in the order of the index, which can skip over triples without reading them
+    if (subject && predicate && object && graph && !sliced(options)) {
       const ordered = this
         .orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, options.unusedVariables);
       if (ordered) {
@@ -1467,7 +1488,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate?: RDF.Term | null,
     object?: RDF.Term | null,
     graph?: RDF.Term | null,
-    options: IMatchOptions & IMatchBindingsOptions = {},
+    options: IMatchBindingsOptions = {},
   ): AsyncGenerator<RDF.Bindings[]> {
     return HdtDocument.batches(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }

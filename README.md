@@ -125,8 +125,7 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings, counts, nodes, and distinct terms directly.
-
+which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
 ### Counting quads
 
 ```typescript

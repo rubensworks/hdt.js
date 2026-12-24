@@ -85,7 +85,13 @@ describe('HdtUnion', () => {
     expect(union.countNodes).toBeUndefined();
     expect(union.matchNodes).toBeUndefined();
     expect(union.features)
-      .toEqual({ quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, unusedVariables: true });
+      .toEqual({
+        quotedTripleFiltering: true,
+        indexNodes: false,
+        indexDistinctTerms: false,
+        unusedVariables: true,
+        offsetLimit: false,
+      });
   });
 
   it('behaves like a single document', async() => {

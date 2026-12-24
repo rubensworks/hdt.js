@@ -34,6 +34,7 @@ export class HdtUnion implements IRdfJsSourceExtended {
     indexNodes: boolean;
     indexDistinctTerms: boolean;
     unusedVariables: boolean;
+    offsetLimit: boolean;
   };
 
   /**
@@ -91,14 +92,29 @@ export class HdtUnion implements IRdfJsSourceExtended {
     // Nodes and distinct terms of multiple documents would have to be deduplicated
     this.features = documents.length === 1 ?
       documents[0].features :
-        { quotedTripleFiltering: true, indexNodes: false, indexDistinctTerms: false, unusedVariables: true };
+        // Offsets of several documents would have to be counted over all of them
+        {
+          quotedTripleFiltering: true,
+          indexNodes: false,
+          indexDistinctTerms: false,
+          unusedVariables: true,
+          offsetLimit: false,
+        };
     this.hasBlankNodes = documents.every(document => document.hasBlankNodes === false) ?
       false :
       documents.some(document => document.hasBlankNodes) || undefined;
     if (documents.every(document => document.getBindings)) {
-      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => this
-        .candidates(subject, predicate, object)
-        .flatMap(document => document.getBindings!(bindingsFactory, subject, predicate, object, graph, options));
+      this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) => {
+        const documents = this.candidates(subject, predicate, object);
+        if (documents.length === 1) {
+          return documents[0].getBindings!(bindingsFactory, subject, predicate, object, graph, options);
+        }
+        const unused = { unusedVariables: options?.unusedVariables };
+        const all = documents
+          .flatMap(document => document.getBindings!(bindingsFactory, subject, predicate, object, graph, unused));
+        const offset = options?.offset ?? 0;
+        return all.slice(offset, offset + (options?.limit ?? all.length));
+      };
     }
     if (documents.every(document => document.countDistinctTerms)) {
       this.countDistinctTerms = (termNames, filters) => documents
@@ -142,6 +158,12 @@ export class HdtUnion implements IRdfJsSourceExtended {
     const documents = this.candidates(subject, predicate, object);
     if (documents.length === 1) {
       return documents[0].matchBindings(bindingsFactory, subject, predicate, object, graph, options);
+    }
+    if (options?.offset !== undefined || options?.limit !== undefined) {
+      // Offsets of several documents are counted over all of them
+      return new StepsIterator(concatSteps(documents.map(document => () => document
+        .bindingsSteps(bindingsFactory, subject, predicate, object, graph, { unusedVariables: unused }))))
+        .transform({ offset: options.offset ?? 0, limit: options.limit ?? Number.POSITIVE_INFINITY });
     }
     // Without matching documents, the bindings are in the order that the documents would produce
     const order = documents.length === 0 ?
