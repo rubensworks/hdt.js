@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798089130204,
+  "lastUpdate": 1798093832878,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -215,6 +215,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/e0ff5dc57c679dc8949b711542c1b5d3be83f93a"
         },
         "date": 1798089129575,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 212640,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62248,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 215397,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64652,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 212667,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 62270,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 215250,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64566,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "9d0616c4dbf455283fee660778f7ac23cc8b3a1a",
+          "message": "Merge bgp-evaluation into http-defaults\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-24T06:29:08Z",
+          "tree_id": "681836a749e2cd8d49099d088e36e74f20970789",
+          "url": "https://github.com/rubensworks/hdt.js/commit/9d0616c4dbf455283fee660778f7ac23cc8b3a1a"
+        },
+        "date": 1798093832293,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
