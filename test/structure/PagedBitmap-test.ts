@@ -227,6 +227,64 @@ describe('PagedBitmap', () => {
     scan.mockRestore();
   });
 
+  it('pages small bitmaps of sources with a read cost if they have a rank directory', async() => {
+    const expected = randomBitmap(100_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const costly = { ...source(bytes, false), readCost: 1_024 };
+    const crc = await readCrc(costly, bitmap0Location(bytes.length, expected.bits));
+    const entry = { offset: 0, bits: expected.bits, crc, superRanks: expected.superRanks };
+    const read = async(directory: IReadBitmapOptions['directory']): Promise<unknown> =>
+      (await readBitmap(reader(costly, bytes.length), 0, options({ residentSize: bytes.length, directory }))).bitmap;
+    await expect(read(async() => new Map([[ 0, entry ]]))).resolves.toBeInstanceOf(PagedBitmap);
+    // Without a directory, or with an invalid ranks file, they are loaded completely
+    await expect(read(async() => undefined)).resolves.toBeInstanceOf(Bitmap);
+    await expect(read(() => Promise.reject(new Error('invalid')))).resolves.toBeInstanceOf(Bitmap);
+  });
+
+  it('bounds selects without loading data, and loads ranges of selects', async() => {
+    const expected = randomBitmap(500_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const bitmap = <PagedBitmap> await (await readBitmap(reader(source(bytes, false), bytes.length), 0, options()))
+      .bitmap;
+    const superBits = SUPERBLOCK_WORDS * 32;
+    for (const k of [ 1, 77_777, expected.ones ]) {
+      const [ start, end ] = bitmap.selectBounds(k);
+      expect(start).toBeLessThanOrEqual(expected.select1(k));
+      expect(end).toBeGreaterThan(expected.select1(k));
+      expect(end - start).toBeLessThanOrEqual(superBits);
+    }
+    expect(bitmap.selectBounds(0)).toEqual([ -1, 0 ]);
+    expect(bitmap.selectBounds(expected.ones + 1)).toEqual([ expected.bits, expected.bits + 1 ]);
+    expect(bitmap.selectRangeBytes(1, 1)).toBe(SUPERBLOCK_WORDS * 4);
+    expect(bitmap.selectRangeBytes(0, expected.ones + 1))
+      .toBe(Math.ceil(expected.bits / superBits) * SUPERBLOCK_WORDS * 4);
+    expect(bitmap.ensureSelectRange(5, 4)).toBeUndefined();
+    expect(bitmap.ensurePositions([ -10 ], 0, 1, 0)).toBeUndefined();
+    expect(bitmap.ensureSelects([ 0 ], 0, 1, 0)).toBeUndefined();
+    await loaded(pins => bitmap.ensureSelectRange(50_000, 52_000, pins), () => {
+      for (let k = 50_000; k <= 52_000; k += 97) {
+        expect(bitmap.select1(k)).toBe(expected.select1(k));
+      }
+    });
+  });
+
+  it('copies itself into a resident bitmap once all its pages are loaded', async() => {
+    const expected = randomBitmap(100_000, 0.4);
+    const bytes = concatenate(expected.serialize());
+    const bitmap = <PagedBitmap> await (await readBitmap(reader(source(bytes, false), bytes.length), 0, options({
+      cache: new PageCache(1_000_000),
+    }))).bitmap;
+    expect(bitmap.residentIfLoaded()).toBeUndefined();
+    await bitmap.ensureBits(0, expected.bits);
+    const copy = bitmap.residentIfLoaded()!;
+    expect(copy).toBeInstanceOf(Bitmap);
+    expect(copy.location).toEqual(bitmap.location);
+    for (let k = 1; k <= expected.ones; k += 1_009) {
+      expect(copy.select1(k)).toBe(expected.select1(k));
+    }
+    expect(copy.rank1(expected.bits - 1)).toBe(expected.rank1(expected.bits - 1));
+  });
+
   it('loads small bitmaps completely', async() => {
     const expected = randomBitmap(1_000, 0.5);
     const bytes = concatenate(expected.serialize());

@@ -188,8 +188,8 @@ await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks(
 
 Note that this rank directory is not part of the standard HDT format, and is only used by this library.
 Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
-`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file,
-and only read their rank directories if a bitmap is paged.
+`fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
+`fromFile` only reads them if a bitmap is paged.
 
 For files on servers that you can not write to, rank directories can be generated once and stored locally.
 The first time a document is opened over HTTP, its bitmaps are still read,
@@ -313,7 +313,8 @@ All methods to open HDT files accept the following options:
 `indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
-`fromUrl` additionally accepts a custom `fetch` function and `headers`.
+`fromUrl` additionally accepts a custom `fetch` function, `headers`,
+and `readCost` (default 256 KiB), the cost of a request as a number of bytes.
 
 ### Custom sources
 

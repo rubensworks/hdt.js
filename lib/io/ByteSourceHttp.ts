@@ -14,6 +14,11 @@ export interface IByteSourceHttpOptions {
    * Additional request headers.
    */
   headers?: Record<string, string>;
+  /**
+   * The fixed cost of a request, as the number of bytes that could be transferred in the same time.
+   * Defaults to 256 KiB, which is about 20 ms at 100 Mbit/s.
+   */
+  readCost?: number;
 }
 
 /**
@@ -22,6 +27,7 @@ export interface IByteSourceHttpOptions {
  */
 export class ByteSourceHttp implements IByteSource {
   public readonly inMemory = false;
+  public readonly readCost: number;
   private readonly url: string;
   private readonly fetch: typeof fetch;
   private readonly headers: Record<string, string>;
@@ -33,6 +39,7 @@ export class ByteSourceHttp implements IByteSource {
     this.url = url;
     this.fetch = options.fetch ?? ((input, init) => fetch(input, init));
     this.headers = options.headers ?? {};
+    this.readCost = options.readCost ?? 262_144;
   }
 
   public async getSize(): Promise<number> {

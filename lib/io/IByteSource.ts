@@ -27,6 +27,12 @@ export interface IByteSource {
    */
   readonly preferredPageSize?: number;
   /**
+   * The fixed cost of a read, as the number of bytes that could be read in the same time,
+   * for sources of which reads have a latency, such as HTTP.
+   * Parts that are read in many pages are then read completely once their reads cost as much as that.
+   */
+  readonly readCost?: number;
+  /**
    * Optional synchronous variant of `read` into the given array, which avoids asynchronous overhead and copying.
    * Returns the number of bytes that were read, which is only smaller than requested at the end of the source.
    */

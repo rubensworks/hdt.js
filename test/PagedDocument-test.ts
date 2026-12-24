@@ -8,6 +8,7 @@ import type { IHdtDocumentOptions, IHdtFileOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
 import { ByteSourceFile } from '../lib/io/ByteSourceFile';
 import type { PageCache } from '../lib/io/PageCache';
+import { PinSet } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
 import { serializeRanksFile } from '../lib/structure/RankDirectory';
 import type { KeyedStepsIterator } from '../lib/SubjectOrderedSearch';
@@ -64,6 +65,10 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
     for (let i = 0; i < 80_000; i++) {
       quads.push(DF.quad(DF.namedNode(`${EX}s${i}`), DF.namedNode(`${EX}p${i % 5}`), DF.literal(`o${i % 1_000}`)));
+    }
+    // An object with many triples
+    for (let i = 0; i < 5_000; i++) {
+      quads.push(DF.quad(DF.namedNode(`${EX}s${i}`), DF.namedNode(`${EX}p${i % 2}`), DF.namedNode(`${EX}popular`)));
     }
     path = join(mkdtempSync(join(tmpdir(), 'hdt-paged-')), 'data.hdt');
     writeFileSync(path, await collect(serializeHdt(quads)));
@@ -199,7 +204,17 @@ describe('HdtDocument with bitmaps of many pages', () => {
       [`${url}.index.v1-1.ranks`]: await indexed.serializeIndexRanks(),
     };
     // Opening ranges of bitmap data are skipped if the bitmaps are paged
-    await expectSameResults(await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) }));
+    const document = await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) });
+    await expectSameResults(document);
+    const [ popular ] = (await resident.termToIds(DF.namedNode(`${EX}popular`), TripleComponentRole.object))!;
+    await expect(search(document, 0, 2, popular)).resolves.toEqual(await search(resident, 0, 2, popular));
+    // Subjects of which the pages are loaded cost nothing to load along
+    const fresh = await HdtDocument.fromUrl(url, { ...paged, fetch: createFetch(files) });
+    const ys = new Float64Array([ 1, 50_000 ]);
+    await fresh.triples.speculateSubjectsOf(ys, new PinSet());
+    expect(fresh.triples.speculateSubjectsOf(ys, new PinSet())).toBeUndefined();
+    // Without speculative reads, which cost more than another read here
+    await expectSameResults(await HdtDocument.fromUrl(url, { ...paged, readCost: 1, fetch: createFetch(files) }));
 
     const opened = async(options: IHdtDocumentOptions): Promise<number> => {
       const fetch = createFetch(files);

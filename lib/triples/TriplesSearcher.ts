@@ -1,5 +1,6 @@
 import { PinSet } from '../io/PageCache';
 import type { LogArray } from '../structure/LogArray';
+import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
 import { allSteps, loadedSynchronously, runSteps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
@@ -12,6 +13,8 @@ import type { TriplesIndex } from './TriplesIndex';
 const PREDICATE_PROBES = 8;
 // Z values of a subject that are loaded together with its Y values, if they must be loaded
 const SUBJECT_PREFETCH = 16_384;
+// Positions of the object index of which subjects are loaded along with the predicates that bound them
+const SPECULATED_MATCHES = 4_096;
 // Entries of the object index that are read at once when counting distinct objects
 const OBJECT_COUNT_BATCH = 65_536;
 // Distinct objects per predicate id, for each index, which views of a document share
@@ -121,6 +124,7 @@ export class TriplesSearcher {
    */
   public* countSteps(subject: number, predicate: number, object: number, pins: PinSet): Steps<ITripleCount> {
     const { triples, deletions } = this;
+    triples.useLoadedBitmaps();
     if (subject > 0) {
       if (subject > triples.numSubjects) {
         return { count: 0, exact: true };
@@ -210,6 +214,7 @@ export class TriplesSearcher {
    */
   public* searchSteps(subject: number, predicate: number, object: number, options: ISearchOptions): SearchSteps {
     const triples = this.triples;
+    triples.useLoadedBitmaps();
     if (options.limit <= 0) {
       return;
     }
@@ -283,6 +288,7 @@ export class TriplesSearcher {
     memo: ISubjectRangeMemo,
   ): SearchSteps {
     const triples = this.triples;
+    triples.useLoadedBitmaps();
     const to = Math.min(toSubject, triples.numSubjects + 1);
     if (fromSubject >= to) {
       return;
@@ -377,7 +383,9 @@ export class TriplesSearcher {
    * Get the index, only yielding if it was not loaded before.
    */
   protected* indexSteps(): Steps<TriplesIndex | undefined> {
-    return yield* this.getIndexSteps();
+    const index = yield* this.getIndexSteps();
+    index?.useLoadedBitmaps();
+    return index;
   }
 
   /**
@@ -1119,7 +1127,7 @@ export class TriplesSearcher {
     const starts = index.objectBitmap.ensureSelect(object - 1, pins);
     const ends = index.objectBitmap.ensureSelect(object, pins);
     if (starts ?? ends) {
-      yield Promise.all([ starts, ends ]).then(() => {});
+      yield Promise.all([ starts, ends, this.speculateObject(index, object, pins) ]).then(() => {});
     }
     const from = object === 1 ? 0 : index.objectBitmap.select1(object - 1) + 1;
     const to = index.objectBitmap.select1(object) + 1;
@@ -1128,6 +1136,71 @@ export class TriplesSearcher {
     }
     const [ start, end ] = yield* this.lowerBoundsPredicate(index, from, to, [ predicate, predicate + 1 ], pins);
     return [ start, end ];
+  }
+
+  /**
+   * Start loading the part of the object index that an object can span, while its range is loaded,
+   * if that costs less than another read of the source.
+   */
+  protected speculateObject(index: TriplesIndex, object: number, pins: PinSet): Promise<void> | undefined {
+    const { objectBitmap, objectArray } = index;
+    const cost = objectArray.region.source.readCost;
+    if (!cost || !(objectBitmap instanceof PagedBitmap)) {
+      return undefined;
+    }
+    const from = objectBitmap.selectBounds(object - 1)[0] + 1;
+    const to = Math.min(objectArray.length, objectBitmap.selectBounds(object)[1] + 1);
+    return ((to - from) * objectArray.bits) / 8 <= cost ? objectArray.ensure(from, to, pins) : undefined;
+  }
+
+  /**
+   * If the predicates of all given positions of the object index can be loaded at once
+   * for less than the cost of another read, which is checked only if the entries are loaded.
+   */
+  protected cheapPredicates(objectArray: LogArray, from: number, to: number): boolean {
+    const { arrayY } = this.triples;
+    const cost = arrayY.region.source.readCost;
+    if (!cost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
+      return false;
+    }
+    const { region } = arrayY;
+    const pages = new Set<number>();
+    for (let i = from; i < to; i++) {
+      if (!objectArray.isLoaded(i)) {
+        return false;
+      }
+      const page = Math.floor((objectArray.get(i) * arrayY.bits) / 8 / region.pageSize);
+      if (!region.pages[page]) {
+        pages.add(page);
+      }
+    }
+    return pages.size * region.pageSize <= cost;
+  }
+
+  /**
+   * Start loading the subjects of the positions that can still match, from the first to the last remaining position,
+   * if their index entries are loaded, and if that costs less than another read.
+   * Searches of the matches need them next.
+   */
+  protected speculateMatchSubjects(
+    objectArray: LogArray,
+    lows: number[],
+    highs: number[],
+    pins: PinSet,
+  ): Promise<void> | undefined {
+    const from = Math.min(...lows);
+    const to = Math.max(...highs);
+    if (to - from > SPECULATED_MATCHES) {
+      return undefined;
+    }
+    const ys = new Float64Array(to - from);
+    for (let i = from; i < to; i++) {
+      if (!objectArray.isLoaded(i)) {
+        return undefined;
+      }
+      ys[i - from] = objectArray.get(i);
+    }
+    return this.triples.speculateSubjectsOf(ys, pins);
   }
 
   /**
@@ -1164,10 +1237,11 @@ export class TriplesSearcher {
       // Since this must wait for data anyway, several positions per range are compared per load
       const probes: number[][] = [];
       const ranges: number[] = [];
+      const compareAll = this.cheapPredicates(objectArray, Math.min(...lows), Math.max(...highs));
       for (const [ i, low ] of lows.entries()) {
         const high = highs[i];
         const targetProbes: number[] = [];
-        if (high - low <= PREDICATE_PROBES) {
+        if (compareAll || high - low <= PREDICATE_PROBES) {
           for (let position = low; position < high; position++) {
             targetProbes.push(position);
           }
@@ -1194,7 +1268,8 @@ export class TriplesSearcher {
       }
       const loadingY = arrayY.ensureIndexes(ys, 0, ys.length, pins);
       if (loadingY) {
-        yield loadingY;
+        const loadingSubjects = this.speculateMatchSubjects(objectArray, lows, highs, pins);
+        yield Promise.all([ loadingY, loadingSubjects ]).then(() => {});
       }
       for (const [ i, targetProbes ] of probes.entries()) {
         for (const position of targetProbes) {
