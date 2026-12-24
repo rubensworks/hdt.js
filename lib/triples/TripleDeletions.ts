@@ -1,3 +1,4 @@
+import { BigMap, BigSet } from 'big-collections';
 import { PinSet } from '../io/PageCache';
 import { Bitmap } from '../structure/Bitmap';
 import { wordOf } from '../util/Bits';
@@ -65,7 +66,14 @@ export class TripleDeletions {
    * @param triples The triples of the file.
    */
   public static empty(triples: BitmapTriples): TripleDeletions {
-    return new TripleDeletions(triples.numTriples, new Float64Array(0), new Map(), new Map(), new Map(), new Map());
+    return new TripleDeletions(
+      triples.numTriples,
+      new Float64Array(0),
+      new Map(),
+      new BigMap(),
+      new Map(),
+      new BigMap(),
+    );
   }
 
   /**
@@ -81,12 +89,16 @@ export class TripleDeletions {
    * Create deletions that also contain the given positions, as steps.
    */
   public* withSteps(triples: BitmapTriples, positions: Iterable<number>): Steps<TripleDeletions> {
+    // Collections of objects and positions can exceed the 2^24 entries of native ones
     const predicateCounts = new Map(this.predicateCounts);
-    const objectCounts = new Map(this.objectCounts);
+    const objectCounts = new BigMap(this.objectCounts);
     const predicateObjectCounts = new Map([ ...this.predicateObjectCounts ]
-      .map(([ predicate, counts ]) => [ predicate, new Map(counts) ]));
-    const objectYs = new Map([ ...this.objectYs ].map(([ object, ys ]) => [ object, new Set(ys) ]));
-    const added = [ ...new Set(positions) ]
+      .map(([ predicate, counts ]) => [ predicate, new BigMap(counts) ]));
+    const objectYs = new BigMap<number, Set<number>>();
+    for (const [ object, ys ] of this.objectYs) {
+      objectYs.set(object, new BigSet(ys));
+    }
+    const added = [ ...new BigSet(positions) ]
       .filter((position) => {
         if (!Number.isInteger(position) || position < 0 || position >= triples.numTriples) {
           throw new RangeError(`Invalid triple position ${position}`);
@@ -113,13 +125,13 @@ export class TripleDeletions {
         increment(objectCounts, object);
         let counts = predicateObjectCounts.get(predicate);
         if (!counts) {
-          counts = new Map();
+          counts = new BigMap();
           predicateObjectCounts.set(predicate, counts);
         }
         increment(counts, object);
         let ys = objectYs.get(object);
         if (!ys) {
-          ys = new Set();
+          ys = new BigSet();
           objectYs.set(object, ys);
         }
         ys.add(y);

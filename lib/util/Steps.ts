@@ -105,6 +105,16 @@ export function runStepsSynchronously<T>(steps: Steps<T>): T {
 }
 
 /**
+ * The value of a step of data that must not be loaded asynchronously.
+ */
+export function loaded<T>(step: T | Promise<void>): T {
+  if (step instanceof Promise) {
+    throw new TypeError('Data could not be loaded synchronously');
+  }
+  return step;
+}
+
+/**
  * Collect the items of steps that must not load data asynchronously.
  */
 export function runItemStepsSynchronously<T>(steps: ItemSteps<T>): T[] {

@@ -6,7 +6,7 @@ Since format version 2, it also holds the byte ranges that opening reads and sam
 so that reading over HTTP needs fewer round trips.
 It only contains counts, offsets and short prefixes of some terms, and no triples or bits of the bitmaps,
 so it can always be generated again.
-It is specific to hdt.js: it is not part of the HDT standard, and other HDT tools ignore it.
+This ranks file is not part of the HDT standard, so other HDT tools will ignore it.
 
 ## Purpose
 
