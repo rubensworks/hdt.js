@@ -72,7 +72,8 @@ export async function* serializeHdtStrings(
   options: ISerializeHdtOptions = {},
 ): AsyncGenerator<Uint8Array> {
   yield* serializeTriples(async(add) => {
-    for await (const strings of batches) {
+    // Without the cast, TypeScript 6.0 can type the batches as any, depending on what it checked before
+    for await (const strings of <AsyncIterable<string[]>> batches) {
       if (strings.length % 3 !== 0) {
         throw new Error(`Batches of triples must have three strings per triple, but one has ${strings.length}`);
       }
