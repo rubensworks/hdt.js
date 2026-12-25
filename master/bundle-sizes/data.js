@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798213820320,
+  "lastUpdate": 1798215900442,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -2007,6 +2007,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/87414eddea1750076ce1ad690b8eafd115f4f954"
         },
         "date": 1798213820090,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 194912,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 56704,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 198056,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 58944,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 194939,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 56726,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 197907,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 58857,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "861a3f08e24437fc2d3418b139e453ef69a82bd4",
+          "message": "Cast the batches of serializeHdtStrings to avoid a lint error by order\n\nLint of master failed in CI on the squash merge of #15, while the same\ntree passed in the CI of the pull request. TypeScript 6.0.3 types the\nloop variable of a for await over AsyncIterable<string[]> |\nIterable<string[]> as any once it has checked an async generator\nfunction that is passed as that union, as a test of serializeHdtStrings\ndoes. Which of the two it checks first depends on the order in which\nESLint lints files, so lint failed in 2 of 8 random orders, and in 3 of\n4 runs that lint that test and then serializeHdt.ts. A file of 7 lines\nreproduces it with the TypeScript API alone.\n\nIterating the batches as AsyncIterable<string[]> gives string[] in any\norder, and for await still iterates sync iterables. Lint passed in all\nof 20 random orders with this change, including the 2 that failed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-25T16:10:49Z",
+          "tree_id": "ac7879cf2dd203a766980033958bd6334492ee42",
+          "url": "https://github.com/rubensworks/hdt.js/commit/861a3f08e24437fc2d3418b139e453ef69a82bd4"
+        },
+        "date": 1798215900222,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
