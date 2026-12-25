@@ -251,12 +251,6 @@ Graphs are ignored, duplicate triples are removed,
 and literals of type `xsd:string` are written without datatype, as RDF/JS does not distinguish them from plain literals.
 The header can be configured via the `baseIri` and `issued` options.
 
-Parsers that produce the strings of terms as HDT stores them can skip creating RDF/JS terms with `serializeHdtStrings`,
-which takes an (async) iterable of arrays with three strings per triple, in the order subject, predicate, object:
-IRIs without angle brackets, blank nodes as `_:label`, and literals in unescaped N-Triples form,
-such as `"chat"@fr` or `"1"^^<http://www.w3.org/2001/XMLSchema#integer>`, as `TermConverter.termToString` gives them.
-The `hdt-js create` command does this for N-Triples and N-Quads.
-
 Terms and triples are collected in memory up to a `memoryBudget` in bytes,
 which defaults to half of the maximum size of the JavaScript heap.
 Beyond it, the collected triples are written to a chunk, and all chunks are merged at the end,
