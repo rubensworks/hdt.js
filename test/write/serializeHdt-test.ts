@@ -6,20 +6,24 @@ import { DataFactory } from 'rdf-data-factory';
 import { parseControlInformation } from '../../lib/format/ControlInformation';
 import { HdtDocument } from '../../lib/HdtDocument';
 import type { QuadSource } from '../../lib/write/buildHdt';
-import { serializeHdt } from '../../lib/write/serializeHdt';
+import { serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
 import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
 import { normalizedSections } from '../normalizeHdt';
-import { readAsset } from '../util';
+import { readAsset, tripleStrings } from '../util';
 
 const DF = new DataFactory();
 const EX = 'http://ex.org/';
 
-async function write(quads: QuadSource, options?: ISerializeHdtOptions): Promise<Uint8Array> {
+async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
-  for await (const chunk of options ? serializeHdt(quads, options) : serializeHdt(quads)) {
+  for await (const chunk of chunks) {
     parts.push(chunk);
   }
   return new Uint8Array(Buffer.concat(parts));
+}
+
+async function write(quads: QuadSource, options?: ISerializeHdtOptions): Promise<Uint8Array> {
+  return collect(options ? serializeHdt(quads, options) : serializeHdt(quads));
 }
 
 function headerText(hdt: Uint8Array): string {
@@ -89,6 +93,16 @@ describe('serializeHdt', () => {
     expect(new Set((await document.match().toArray()).map(key))).toEqual(new Set(quads.map(key)));
   });
 
+  it('writes long strings', async() => {
+    const quads = [ 'a', 'é😀', 'b'.repeat(2_000) ].map(value => DF.quad(
+      DF.namedNode(`${EX}${value.repeat(300)}`),
+      DF.namedNode(`${EX}p`),
+      DF.literal(value.repeat(500)),
+    ));
+    const document = await HdtDocument.fromBuffer(await write(quads));
+    expect(new Set((await document.match().toArray()).map(key))).toEqual(new Set(quads.map(key)));
+  });
+
   describe('for different kinds of quad sources', () => {
     const quads = [
       DF.quad(DF.namedNode(`${EX}s`), DF.namedNode(`${EX}p`), DF.literal('o')),
@@ -125,5 +139,33 @@ describe('serializeHdt', () => {
       stream.emit('error', new Error('stream'));
       await expect(written).rejects.toThrow('stream');
     });
+  });
+});
+
+describe('serializeHdtStrings', () => {
+  const issued = new Date('2026-01-01T00:00:00Z');
+
+  it.each([ 'writer', 'edge', 'synthetic' ])('writes the same file as serializeHdt for %s', async(name) => {
+    const quads = await (await HdtDocument.fromBuffer(readAsset(`${name}.hdt`))).match().toArray();
+    const strings = tripleStrings(quads);
+    await expect(collect(serializeHdtStrings([ strings.slice(0, 30), [], strings.slice(30) ], { issued })))
+      .resolves.toEqual(await write(quads, { issued }));
+  });
+
+  it('consumes async iterables', async() => {
+    const document = await HdtDocument.fromBuffer(await collect(serializeHdtStrings((async function* () {
+      yield [ `${EX}s`, `${EX}p`, '"o"@en', '_:b', `${EX}p`, `"1"^^<${EX}t>` ];
+      yield [ '_:b', `${EX}p`, `${EX}s` ];
+    })())));
+    expect((await document.match().toArray()).map(key)).toEqual([
+      key(DF.quad(DF.namedNode(`${EX}s`), DF.namedNode(`${EX}p`), DF.literal('o', 'en'))),
+      key(DF.quad(DF.blankNode('b'), DF.namedNode(`${EX}p`), DF.namedNode(`${EX}s`))),
+      key(DF.quad(DF.blankNode('b'), DF.namedNode(`${EX}p`), DF.literal('1', DF.namedNode(`${EX}t`)))),
+    ]);
+  });
+
+  it('rejects batches without three strings per triple', async() => {
+    await expect(collect(serializeHdtStrings([[ `${EX}s`, `${EX}p`, `${EX}o` ], [ `${EX}s`, `${EX}p` ]])))
+      .rejects.toThrow('Batches of triples must have three strings per triple, but one has 2');
   });
 });

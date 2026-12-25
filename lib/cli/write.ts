@@ -1,13 +1,13 @@
 import { catHdt } from '../write/catHdt';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { serializeHdt } from '../write/serializeHdt';
+import { serializeHdtStrings } from '../write/serializeHdt';
 import type { IOptionsConfig, IOptionValues } from './args';
 import { parseSize } from './args';
 import type { ICommand, ICommandContext } from './command';
 import { expectArguments, requireOption } from './command';
 import { UsageError } from './errors';
 import type { IInputOptions } from './inputs';
-import { readInputs } from './inputs';
+import { readInputs, readInputStrings } from './inputs';
 import { outputFile, writeIndex, writeOutput, writeRanks } from './outputs';
 import type { IOpenedSource } from './sources';
 import { openSource } from './sources';
@@ -121,8 +121,8 @@ Graphs are ignored, and blank nodes with the same label in different inputs are 
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1, Number.POSITIVE_INFINITY);
     const memoryBudget = parseSize(this.name, 'memory-budget', <string | undefined>values.memoryBudget);
-    const quads = readInputs(positionals, inputOptions(this, context, values));
-    await writeHdt(this, context, values, () => serializeHdt(quads, {
+    const triples = readInputStrings(positionals, inputOptions(this, context, values));
+    await writeHdt(this, context, values, () => serializeHdtStrings(triples, {
       memoryBudget,
       baseIri: <string | undefined>values.baseIri,
     }));

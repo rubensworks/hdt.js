@@ -1,6 +1,14 @@
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
-import { NTriplesParser, parseNTriples, termToNTriples, tripleToNTriples } from '../../lib/cli/NTriples';
+import {
+  NTriplesParser,
+  NTriplesStringParser,
+  parseNTriples,
+  parseNTriplesStrings,
+  termToNTriples,
+  tripleToNTriples,
+} from '../../lib/cli/NTriples';
+import { TermConverter } from '../../lib/dictionary/TermConverter';
 
 const DF = new DataFactory();
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
@@ -11,8 +19,8 @@ async function* chunks(...texts: string[]): AsyncGenerator<string> {
 
 async function parse(...texts: string[]): Promise<RDF.Quad[]> {
   const quads: RDF.Quad[] = [];
-  for await (const quad of parseNTriples(chunks(...texts), 'data.nt')) {
-    quads.push(quad);
+  for await (const batch of parseNTriples(chunks(...texts), 'data.nt')) {
+    quads.push(...batch);
   }
   return quads;
 }
@@ -20,6 +28,47 @@ async function parse(...texts: string[]): Promise<RDF.Quad[]> {
 function line(text: string): RDF.Quad | undefined {
   return new NTriplesParser('data.nt').parseLine(text, 3);
 }
+
+function lineStrings(text: string): string[] | undefined {
+  const strings: string[] = [];
+  return new NTriplesStringParser('data.nt').parseLine(text, 3, strings) ? strings : undefined;
+}
+
+/**
+ * The HDT strings of the triple of the quad of a line.
+ */
+function quadStrings(text: string): string[] | undefined {
+  const quad = line(text);
+  return quad && [ quad.subject, quad.predicate, quad.object ].map(term => TermConverter.termToString(term));
+}
+
+const LINES = [
+  '<http://ex.org/s> <http://ex.org/p> <http://ex.org/o> .',
+  '<http://ex.org/\\u0020s\\U0001F600> <http://ex.org/p> <http://ex.org/é> .',
+  '_:b0 <p> _:b1 .',
+  '_:a.b <p> _:c.d. ',
+  '<s> <p> "plain" .',
+  '<s> <p> "" .',
+  '<s> <p> "a\\"b\\\\c\\nd\\u00E9\\U0001F600" .',
+  '<s> <p> "a"@en .',
+  '<s> <p> "a"@en-GB .',
+  '<s> <p> "a\\t"@nl-be .',
+  '<s> <p> "a"@ar--rtl .',
+  '<s> <p> "a"@AR--LTR .',
+  '<s> <p> "a\\""@ar--ltr .',
+  '<s> <p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .',
+  '<s> <p> "1\\n"^^<http://www.w3.org/2001/XMLSchema#integer> .',
+  '<s> <p> "1"^^<http://ex.org/\\u0041> .',
+  '<s> <p> "a"^^<http://www.w3.org/2001/XMLSchema#string> .',
+  '<s> <p> "a\\r"^^<http://www.w3.org/2001/XMLSchema#string> .',
+  '<s> <p> "a"^^<http://www.w3.org/2001/XMLSchema\\u0023string> .',
+  '<s> <p> "a"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString> .',
+  '<s> <p> "a"^^<> .',
+  '<s><p>"o"^^<t>.',
+  '\t<s>\t<p>\t"o"@de\t.\t# comment',
+  '<s> <p> "o" <g> .',
+  '<s> <p> "o"@en _:g .',
+];
 
 describe('termToNTriples', () => {
   it('writes IRIs, escaping characters that IRIs can not contain', () => {
@@ -132,7 +181,77 @@ describe('NTriplesParser', () => {
   });
 });
 
+describe('NTriplesStringParser', () => {
+  it.each(LINES)('parses %s into the HDT strings of the terms of NTriplesParser', (text) => {
+    expect(lineStrings(text)).toEqual(quadStrings(text));
+  });
+
+  it('parses triples into HDT strings', () => {
+    expect(lineStrings('_:b0 <http://ex.org/p> "a"@EN-gb <http://ex.org/g> .')).toEqual([ '_:b0', 'http://ex.org/p', '"a"@en-gb' ]);
+    expect(lineStrings('<s> <p> "a\\"b"^^<t> .')).toEqual([ 's', 'p', '"a"b"^^<t>' ]);
+  });
+
+  it('appends to the strings of earlier lines', () => {
+    const parser = new NTriplesStringParser('data.nt');
+    const strings: string[] = [];
+    expect(parser.parseLine('<a> <b> <c> .', 1, strings)).toBe(true);
+    expect(parser.parseLine('# comment', 2, strings)).toBe(false);
+    expect(parser.parseLine('', 3, strings)).toBe(false);
+    expect(parser.parseLine('<d> <e> "f" .', 4, strings)).toBe(true);
+    expect(strings).toEqual([ 'a', 'b', 'c', 'd', 'e', '"f"' ]);
+  });
+
+  it.each([
+    [ '"s" <p> <o> .', 'A subject can not be a literal' ],
+    [ '<s> _:p <o> .', 'A predicate must be an IRI' ],
+    [ '<s> <p> <o> "g" .', 'A graph can not be a literal' ],
+    [ '<s> <p> "o"@en--up .', 'Unknown direction up' ],
+    [ '<s> <p> "\\x" .', 'Invalid escape \\x' ],
+    [ '<s> <p>', 'Expected the object' ],
+  ])('rejects %s like NTriplesParser', (text, message) => {
+    expect(() => lineStrings(text)).toThrow(`data.nt, line 3: ${message}`);
+  });
+});
+
+describe('parseNTriplesStrings', () => {
+  async function parseStrings(...texts: string[]): Promise<string[][]> {
+    const batches: string[][] = [];
+    for await (const batch of parseNTriplesStrings(chunks(...texts), 'data.nt')) {
+      batches.push(batch);
+    }
+    return batches;
+  }
+
+  it('parses the lines of each chunk into a batch', async() => {
+    await expect(parseStrings('<s> <p> "a"', ' .\r\n# c\n\n<s> <p> "b', '" .\r\n<s> <p> "c" .')).resolves.toEqual([
+      [ 's', 'p', '"a"' ],
+      [ 's', 'p', '"b"' ],
+      [ 's', 'p', '"c"' ],
+    ]);
+    await expect(parseStrings('<s> <p> "a" .\n<s> <p> "b" .\n')).resolves
+      .toEqual([[ 's', 'p', '"a"', 's', 'p', '"b"' ]]);
+  });
+
+  it('parses nothing', async() => {
+    await expect(parseStrings()).resolves.toEqual([]);
+    await expect(parseStrings('\n# comment\n')).resolves.toEqual([]);
+  });
+
+  it('reports the number of the line of errors', async() => {
+    await expect(parseStrings('<s> <p> "a" .\n\n<s> <p> "b"\n')).rejects
+      .toThrow('data.nt, line 3: Expected "." at the end of the statement');
+  });
+});
+
 describe('parseNTriples', () => {
+  it('parses the lines of each chunk into a batch', async() => {
+    const batches: RDF.Quad[][] = [];
+    for await (const batch of parseNTriples(chunks('<s> <p> "a" .\n<s> <p> "b" .\n', '<s> <p> "c" .'), 'data.nt')) {
+      batches.push(batch);
+    }
+    expect(batches.map(batch => batch.length)).toEqual([ 2, 1 ]);
+  });
+
   it('parses lines split over chunks, with LF and CRLF line endings', async() => {
     await expect(parse('<s> <p> "a"', ' .\r\n# c\n\n<s> <p> "b', '" .\r\n<s> <p> "c" .'))
       .resolves.toEqual([ 'a', 'b', 'c' ]
