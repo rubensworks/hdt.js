@@ -1,19 +1,18 @@
 import { createReadStream } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
-import type * as RDF from '@rdfjs/types';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { serializeHdt } from '../write/serializeHdt';
+import { serializeHdtStrings } from '../write/serializeHdt';
 import { CliError } from './errors';
 import type { IInputOptions } from './inputs';
-import { readInput } from './inputs';
-import { parseNTriples } from './NTriples';
+import { readInputStrings } from './inputs';
+import { parseNTriplesStrings } from './NTriples';
 
 // Number of bytes that are read at once when counting lines
 const READ_SIZE = 1_048_576;
 const LINE = /^\d+/u;
 
 /**
- * What a worker reads quads of: a byte range of an N-Triples or N-Quads file,
+ * What a worker reads triples of: a byte range of an N-Triples or N-Quads file,
  * which starts and ends at the start of a line, or else a whole input.
  */
 export interface IPiece {
@@ -23,7 +22,7 @@ export interface IPiece {
 }
 
 /**
- * An HDT file that a worker writes from the quads of pieces.
+ * An HDT file that a worker writes from the triples of pieces.
  */
 export interface IPartTask {
   output: string;
@@ -48,24 +47,25 @@ export interface ISerializedError {
 }
 
 /**
- * Write an HDT file of quads, with temporary files in the given directory.
+ * Write an HDT file of batches of the HDT strings of triples, as `serializeHdtStrings` takes them,
+ * with temporary files in the given directory.
  */
 export async function writePart(
   output: string,
   directory: string,
   memoryBudget: number,
-  quads: AsyncIterable<RDF.Quad>,
+  triples: AsyncIterable<string[]>,
 ): Promise<void> {
   const chunkStorage = new ChunkStorageFile(directory);
   try {
-    await writeFile(output, serializeHdt(quads, { memoryBudget, chunkStorage }));
+    await writeFile(output, serializeHdtStrings(triples, { memoryBudget, chunkStorage }));
   } finally {
     await chunkStorage.close();
   }
 }
 
 /**
- * Write the HDT file of a task from the quads of the pieces that are taken one after another,
+ * Write the HDT file of a task from the triples of the pieces that are taken one after another,
  * unless there are none.
  * @param task The task.
  * @param next Takes the next piece, or undefined if none are left.
@@ -77,27 +77,28 @@ export async function writePieces(task: IPartTask, next: () => Promise<IPiece | 
     return false;
   }
   const options: IInputOptions = { ...task.inputOptions, stdin: process.stdin };
-  async function* quads(): AsyncGenerator<RDF.Quad> {
+  async function* triples(): AsyncGenerator<string[]> {
     for (let piece = first; piece; piece = await next()) {
       yield* piece.start === undefined ?
-        readInput(piece.input, options) :
+        readInputStrings([ piece.input ], options) :
         readRange(piece.input, piece.start, piece.end!);
     }
   }
-  await writePart(task.output, task.directory, task.memoryBudget, quads());
+  await writePart(task.output, task.directory, task.memoryBudget, triples());
   return true;
 }
 
 /**
- * Read the quads of a byte range of an N-Triples or N-Quads file, which starts and ends at the start of a line.
+ * Read the triples of a byte range of an N-Triples or N-Quads file, which starts and ends at the start of a line,
+ * in batches of the HDT strings of their terms, as `readInputStrings` does.
  * Line numbers in errors count from the start of the file.
  */
-export async function* readRange(path: string, start: number, end: number): AsyncGenerator<RDF.Quad> {
+export async function* readRange(path: string, start: number, end: number): AsyncGenerator<string[]> {
   if (start === end) {
     return;
   }
   try {
-    yield* parseNTriples(createReadStream(path, { start, end: end - 1, encoding: 'utf8' }), path);
+    yield* parseNTriplesStrings(createReadStream(path, { start, end: end - 1, encoding: 'utf8' }), path);
   } catch (error: unknown) {
     if (!(error instanceof CliError)) {
       throw new CliError(`${path}: ${(<Error>error).message}`);

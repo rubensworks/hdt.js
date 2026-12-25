@@ -1,6 +1,7 @@
+import { TermConverter } from '../dictionary/TermConverter';
 import type { HdtDocument } from '../HdtDocument';
 import type { QuadSource } from './buildHdt';
-import { addQuad, buildHdt, consumeQuads } from './buildHdt';
+import { buildHdt, consumeQuads } from './buildHdt';
 import { catHdt } from './catHdt';
 import type { IChunkStorage, IStoredChunk } from './ChunkStorage';
 import { ChunkStorageMemory } from './ChunkStorage';
@@ -30,6 +31,17 @@ export interface ISerializeHdtOptions extends IHdtHeaderOptions {
 }
 
 /**
+ * Triples as batches of the HDT strings of their terms, as TermConverter.termToString gives them,
+ * with three strings per triple, in the order subject, predicate, object.
+ */
+export type TripleStringBatches = AsyncIterable<string[]> | Iterable<string[]>;
+
+/**
+ * Adds a triple of HDT strings, and returns a promise if it must be awaited before the next one.
+ */
+type AddTriple = (subject: string, predicate: string, object: string) => Promise<void> | undefined | void;
+
+/**
  * Serialize quads into an HDT file, with the same dictionary and triples as hdt-cpp would produce.
  * Graphs of quads are ignored, and duplicate triples are removed.
  * Quads are collected in memory, and if they exceed the memory budget, they are written in chunks that are merged.
@@ -39,14 +51,58 @@ export interface ISerializeHdtOptions extends IHdtHeaderOptions {
  * @return Chunks of bytes.
  */
 export async function* serializeHdt(quads: QuadSource, options: ISerializeHdtOptions = {}): AsyncGenerator<Uint8Array> {
+  yield* serializeTriples(add => consumeQuads(quads, quad => add(
+    TermConverter.termToString(quad.subject),
+    TermConverter.termToString(quad.predicate),
+    TermConverter.termToString(quad.object),
+  )), options);
+}
+
+/**
+ * Serialize triples, given as the HDT strings of their terms, into an HDT file, like serializeHdt does for quads.
+ * This avoids creating terms, such as for parsers that produce these strings directly,
+ * and handles triples in batches instead of one by one.
+ * The strings are not validated.
+ * @param batches The triples.
+ * @param options Options.
+ * @return Chunks of bytes.
+ */
+export async function* serializeHdtStrings(
+  batches: TripleStringBatches,
+  options: ISerializeHdtOptions = {},
+): AsyncGenerator<Uint8Array> {
+  yield* serializeTriples(async(add) => {
+    for await (const strings of batches) {
+      if (strings.length % 3 !== 0) {
+        throw new Error(`Batches of triples must have three strings per triple, but one has ${strings.length}`);
+      }
+      for (let i = 0; i < strings.length; i += 3) {
+        const stored = add(strings[i], strings[i + 1], strings[i + 2]);
+        if (stored) {
+          await stored;
+        }
+      }
+    }
+  }, options);
+}
+
+/**
+ * Serialize the triples that the given function collects.
+ * @param collect Adds all triples with the given function, awaiting the promises it returns.
+ * @param options Options.
+ */
+async function* serializeTriples(
+  collect: (add: AddTriple) => Promise<void>,
+  options: ISerializeHdtOptions,
+): AsyncGenerator<Uint8Array> {
   const budget = options.memoryBudget ?? defaultMemoryBudget();
   const storage = options.chunkStorage ?? (ChunkStorageFile ? new ChunkStorageFile() : new ChunkStorageMemory());
   const chunks: IStoredChunk[] = [];
   let dictionary = new DictionaryBuilder();
   let triples = new TriplesBuilder();
   try {
-    await consumeQuads(quads, (quad) => {
-      addQuad(dictionary, triples, quad);
+    await collect((subject, predicate, object) => {
+      triples.add(dictionary.subject(subject), dictionary.predicate(predicate), dictionary.object(object));
       if (dictionary.estimatedBytes + triples.estimatedBytes > budget) {
         const chunk = buildHdt(dictionary, triples, {});
         dictionary = new DictionaryBuilder();

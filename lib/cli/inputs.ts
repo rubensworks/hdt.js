@@ -4,8 +4,9 @@ import { pipeline } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { createGunzip } from 'node:zlib';
 import type * as RDF from '@rdfjs/types';
+import { TermConverter } from '../dictionary/TermConverter';
 import { CliError, UsageError } from './errors';
-import { parseNTriples } from './NTriples';
+import { parseNTriples, parseNTriplesStrings } from './NTriples';
 import { loadRdfParser } from './rdfParse';
 import { isUrl, openDocument } from './sources';
 
@@ -30,6 +31,8 @@ export interface IInputOptions {
 
 const N_TRIPLES = 'application/n-triples';
 const N_QUADS = 'application/n-quads';
+// The number of quads of other formats that are collected into a batch
+const QUAD_BATCH_SIZE = 1_024;
 
 /**
  * The media types of formats by their names.
@@ -72,22 +75,69 @@ export function formatToContentType(command: string, format: string): string {
 }
 
 /**
- * Check that inputs contain standard input at most once.
- */
-export function checkStandardInput(inputs: string[], command: string): void {
-  if (inputs.filter(input => input === '-').length > 1) {
-    throw new UsageError('Standard input can only be read once', command);
-  }
-}
-
-/**
  * Read the quads of RDF files, HDT files, or URLs of HDT files, one after another, where `-` is standard input.
  * Blank nodes with the same label in different inputs are the same.
  */
 export async function* readInputs(inputs: string[], options: IInputOptions): AsyncGenerator<RDF.Quad> {
-  checkStandardInput(inputs, options.command);
+  checkInputs(inputs, options);
   for (const input of inputs) {
-    yield* readInput(input, options);
+    for await (const quads of readInput(input, options, parseNTriples, batch => batch)) {
+      yield* quads;
+    }
+  }
+}
+
+/**
+ * Read the triples of RDF files, HDT files, or URLs of HDT files, one after another, where `-` is standard input,
+ * in batches of the HDT strings of their terms, three per triple, in the order subject, predicate, object.
+ * N-Triples and N-Quads are parsed into these strings without creating terms.
+ * Blank nodes with the same label in different inputs are the same.
+ */
+export async function* readInputStrings(inputs: string[], options: IInputOptions): AsyncGenerator<string[]> {
+  checkInputs(inputs, options);
+  for (const input of inputs) {
+    yield* readInput(input, options, parseNTriplesStrings, quadsToStrings);
+  }
+}
+
+/**
+ * Check that standard input is read at most once.
+ */
+export function checkInputs(inputs: string[], options: IInputOptions): void {
+  if (inputs.filter(input => input === '-').length > 1) {
+    throw new UsageError('Standard input can only be read once', options.command);
+  }
+}
+
+/**
+ * The HDT strings of the terms of the triples of quads, three per triple.
+ */
+function quadsToStrings(quads: RDF.Quad[]): string[] {
+  const strings: string[] = [];
+  for (const quad of quads) {
+    strings.push(
+      TermConverter.termToString(quad.subject),
+      TermConverter.termToString(quad.predicate),
+      TermConverter.termToString(quad.object),
+    );
+  }
+  return strings;
+}
+
+/**
+ * Collect quads into batches.
+ */
+export async function* batchQuads(quads: AsyncIterable<RDF.Quad>, size = QUAD_BATCH_SIZE): AsyncGenerator<RDF.Quad[]> {
+  let batch: RDF.Quad[] = [];
+  for await (const quad of quads) {
+    batch.push(quad);
+    if (batch.length === size) {
+      yield batch;
+      batch = [];
+    }
+  }
+  if (batch.length > 0) {
+    yield batch;
   }
 }
 
@@ -141,15 +191,24 @@ export function inputFormat(input: string, options: IInputOptions): IInputFormat
 }
 
 /**
- * Read the quads of an RDF file, an HDT file, or a URL of an HDT file, where `-` is standard input.
+ * Read an RDF file, an HDT file, or a URL of an HDT file, where `-` is standard input, in batches.
+ * @param input The input.
+ * @param options Options.
+ * @param parseNative Parses the text of N-Triples and N-Quads into batches, given the name of the input for errors.
+ * @param convert Converts a batch of quads of other inputs.
  */
-export async function* readInput(input: string, options: IInputOptions): AsyncGenerator<RDF.Quad> {
+async function* readInput<T>(
+  input: string,
+  options: IInputOptions,
+  parseNative: (text: AsyncIterable<string>, name: string) => AsyncIterable<T[]>,
+  convert: (quads: RDF.Quad[]) => T[],
+): AsyncGenerator<T[]> {
   const { name, path, hdt, stdin, compressed, contentType, native } = inputFormat(input, options);
   if (hdt) {
     const document = await openDocument(input, { noIndex: true });
     try {
-      for await (const batch of document.matchQuadBatches()) {
-        yield* batch;
+      for await (const quads of document.matchQuadBatches()) {
+        yield convert(quads);
       }
     } finally {
       await document.close();
@@ -169,14 +228,17 @@ export async function* readInput(input: string, options: IInputOptions): AsyncGe
   }
   try {
     if (parser) {
-      yield* parser.parse(stream, {
+      const quads = parser.parse(stream, {
         contentType,
         path: stdin ? undefined : path,
         baseIRI: options.baseIri ?? pathToFileURL(stdin ? `${process.cwd()}/` : resolve(input)).href,
       });
+      for await (const batch of batchQuads(quads)) {
+        yield convert(batch);
+      }
     } else {
       stream.setEncoding('utf8');
-      yield* parseNTriples(<AsyncIterable<string>>stream, name);
+      yield* parseNative(<AsyncIterable<string>>stream, name);
     }
   } catch (error: unknown) {
     throw error instanceof CliError ? error : new CliError(`${name}: ${(<Error>error).message}`);

@@ -297,13 +297,12 @@ describe('parts', () => {
     await remove();
   });
 
-  async function quads(path: string, start: number, end: number): Promise<number> {
-    let count = 0;
-    for await (const quad of readRange(path, start, end)) {
-      expect(quad.termType).toBe('Quad');
-      count++;
+  async function strings(path: string, start: number, end: number): Promise<string[]> {
+    const all: string[] = [];
+    for await (const batch of readRange(path, start, end)) {
+      all.push(...batch);
     }
-    return count;
+    return all;
   }
 
   it('write HDT files of pieces unless there are none', async() => {
@@ -335,10 +334,11 @@ describe('parts', () => {
   it('read byte ranges of N-Triples files', async() => {
     const data = join(directory, 'data.nt');
     await writeFile(data, '<a> <b> <c> .\n<a> <b> <d> .\n<a> <b> .\n');
-    await expect(quads(data, 0, 28)).resolves.toBe(2);
-    await expect(quads(data, 14, 14)).resolves.toBe(0);
-    await expect(quads(data, 14, 38)).rejects.toThrow(new CliError(`${data}, line 3: Expected the object`));
-    await expect(quads(join(directory, 'missing.nt'), 0, 10)).rejects.toThrow(`${join(directory, 'missing.nt')}: ENOENT`);
+    await expect(strings(data, 0, 28)).resolves.toEqual([ 'a', 'b', 'c', 'a', 'b', 'd' ]);
+    await expect(strings(data, 14, 14)).resolves.toEqual([]);
+    await expect(strings(data, 14, 38)).rejects.toThrow(new CliError(`${data}, line 3: Expected the object`));
+    await expect(strings(join(directory, 'missing.nt'), 0, 10)).rejects
+      .toThrow(`${join(directory, 'missing.nt')}: ENOENT`);
   });
 
   it('count lines', async() => {

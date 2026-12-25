@@ -3,15 +3,14 @@ import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import type * as RDF from '@rdfjs/types';
 import { HdtDocument } from '../HdtDocument';
 import { catHdt } from '../write/catHdt';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { defaultMemoryBudget, serializeHdt } from '../write/serializeHdt';
+import { defaultMemoryBudget, serializeHdtStrings } from '../write/serializeHdt';
 import type { IHdtHeaderOptions } from '../write/writeHdt';
 import { CliError } from './errors';
 import type { IInputOptions } from './inputs';
-import { checkStandardInput, inputFormat, readInputs } from './inputs';
+import { checkInputs, inputFormat, readInputStrings } from './inputs';
 import type { IPartTask, IPiece, ISerializedError } from './parts';
 import { deserializeError, writePart } from './parts';
 
@@ -137,8 +136,8 @@ export class Pieces {
 }
 
 /**
- * Serialize the quads of RDF files, HDT files, or URLs of HDT files into an HDT file, where `-` is standard input,
- * as `serializeHdt(readInputs(inputs, inputOptions))` does, with the same result.
+ * Serialize the triples of RDF files, HDT files, or URLs of HDT files into an HDT file, where `-` is standard input,
+ * as `serializeHdtStrings(readInputStrings(inputs, inputOptions))` does, with the same result.
  * With multiple threads, files of N-Triples and N-Quads are split into pieces, which workers read together with
  * other inputs except standard input and formats of rdf-parse, which the main thread reads.
  * Each of them writes an HDT file, which are merged at the end.
@@ -155,7 +154,7 @@ export async function* serializeInputs(
   const memoryBudget = options.memoryBudget ?? defaultMemoryBudget();
   const plan = options.threads > 1 ? await planWorkers(inputs, inputOptions, options) : undefined;
   if (!plan) {
-    yield* serializeHdt(readInputs(inputs, inputOptions), {
+    yield* serializeHdtStrings(readInputStrings(inputs, inputOptions), {
       memoryBudget,
       baseIri: options.baseIri,
       issued: options.issued,
@@ -192,7 +191,7 @@ async function planWorkers(
   inputOptions: IInputOptions,
   options: IParallelOptions,
 ): Promise<IPlan | undefined> {
-  checkStandardInput(inputs, inputOptions.command);
+  checkInputs(inputs, inputOptions);
   const pieceSize = Math.max(1, options.pieceSize ?? PIECE_SIZE);
   const main: string[] = [];
   const pieces: { input: string; size?: number }[] = [];
@@ -255,7 +254,7 @@ async function writeParts(
   }
   if (plan.main.length > 0) {
     const output = join(directory, 'part-main.hdt');
-    tasks.push(writePart(output, directory, memoryBudget, abortable(readInputs(plan.main, inputOptions), aborted))
+    tasks.push(writePart(output, directory, memoryBudget, abortable(readInputStrings(plan.main, inputOptions), aborted))
       .then(() => output));
   }
   try {
@@ -272,19 +271,19 @@ async function writeParts(
 }
 
 /**
- * Stop reading quads once an error is set.
+ * Stop reading batches once an error is set.
  */
-async function* abortable(quads: AsyncIterable<RDF.Quad>, aborted: { error?: Error }): AsyncGenerator<RDF.Quad> {
-  for await (const quad of quads) {
+async function* abortable<T>(batches: AsyncIterable<T>, aborted: { error?: Error }): AsyncGenerator<T> {
+  for await (const batch of batches) {
     if (aborted.error) {
       throw aborted.error;
     }
-    yield quad;
+    yield batch;
   }
 }
 
 /**
- * Write an HDT file in a worker of the quads of pieces that it takes.
+ * Write an HDT file in a worker of the triples of pieces that it takes.
  * @param task The task of the worker.
  * @param pieces The pieces.
  * @param workers The running workers, to which the worker is added.
