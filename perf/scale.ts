@@ -15,7 +15,7 @@ import { DataFactory } from 'rdf-data-factory';
  *
  * node perf/scale.js measure [library root] > results.json
  * node perf/scale.js min <results.json>... > results.json
- * node perf/scale.js compare <head.json> <base.json> <head sha> <base sha> <run URL> <history URL> > comment.md
+ * node perf/scale.js compare <head.json> <base.json> <run URL> <history URL> > comment.md
  *
  * The library is loaded from the given root, so that this script can measure the base commit of a pull request.
  */
@@ -375,8 +375,6 @@ function format(entry: IEntry): string {
 function compare(
   head: IEntry[],
   base: IEntry[],
-  headSha: string,
-  baseSha: string,
   runUrl: string,
   history: string,
 ): string {
@@ -412,9 +410,6 @@ function compare(
     `<details><summary>All ${rows.length} benchmarks</summary>\n\n${header}`,
     rows.map(({ row }) => row).join('\n'),
     '\n\n</details>\n\n',
-    `The best of 2 runs each of ${headSha} and the base commit ${baseSha}, on the same CI machine. `,
-    'Shared CI machines vary by about 10% between runs, so only larger changes of timings are meaningful. ',
-    'Requests and bytes do not vary between runs, so any change of them is.\n\n',
     `See the [history of the base branch](${history}). Measured by [this CI run](${runUrl}).\n`,
   ].join('');
 }
@@ -426,20 +421,18 @@ async function main(): Promise<void> {
   } else if (command === 'min' && args.length > 0) {
     const results = args.map(file => <IEntry[]> JSON.parse(readFileSync(file, 'utf8')));
     process.stdout.write(`${JSON.stringify(minimum(results), null, 2)}\n`);
-  } else if (command === 'compare' && args.length === 6) {
-    const [ headFile, baseFile, headSha, baseSha, runUrl, history ] = args;
+  } else if (command === 'compare' && args.length === 4) {
+    const [ headFile, baseFile, runUrl, history ] = args;
     process.stdout.write(compare(
       <IEntry[]> JSON.parse(readFileSync(headFile, 'utf8')),
       <IEntry[]> JSON.parse(readFileSync(baseFile, 'utf8')),
-      headSha,
-      baseSha,
       runUrl,
       history,
     ));
   } else {
     process.stderr.write([
       'Usage: scale.js measure [library root] | min <results.json>...',
-      ' | compare <head.json> <base.json> <head sha> <base sha> <run URL> <history URL>\n',
+      ' | compare <head.json> <base.json> <run URL> <history URL>\n',
     ].join(''));
     process.exitCode = 1;
   }
