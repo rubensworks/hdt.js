@@ -249,7 +249,7 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
   }, 60_000);
 
-  it('reads large parts of files in smaller pages, and caches more of files', async() => {
+  it('reads large parts of files in smaller pages, and caches 512 MiB by default', async() => {
     const cache = (document: HdtDocument): PageCache => (<any> document).cache;
     const defaults = cache(await fromFile(path));
     expect(defaults.maxBytes).toBe(536_870_912);
@@ -270,7 +270,7 @@ describe('HdtDocument with bitmaps of many pages', () => {
       close: () => file.close(),
     });
     expect(cache(smallPages).largeRegions).toBeUndefined();
-    expect(cache(smallPages).maxBytes).toBe(134_217_728);
+    expect(cache(smallPages).maxBytes).toBe(536_870_912);
     await smallPages.close();
   }, 60_000);
 
