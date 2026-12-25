@@ -95,20 +95,28 @@ describe('serializeInputs', () => {
     }
   });
 
-  it('writes the same HDT file with any number of threads, splitting files into pieces', async() => {
+  it('writes an HDT file of a file in a single thread', async() => {
+    const data = join(directory, 'data.nt');
+    await writeFile(data, ntriples(3_000));
+    await expect(HdtDocument.fromBuffer(await serialize([ data ], { threads: 1 }))
+      .then(document => document.triples.numTriples)).resolves.toBeGreaterThan(2_000);
+  });
+
+  // Starting workers takes long on busy machines, so each case has its own time budget
+  it.each(<[string, Partial<IParallelOptions>][]> [
+    [ '2 threads', { threads: 2 }],
+    [ '3 threads', { threads: 3 }],
+    [ '6 threads', { threads: 6 }],
+    // Workers that exceed their memory budget merge chunks themselves
+    [ 'workers that exceed their memory budget', { threads: 2, memoryBudget: 20_000 }],
+    // Files of less than 4 pieces are read by a single thread
+    [ 'files of less than 4 pieces', { threads: 2, pieceSize: 1_000_000 }],
+    [ 'the default piece size', { threads: 2, pieceSize: undefined }],
+  ])('writes the same HDT file as a single thread with %s, splitting files into pieces', async(_, options) => {
     const data = join(directory, 'data.nt');
     await writeFile(data, ntriples(3_000));
     const expected = await serialize([ data ], { threads: 1 });
-    await expect(HdtDocument.fromBuffer(expected).then(document => document.triples.numTriples))
-      .resolves.toBeGreaterThan(2_000);
-    for (const count of [ 2, 3, 6 ]) {
-      await expect(serialize([ data ], { threads: count })).resolves.toEqual(expected);
-    }
-    // Workers that exceed their memory budget merge chunks themselves
-    await expect(serialize([ data ], { threads: 2, memoryBudget: 20_000 })).resolves.toEqual(expected);
-    // Files of less than 4 pieces are read by a single thread
-    await expect(serialize([ data ], { threads: 2, pieceSize: 1_000_000 })).resolves.toEqual(expected);
-    await expect(serialize([ data ], { threads: 2, pieceSize: undefined })).resolves.toEqual(expected);
+    await expect(serialize([ data ], options)).resolves.toEqual(expected);
   });
 
   it('writes the same HDT file of standard input, gzip, N-Quads, HDT files, and formats of rdf-parse', async() => {
