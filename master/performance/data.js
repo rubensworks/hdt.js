@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798213821616,
+  "lastUpdate": 1798215901912,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -2867,6 +2867,180 @@ window.BENCHMARK_DATA = {
           {
             "name": "hdt-js create from 1M N-Triples",
             "value": 1159.2,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "861a3f08e24437fc2d3418b139e453ef69a82bd4",
+          "message": "Cast the batches of serializeHdtStrings to avoid a lint error by order\n\nLint of master failed in CI on the squash merge of #15, while the same\ntree passed in the CI of the pull request. TypeScript 6.0.3 types the\nloop variable of a for await over AsyncIterable<string[]> |\nIterable<string[]> as any once it has checked an async generator\nfunction that is passed as that union, as a test of serializeHdtStrings\ndoes. Which of the two it checks first depends on the order in which\nESLint lints files, so lint failed in 2 of 8 random orders, and in 3 of\n4 runs that lint that test and then serializeHdt.ts. A file of 7 lines\nreproduces it with the TypeScript API alone.\n\nIterating the batches as AsyncIterable<string[]> gives string[] in any\norder, and for await still iterates sync iterables. Lint passed in all\nof 20 random orders with this change, including the 2 that failed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-25T16:10:49Z",
+          "tree_id": "ac7879cf2dd203a766980033958bd6334492ee42",
+          "url": "https://github.com/rubensworks/hdt.js/commit/861a3f08e24437fc2d3418b139e453ef69a82bd4"
+        },
+        "date": 1798215901697,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1018.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1243,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 283.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 84.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 129.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.1,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.936,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.114,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 41.042,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 36.019,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 19.058,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 7.782,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 52.125,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 23.202,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 1592.38,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 6.828,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 2.913,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 2.965,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.641,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 128.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 8,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6820056,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 334.6,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 129,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 967,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.5,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 1350.2,
             "unit": "ms"
           }
         ]
