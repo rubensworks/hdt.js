@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798203887036,
+  "lastUpdate": 1798204718487,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -215,6 +215,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/fc7729a7ca369add5a739378f127ae53b644fe97"
         },
         "date": 1798203886665,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 194354,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 56615,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 197510,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 58854,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 194381,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 56637,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 197361,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 58768,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "046818e2371e1efff928a6f7584c84a9a407b529",
+          "message": "Test each number of threads and option of parallel reads separately\n\nOne test serialized a file 8 times, starting 17 workers in all, which\nexceeded the time limit of 5 s of a test on Node.js 22 in CI, where 3\nother test files run at the same time on 4 cores. It took 1.5 s alone\nand 1.8 to 1.9 s in the full suite on a cloud machine, 6% more since\nmaster was merged in. Each case is now its own test, and the slowest,\nwith a memory budget for workers, takes 0.5 s alone. The assertions are\nthe same.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-25T13:15:24Z",
+          "tree_id": "7508b44b9f1ff73a8973a491c6ff6eed3a05dd23",
+          "url": "https://github.com/rubensworks/hdt.js/commit/046818e2371e1efff928a6f7584c84a9a407b529"
+        },
+        "date": 1798204718275,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
