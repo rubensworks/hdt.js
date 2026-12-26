@@ -131,8 +131,7 @@ Graphs are ignored, and blank nodes with the same label in different inputs are 
     threads: {
       type: 'string',
       value: 'n',
-      description: 'The number of threads that read inputs, which share the memory budget. ' +
-        'Files of N-Triples and N-Quads are split over them, and the HDT files of the threads are merged. ' +
+      description: 'The number of threads that read inputs (only for N-Triples/Quads). ' +
         `Defaults to the number of CPU cores, at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
     },
   },
