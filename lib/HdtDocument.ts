@@ -1566,6 +1566,77 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
+   * Get the bindings of several patterns, loading the data that they need together, in rounds.
+   * Returns without waiting if no data had to be loaded.
+   * @param bindingsFactory The factory to create bindings with.
+   * @param patterns The subject, predicate, object and graph of each pattern.
+   * @param options Options for all patterns.
+   */
+  public getBindingsBatch(
+    bindingsFactory: RDF.BindingsFactory,
+    patterns: RDF.Term[][],
+    options: IMatchBindingsOptions = {},
+  ): RDF.Bindings[][] | Promise<RDF.Bindings[][]> {
+    const results: RDF.Bindings[][] = [];
+    const steps: ItemSteps<RDF.Bindings>[] = [];
+    let pending: number[] = [];
+    let loads: Promise<void>[] = [];
+    const advance = (i: number): void => {
+      for (let step = steps[i].next(); !step.done; step = steps[i].next()) {
+        if (step.value instanceof Promise) {
+          pending.push(i);
+          loads.push(step.value);
+          return;
+        }
+        for (const item of step.value) {
+          results[i].push(item);
+        }
+      }
+    };
+    // Lets unfinished steps release their pins
+    const stop = (): void => {
+      for (const generator of steps) {
+        generator.return();
+      }
+    };
+    try {
+      for (const [ subject, predicate, object, graph ] of patterns) {
+        const i = results.length;
+        if (this.getBindings) {
+          results.push(this.getBindings(bindingsFactory, subject, predicate, object, graph, options));
+          continue;
+        }
+        results.push([]);
+        steps[i] = this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options);
+        advance(i);
+      }
+    } catch (error: unknown) {
+      stop();
+      throw error;
+    }
+    if (pending.length === 0) {
+      return results;
+    }
+    return (async() => {
+      try {
+        while (pending.length > 0) {
+          await Promise.all(loads);
+          const waiting = pending;
+          pending = [];
+          loads = [];
+          for (const i of waiting) {
+            advance(i);
+          }
+        }
+        return results;
+      } catch (error: unknown) {
+        stop();
+        throw error;
+      }
+    })();
+  }
+
+  /**
    * Bindings of a pattern in the term order of one of its components,
    * if this document orders bindings, and can do so for the pattern.
    */
