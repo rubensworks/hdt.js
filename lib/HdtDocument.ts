@@ -214,6 +214,11 @@ export interface IMatchBindingsOptions {
 }
 
 /**
+ * The bytes that are read to decode a term at a random place in the dictionary, as measured over HTTP.
+ */
+const TERM_READ_BYTES = 16_384;
+
+/**
  * If the given options skip or limit bindings.
  */
 function sliced(options: IMatchBindingsOptions | undefined): boolean {
@@ -1563,6 +1568,133 @@ export class HdtDocument implements IRdfJsSourceExtended {
     options: IMatchBindingsOptions = {},
   ): AsyncGenerator<RDF.Bindings[]> {
     return HdtDocument.batches(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
+  }
+
+  /**
+   * Get the bindings of several patterns, loading the data that they need together, in rounds.
+   * Returns without waiting if no data had to be loaded.
+   * @param bindingsFactory The factory to create bindings with.
+   * @param patterns The subject, predicate, object and graph of each pattern.
+   * @param options Options for all patterns.
+   */
+  public getBindingsBatch(
+    bindingsFactory: RDF.BindingsFactory,
+    patterns: RDF.Term[][],
+    options: IMatchBindingsOptions = {},
+  ): RDF.Bindings[][] | Promise<RDF.Bindings[][]> {
+    const results: RDF.Bindings[][] = [];
+    const steps: ItemSteps<RDF.Bindings>[] = [];
+    let pending: number[] = [];
+    let loads: Promise<void>[] = [];
+    const advance = (i: number): void => {
+      for (let step = steps[i].next(); !step.done; step = steps[i].next()) {
+        if (step.value instanceof Promise) {
+          pending.push(i);
+          loads.push(step.value);
+          return;
+        }
+        for (const item of step.value) {
+          results[i].push(item);
+        }
+      }
+    };
+    // Lets unfinished steps release their pins
+    const stop = (): void => {
+      for (const generator of steps) {
+        generator.return();
+      }
+    };
+    try {
+      for (const [ subject, predicate, object, graph ] of patterns) {
+        const i = results.length;
+        if (this.getBindings) {
+          results.push(this.getBindings(bindingsFactory, subject, predicate, object, graph, options));
+          continue;
+        }
+        results.push([]);
+        steps[i] = this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options);
+        advance(i);
+      }
+    } catch (error: unknown) {
+      stop();
+      throw error;
+    }
+    if (pending.length === 0) {
+      return results;
+    }
+    return (async() => {
+      try {
+        while (pending.length > 0) {
+          await Promise.all(loads);
+          const waiting = pending;
+          pending = [];
+          loads = [];
+          for (const i of waiting) {
+            advance(i);
+          }
+        }
+        return results;
+      } catch (error: unknown) {
+        stop();
+        throw error;
+      }
+    })();
+  }
+
+  /**
+   * Estimate the time in milliseconds to read the results of a pattern without loaded data,
+   * so that query planners can weigh scans against lookups. Reading local data is assumed to be free.
+   * Terms of results are assumed to be read from random places in the dictionary, each costing a page.
+   * @param subject The subject.
+   * @param predicate The predicate.
+   * @param object The object.
+   * @param graph The graph.
+   * @param cardinality The number of results.
+   * @param options The options with which the results are read, such as unused variables.
+   */
+  public estimateRequestTime(
+    subject: RDF.Term,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+    cardinality: number,
+    options: IMatchBindingsOptions = {},
+  ): number {
+    const { readCost } = this.source;
+    if (this.source.inMemory || !readCost || cardinality <= 0 || !matchesDefaultGraph(graph)) {
+      return 0;
+    }
+    const used = (term: RDF.Term): boolean => term.termType === 'Variable' &&
+      !options.unusedVariables?.some(variable => variable.equals(term));
+    const { arrayZ, numTriples } = this.triples;
+    const regionBytes = arrayZ.region.length;
+    let bytes = 0;
+    let requests = 2;
+    if (subject.termType !== 'Variable') {
+      // The triples of a subject are adjacent
+      bytes += 2 * this.pageSize + (cardinality * arrayZ.bits) / 8;
+    } else if (predicate.termType === 'Variable' && object.termType === 'Variable') {
+      bytes += regionBytes * Math.min(1, (2 * cardinality) / numTriples);
+    } else {
+      // Index entries are adjacent, but objects of a predicate are read at random
+      requests += 2;
+      bytes += (cardinality * 8) +
+        (object.termType === 'Variable' && used(object) ? Math.min(regionBytes, cardinality * this.pageSize) : 0);
+    }
+    const { dictionary } = this;
+    const sections = [
+      [ dictionary.shared, dictionary.subjects ],
+      [ dictionary.predicates ],
+      [ dictionary.shared, dictionary.objects ],
+    ];
+    for (const [ position, term ] of [ subject, predicate, object ].entries()) {
+      if (used(term) && !(position === 2 && term.equals(subject))) {
+        const sectionBytes = sections[position].reduce((sum, section) => sum + section.text.length, 0);
+        bytes += Math.min(sectionBytes, cardinality * TERM_READ_BYTES);
+      }
+    }
+    // The fixed cost of a request takes about 20 ms
+    return ((bytes + (requests * readCost)) * 20) / readCost;
   }
 
   /**
