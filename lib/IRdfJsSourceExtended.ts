@@ -73,6 +73,15 @@ export interface IRdfJsSourceExtended extends RDF.Source {
      * and do not bind those variables.
      */
     unusedVariables?: boolean;
+    /**
+     * If this is true, `matchBindings`, `getBindings` and `getBindingsBatch` accept the `encodedTerms` option,
+     * and `decodeTerms` decodes such terms.
+     */
+    encodedTerms?: boolean;
+    /**
+     * If encoded terms decode synchronously once their values are read, so that they can be used anywhere.
+     */
+    lazyTerms?: boolean;
   };
 
   /**

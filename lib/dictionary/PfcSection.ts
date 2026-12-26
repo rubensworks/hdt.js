@@ -5,6 +5,7 @@ import type { WindowReader } from '../io/WindowReader';
 import { LogArray, parseLogArrayHeader } from '../structure/LogArray';
 import type { IDictionarySamples } from '../structure/RankDirectory';
 import { crc8 } from '../util/Crc';
+import { dictionaryStats } from '../util/DictionaryStats';
 import { EndOfWindowError } from '../util/EndOfWindowError';
 import type { Steps } from '../util/Steps';
 import { loadedSynchronously, runSteps } from '../util/Steps';
@@ -161,6 +162,8 @@ export class PfcSection {
       await LogArray.read(reader, blocksOffset, cache, pageSize);
     const textOffset = blocksOffset + blocksLength;
     const text = new PagedRegion(reader.region.source, cache, textOffset, header.textLength, pageSize);
+    text.counter = dictionaryStats;
+    blocks.region.counter = dictionaryStats;
     return {
       section: new PfcSection(header, blocks, text),
       byteLength: textOffset + header.textLength + 4 - offset,

@@ -3,6 +3,7 @@ import type { PageCache } from '../io/PageCache';
 import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
 import { allocateUint8Array } from '../util/Allocate';
+import { countDecode, dictionaryStats } from '../util/DictionaryStats';
 import type { Steps } from '../util/Steps';
 import { allSteps, runSteps } from '../util/Steps';
 import { PfcSection } from './PfcSection';
@@ -170,6 +171,7 @@ export class FourSectionDictionary {
    * Get the string for the given id, which must be loaded via `ensureIds`, unless data loads synchronously.
    */
   public idToString(id: number, role: TripleComponentRole): string {
+    countDecode();
     const [ section, localId ] = this.section(id, role);
     return section.extract(localId);
   }
@@ -205,6 +207,7 @@ export class FourSectionDictionary {
     const cache = this.idCaches[role];
     let id = cache.get(value);
     if (id === undefined) {
+      dictionaryStats.encodes++;
       id = yield* this.locateSteps(this.encode(value), role, pins);
       if (cache.size >= ID_CACHE_SIZE) {
         cache.clear();

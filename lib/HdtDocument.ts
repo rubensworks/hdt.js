@@ -7,6 +7,7 @@ import type { PfcSection } from './dictionary/PfcSection';
 import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
 import { DistinctTerms } from './DistinctTerms';
 import type { QuadTermName } from './DistinctTerms';
+import { EncodedTerm } from './EncodedTerm';
 import { ControlInformationType, parseControlInformation } from './format/ControlInformation';
 import { ByteSourceBlob } from './io/ByteSourceBlob';
 import { ByteSourceBuffer } from './io/ByteSourceBuffer';
@@ -26,6 +27,7 @@ import { readCrc } from './structure/PagedBitmap';
 import type { IOpenRange, IRankDirectoryEntry, IRanksFile, IRanksFileTarget } from './structure/RankDirectory';
 import { parseRanksFile, serializeRanksFile } from './structure/RankDirectory';
 import type {
+  IIdOrder,
   IKeyedBatch,
   IOrderedBindingsSteps,
   ISubjectGroup,
@@ -37,6 +39,7 @@ import {
   createKeyedBatch,
   HIGH_CODE_UNIT,
   KeyedStepsIterator,
+  SubjectIdOrderedSearch,
   SubjectOrderedSearch,
   termOrderSteps,
 } from './SubjectOrderedSearch';
@@ -50,6 +53,7 @@ import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
 import { crc32c } from './util/Crc';
+import { dictionaryStats } from './util/DictionaryStats';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -203,6 +207,12 @@ export interface IMatchBindingsOptions {
    */
   unusedVariables?: RDF.Variable[];
   /**
+   * If terms are produced as encoded terms, which are compared by id and decoded once their values are read.
+   * Values of encoded terms of remote documents can only be read once they are decoded via `decodeTerms`.
+   * Bindings with encoded terms are not ordered.
+   */
+  encodedTerms?: boolean;
+  /**
    * Number of matching bindings to skip, such as for the OFFSET of a query of a single pattern.
    * Bindings with an offset or limit are not ordered.
    */
@@ -292,6 +302,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     indexDistinctObjectCounts: boolean;
     unusedVariables: boolean;
     offsetLimit: boolean;
+    encodedTerms: boolean;
+    lazyTerms: boolean;
   };
 
   /**
@@ -358,6 +370,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
   private readonly subjectTerms: RDF.Term[];
   private readonly objectTermKeys: Float64Array;
   private readonly objectTerms: RDF.Term[];
+  // Encoded terms per role, so that joins can compare the same objects
+  private readonly encodedTermKeys: Float64Array[];
+  private readonly encodedTerms: (EncodedTerm | undefined)[][];
+  // Local ids per dictionary section of its first and after its last literal,
+  // and of its first and after its last blank node
+  private termTypeRangesValue: Map<PfcSection, number[]> | undefined;
   private readonly defaultGraph: RDF.DefaultGraph;
   /**
    * The triples that are deleted from this view of a document, if any.
@@ -380,6 +398,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.subjectTerms = base ? base.subjectTerms : Array.from({ length: subjectSlots });
     this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(objectSlots).fill(-1);
     this.objectTerms = base ? base.objectTerms : Array.from({ length: objectSlots });
+    const encodedSlots = [ subjectSlots, cacheSlots(args.dictionary.numPredicates), objectSlots ];
+    this.encodedTermKeys = base ? base.encodedTermKeys : encodedSlots.map(slots => new Float64Array(slots).fill(-1));
+    this.encodedTerms = base ? base.encodedTerms : encodedSlots.map(slots => Array.from({ length: slots }));
     this.hasBlankNodes = base?.hasBlankNodes;
     this.source = args.source;
     this.header = args.header;
@@ -413,12 +434,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
       offsetLimit: true,
+      encodedTerms: true,
+      lazyTerms: this.synchronous,
     };
     if (this.synchronous) {
       this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
         (sliced(options) ?
           undefined :
-          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables)) ??
+          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options)) ??
         runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
@@ -918,6 +941,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     role: TripleComponentRole,
     pins: PinSet,
   ): Steps<number[] | undefined> {
+    if (term instanceof EncodedTerm) {
+      const id = this.encodedId(term, role);
+      if (id !== undefined) {
+        return id > 0 ? [ id ] : [];
+      }
+      // Other terms are looked up by their strings
+      yield* loadSteps(term.decoded ? undefined : term.decoder.decodeTerms([ <RDF.Term> <unknown> term ]));
+    }
     const strings = this.converter.termToStrings(term);
     if (!strings) {
       return undefined;
@@ -999,8 +1030,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term | undefined,
-    unused: RDF.Variable[] | undefined,
+    options: IMatchBindingsOptions | undefined,
   ): RDF.Bindings[] | undefined {
+    const unused = options?.unusedVariables;
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
+    if (encoded && !this.termTypeRanges) {
+      return undefined;
+    }
     const subjects = this.knownIds(subject, TripleComponentRole.subject);
     const predicates = this.knownIds(predicate, TripleComponentRole.predicate);
     const objects = this.knownIds(object, TripleComponentRole.object);
@@ -1018,13 +1054,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
     if (subjects?.length === 1 && predicates?.length === 1 && objects?.length !== 0 &&
       this.synchronous && !this.deletions && !this.triples.paged) {
       const batch = this.searcher.searchSubjectPredicateSynchronously(subjects[0], predicates[0], objects?.[0] ?? 0);
-      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable);
+      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable, encoded);
     }
-    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const searchOptions = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const bindings: RDF.Bindings[] = [];
     for (const [ s, p, o ] of HdtDocument.idPatterns(subjects, predicates, objects)) {
-      for (const step of this.searcher.searchSteps(s, p, o, options)) {
-        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable)) {
+      for (const step of this.searcher.searchSteps(s, p, o, searchOptions)) {
+        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable, encoded)) {
           bindings.push(item);
         }
       }
@@ -1040,6 +1076,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
     graphVariable: RDF.Variable | undefined,
+    encoded: boolean,
   ): RDF.Bindings[] {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1052,7 +1089,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
       for (let position = 0; position < 3; position++) {
         // Terms of non-variables are not needed
         terms.push(variables[position] ?
-          runStepsSynchronously(this.resolveTerms(ids[position], length, position, pins)) :
+          runStepsSynchronously(encoded ?
+            this.resolveEncodedTerms(ids[position], length, position, pins) :
+            this.resolveTerms(ids[position], length, position, pins)) :
             []);
       }
       return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
@@ -1080,14 +1119,24 @@ export class HdtDocument implements IRdfJsSourceExtended {
     }
     const variables = boundVariables([ subject, predicate, object ], options.unusedVariables);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
-    return this.searchItemsSteps(
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
+    const steps = this.searchItemsSteps(
       subject,
       predicate,
       object,
       options,
       HdtDocument.hasRepeatedVariables(subject, predicate, object),
-      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable),
+      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable, encoded),
     );
+    return encoded && !this.termTypeRanges ? HdtDocument.afterSteps(this.termTypeRangesSteps(), steps) : steps;
+  }
+
+  /**
+   * Item steps that first run the given steps.
+   */
+  protected static* afterSteps<T>(first: Steps<void>, steps: ItemSteps<T>): ItemSteps<T> {
+    yield* first;
+    yield* steps;
   }
 
   /**
@@ -1206,7 +1255,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     batch: ITripleIdBatch,
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
-    graphVariable?: RDF.Variable,
+    graphVariable: RDF.Variable | undefined,
+    encoded: boolean,
   ): Steps<RDF.Bindings[]> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1216,9 +1266,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const pins = new PinSet();
     try {
       // Terms of non-variables are not needed
-      const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
-        this.resolveTerms(ids[position], length, position, pins) :
-        valueSteps<RDF.Term[]>([])));
+      const terms = yield* allSteps([ 0, 1, 2 ].map((position) => {
+        if (!variables[position]) {
+          return valueSteps<RDF.Term[]>([]);
+        }
+        return encoded ?
+          this.resolveEncodedTerms(ids[position], length, position, pins) :
+          this.resolveTerms(ids[position], length, position, pins);
+      }));
       return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
     } finally {
       pins.release();
@@ -1244,6 +1299,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     graphVariable: RDF.Variable | undefined,
     keyed: IKeyedBatch,
     keyPosition: TripleComponentRole,
+    encoded = false,
   ): Steps<void> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1256,13 +1312,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
       if (!this.synchronous ||
         (variables[1] && (variables[1].equals(variables[0]) || variables[1].equals(variables[2])))) {
         const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
-          this.resolveTerms(ids[position], length, position, pins) :
+            (encoded ?
+              this.resolveEncodedTerms(ids[position], length, position, pins) :
+              this.resolveTerms(ids[position], length, position, pins)) :
           valueSteps<RDF.Term[]>([])));
         this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, keyed, keyPosition);
         return;
       }
-      const keys = yield* this.resolveTerms(ids[keyPosition], length, keyPosition, pins);
-      this.addLazyBindings(batch, bindingsFactory, variables, graphVariable, keyed, keyPosition, keys);
+      const keys = encoded ?
+        yield* this.resolveEncodedTerms(ids[keyPosition], length, keyPosition, pins) :
+        yield* this.resolveTerms(ids[keyPosition], length, keyPosition, pins);
+      this.addLazyBindings(batch, bindingsFactory, variables, graphVariable, keyed, keyPosition, keys, encoded);
     } finally {
       pins.release();
     }
@@ -1276,13 +1336,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     keyed: IKeyedBatch,
     keyPosition: TripleComponentRole,
     keys: RDF.Term[],
+    encoded: boolean,
   ): void {
     // The arrays of batches are reused
     const ids = [ batch.subjects, batch.predicates, batch.objects ].map(array => array.slice(0, batch.length));
     const keyIds = ids[keyPosition];
     for (let i = 0; i < batch.length; i++) {
       keyed.items.push(() =>
-        this.createLazyBindings(bindingsFactory, variables, graphVariable, keyPosition, keys, ids, i));
+        this.createLazyBindings(bindingsFactory, variables, graphVariable, keyPosition, keys, ids, i, encoded));
       keyed.keys.push(keys[i]);
       keyed.ids.push(keyIds[i]);
     }
@@ -1300,6 +1361,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     keys: RDF.Term[],
     ids: Float64Array[],
     index: number,
+    encoded: boolean,
   ): RDF.Bindings {
     const entries: [RDF.Variable, RDF.Term][] = [];
     for (const [ position, variable ] of variables.entries()) {
@@ -1307,7 +1369,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
       if (variable && !(position === 2 && variable.equals(variables[0]))) {
         entries.push([
           variable,
-          position === keyPosition ? keys[index] : this.synchronousTerm(ids[position][index], position),
+          position === keyPosition ?
+            keys[index] :
+              (encoded ?
+                this.synchronousEncodedTerm(ids[position][index], position) :
+                this.synchronousTerm(ids[position][index], position)),
         ]);
       }
     }
@@ -1328,6 +1394,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
     // Synchronous documents load synchronously
     runStepsSynchronously(loadSteps(this.dictionary.ensureId(id, role)));
     return this.term(id, role);
+  }
+
+  /**
+   * Get the encoded term of an id of a document of which all data can be read synchronously.
+   */
+  protected synchronousEncodedTerm(id: number, role: TripleComponentRole): RDF.Term {
+    const term = this.encodedTerm(id, role);
+    if (term.termType === 'BlankNode' && !term.decoded) {
+      term.decode();
+    }
+    return <RDF.Term> <unknown> term;
   }
 
   /**
@@ -1413,6 +1490,170 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
+   * The id of an encoded term in the given role of this document,
+   * 0 if it does not occur in that role, or undefined if it must be looked up by its strings.
+   */
+  protected encodedId(term: EncodedTerm, role: TripleComponentRole): number | undefined {
+    // Literals can have several strings
+    return term.decoder.dictionary === this.dictionary && term.termType !== 'Literal' ? term.idFor(role) : undefined;
+  }
+
+  private get termTypeRanges(): Map<PfcSection, number[]> | undefined {
+    return this.base ? this.base.termTypeRanges : this.termTypeRangesValue;
+  }
+
+  /**
+   * Determine the ranges of ids of literals and blank nodes, as steps,
+   * so that the term types of encoded terms are known without decoding them.
+   * Dictionary sections are sorted, so all strings that start with `"` or `_:` are consecutive.
+   * Callers check if the ranges are known already.
+   */
+  public* termTypeRangesSteps(): Steps<void> {
+    // Views share the dictionary of their base
+    if (this.base) {
+      yield* this.base.termTypeRangesSteps();
+      this.hasBlankNodes ??= this.base.hasBlankNodes;
+      return;
+    }
+    const { shared, subjects, predicates, objects } = this.dictionary;
+    const sections = [ shared, subjects, predicates, objects ];
+    // ", #, _: and _;
+    const keys = [[ 0x22 ], [ 0x23 ], [ 0x5F, 0x3A ], [ 0x5F, 0x3B ]].map(bytes => Uint8Array.from(bytes));
+    const pins = new PinSet();
+    try {
+      const bounds = yield* allSteps(sections.flatMap(section => keys.map(key => section.lowerBoundSteps(key, pins))));
+      this.termTypeRangesValue = new Map(sections.map((section, i) => [ section, bounds.slice(i * 4, (i * 4) + 4) ]));
+      // Documents contain blank nodes if a section has strings from `_:` to `_;`
+      this.hasBlankNodes ??= sections.some((section, i) => bounds[(i * 4) + 3] > bounds[(i * 4) + 2]);
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * The term type of an id, of which the ranges of term types must be determined.
+   */
+  public termTypeOf(id: number, role: TripleComponentRole): 'NamedNode' | 'BlankNode' | 'Literal' {
+    const [ section, localId ] = this.dictionary.section(id, role);
+    const ranges = this.termTypeRanges!.get(section)!;
+    if (localId >= ranges[0] && localId < ranges[1]) {
+      return 'Literal';
+    }
+    return localId >= ranges[2] && localId < ranges[3] ? 'BlankNode' : 'NamedNode';
+  }
+
+  /**
+   * The encoded term of an id, of which the ranges of term types must be determined.
+   */
+  public encodedTerm(id: number, role: TripleComponentRole): EncodedTerm {
+    const keys = this.encodedTermKeys[role];
+    const slot = slotOf(id, keys);
+    if (keys[slot] === id) {
+      return this.encodedTerms[role][slot]!;
+    }
+    const term = new EncodedTerm(this, role, id, this.termTypeOf(id, role));
+    const decoded = this.cachedTerm(id, role);
+    if (decoded) {
+      term.setDecoded(decoded);
+    }
+    keys[slot] = id;
+    this.encodedTerms[role][slot] = term;
+    return term;
+  }
+
+  /**
+   * Get encoded terms for the given ids, of which blank nodes are decoded,
+   * so that they can be distinguished from blank nodes of other sources.
+   */
+  public* resolveEncodedTerms(
+    ids: ArrayLike<number>,
+    length: number,
+    role: TripleComponentRole,
+    pins: PinSet,
+  ): Steps<RDF.Term[]> {
+    dictionaryStats.encodedTerms += length;
+    const terms: EncodedTerm[] = [];
+    let blankNodes: number[] | undefined;
+    for (let i = 0; i < length; i++) {
+      const term = this.encodedTerm(ids[i], role);
+      if (term.termType === 'BlankNode' && !term.decoded) {
+        (blankNodes ??= []).push(ids[i]);
+      }
+      terms.push(term);
+    }
+    if (blankNodes) {
+      yield* loadSteps(this.dictionary.ensureIds(blankNodes, blankNodes.length, role, pins));
+      for (const term of terms) {
+        if (term.termType === 'BlankNode') {
+          term.decode();
+        }
+      }
+    }
+    return <RDF.Term[]> <unknown[]> terms;
+  }
+
+  /**
+   * If the given term is an encoded term of this document.
+   */
+  public isEncodedTerm(term: RDF.Term): boolean {
+    return term instanceof EncodedTerm && term.decoder.dictionary === this.dictionary;
+  }
+
+  /**
+   * Decode the given encoded terms of this document, loading their dictionary data,
+   * so that their values can be read. Other terms are ignored.
+   * Returns undefined if nothing had to be loaded.
+   * Terms of documents that load data synchronously are decoded once their values are read.
+   */
+  public decodeTerms(terms: RDF.Term[]): Promise<void> | undefined {
+    if (this.synchronous) {
+      return undefined;
+    }
+    const pending: EncodedTerm[][] = [[], [], []];
+    for (const term of terms) {
+      if (term instanceof EncodedTerm && term.decoder.dictionary === this.dictionary && !term.decoded) {
+        const decoded = this.cachedTerm(term.id, term.role);
+        if (decoded) {
+          term.setDecoded(decoded);
+        } else {
+          pending[term.role].push(term);
+        }
+      }
+    }
+    const pins = new PinSet();
+    const loads: Promise<void>[] = [];
+    for (const [ role, roleTerms ] of pending.entries()) {
+      const loading = roleTerms.length > 0 ?
+        this.dictionary.ensureIds(roleTerms.map(term => term.id), roleTerms.length, role, pins) :
+        undefined;
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    const decode = (): void => {
+      try {
+        for (const roleTerms of pending) {
+          // Consecutive ids are decoded incrementally
+          roleTerms.sort((left, right) => left.id - right.id);
+          for (const term of roleTerms) {
+            term.decode();
+          }
+        }
+      } finally {
+        pins.release();
+      }
+    };
+    if (loads.length === 0) {
+      decode();
+      return undefined;
+    }
+    return Promise.all(loads).then(decode, (error: unknown) => {
+      pins.release();
+      throw error;
+    });
+  }
+
+  /**
    * Get the terms for the given ids, loading dictionary data for ids that are not cached.
    */
   public* resolveTerms(
@@ -1423,6 +1664,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   ): Steps<RDF.Term[]> {
     const terms: RDF.Term[] = [];
     const missing: number[] = [];
+    dictionaryStats.termRequests += length;
     this.collectCachedTerms(ids, length, role, terms, missing);
     if (missing.length > 0) {
       yield* loadSteps(this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins));
@@ -1533,6 +1775,20 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
+   * If bindings of a pattern have encoded terms.
+   * Not if a variable is both the predicate and another term, which are compared by value.
+   */
+  protected static encodesTerms(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    options: IMatchBindingsOptions | undefined,
+  ): boolean {
+    return Boolean(options?.encodedTerms) && !(predicate?.termType === 'Variable' &&
+      (predicate.equals(subject) || predicate.equals(object)));
+  }
+
+  /**
    * Match bindings for the variables in the given pattern, as an extended RDF/JS source for Comunica.
    * Undefined and null terms are wildcards that are not bound, and a graph variable is bound to the default graph.
    * Bindings are only produced in a term order if all terms are given, without an offset or limit.
@@ -1546,12 +1802,26 @@ export class HdtDocument implements IRdfJsSourceExtended {
     options: IMatchBindingsOptions = {},
   ): AsyncIterator<RDF.Bindings> {
     // Offsets and limits are applied in the order of the index, which can skip over triples without reading them
-    if (subject && predicate && object && graph && !sliced(options)) {
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
+    if (subject && predicate && object && graph && !sliced(options) && !encoded) {
       const ordered = this
         .orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, options.unusedVariables);
       if (ordered) {
         return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
       }
+    }
+    if (subject && predicate && object && graph && !sliced(options) && encoded &&
+      this.bindingsOrder(subject, predicate, object, graph, options.unusedVariables) === 'subject' &&
+      this.hasIdOrder()) {
+      const search = this.subjectIdOrderedSearch(
+        bindingsFactory,
+        <RDF.Variable> subject,
+        predicate,
+        object,
+        graph,
+        options.unusedVariables,
+      );
+      return new KeyedStepsIterator(search.steps(), 'subject', search, this.subjectIdOrder);
     }
     return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }
@@ -1816,6 +2086,143 @@ export class HdtDocument implements IRdfJsSourceExtended {
       this.batchSize,
       INITIAL_BATCH_SIZE,
     );
+  }
+
+  /**
+   * The order of subjects by id, in which they are compared without their strings.
+   */
+  public get subjectIdOrder(): IIdOrder {
+    this.subjectIdOrderValue ??= {
+      // Views of a document share its dictionary, and so its ids
+      scope: this.dictionary,
+      compare: (left, right) => this.subjectIdOf(left) - this.subjectIdOf(right),
+      idOf: term => (term instanceof EncodedTerm ? this.encodedId(term, TripleComponentRole.subject) : undefined),
+    };
+    return this.subjectIdOrderValue;
+  }
+
+  private subjectIdOrderValue: IIdOrder | undefined;
+
+  /**
+   * The subject id of a term in a stream in the subject id order.
+   */
+  protected subjectIdOf(term: RDF.Term): number {
+    const id = this.subjectIdOrder.idOf(term);
+    if (id === undefined) {
+      throw new Error(`The term ${term.value} is not ordered by subject id`);
+    }
+    return id;
+  }
+
+  /**
+   * If subjects can be ordered by id, which requires that equal subjects have equal ids,
+   * so that no subjects are literals.
+   */
+  public hasIdOrder(): boolean {
+    if (this.base) {
+      return this.base.hasIdOrder();
+    }
+    if (!this.termTypeRanges && this.synchronous) {
+      runStepsSynchronously(this.termTypeRangesSteps());
+    }
+    if (!this.termTypeRanges) {
+      return false;
+    }
+    return [ this.dictionary.shared, this.dictionary.subjects ].every((section) => {
+      const ranges = this.termTypeRanges!.get(section)!;
+      return ranges[1] <= ranges[0];
+    });
+  }
+
+  /**
+   * Search bindings of a pattern with a variable subject, in the order of the ids of their subjects,
+   * with encoded terms.
+   */
+  protected subjectIdOrderedSearch(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Variable,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+    unused?: RDF.Variable[],
+  ): SubjectIdOrderedSearch {
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    const graphVariable = graph.termType === 'Variable' ? graph : undefined;
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const numSubjects = this.dictionary.numShared + this.dictionary.subjects.numStrings;
+    const group: ISubjectGroup = {
+      termType: 'NamedNode',
+      section: this.dictionary.subjects,
+      offset: 0,
+      ranges: [[ 1, numSubjects + 1 ]],
+    };
+    return new SubjectIdOrderedSearch(
+      () => this.subjectIdRunsSteps(predicate, object, group),
+      (run, from) => this.subjectIdRangeSteps(run, from, bindingsFactory, variables, graphVariable, options),
+      this.subjectIdOrder.idOf,
+      this.batchSize,
+      INITIAL_BATCH_SIZE,
+    );
+  }
+
+  /**
+   * The runs of subject ids of a pattern with a variable subject, one per id pattern.
+   */
+  protected* subjectIdRunsSteps(predicate: RDF.Term, object: RDF.Term, group: ISubjectGroup): Steps<ISubjectRun[]> {
+    const pins = new PinSet();
+    try {
+      const patterns = yield* this.toIdPatternsSteps(undefined, predicate, object, pins);
+      return patterns.map(([ , p, o ]) => ({
+        group,
+        predicate: p,
+        object: o,
+        memo: { positions: new Map<number, number>() },
+        sizer: { size: INITIAL_BATCH_SIZE },
+      }));
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * The bindings of a run of subject ids, from the given subject id onwards, with encoded terms.
+   */
+  protected* subjectIdRangeSteps(
+    run: ISubjectRun,
+    from: number,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    options: ISearchOptions,
+  ): KeyedSteps {
+    const [ rangeFrom, rangeTo ] = run.group.ranges[0];
+    const runOptions = { ...options, sizer: run.sizer };
+    for (const step of this.searcher.searchSubjectRangeSteps(
+      run.predicate,
+      run.object,
+      Math.max(rangeFrom, from),
+      rangeTo,
+      runOptions,
+      run.memo,
+    )) {
+      if (step instanceof Promise) {
+        yield step;
+        continue;
+      }
+      const keyed = createKeyedBatch();
+      yield* this.materializeKeyedSteps(
+        step,
+        bindingsFactory,
+        variables,
+        graphVariable,
+        keyed,
+        TripleComponentRole.subject,
+        true,
+      );
+      if (keyed.items.length > 0) {
+        yield keyed;
+      }
+    }
   }
 
   /**
@@ -2156,6 +2563,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
   protected knownIds(term: RDF.Term | null | undefined, role: TripleComponentRole): number[] | undefined | null {
     if (!term || term.termType === 'Variable' || term.termType === 'DefaultGraph') {
       return undefined;
+    }
+    if (term instanceof EncodedTerm) {
+      const id = this.encodedId(term, role);
+      return id === undefined ? null : (id > 0 ? [ id ] : []);
     }
     if (term.termType !== 'NamedNode') {
       return null;

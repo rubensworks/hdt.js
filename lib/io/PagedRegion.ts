@@ -45,6 +45,10 @@ export class PagedRegion {
   // If the fixed cost of a read is spent in this turn
   private charged = false;
   private readonly readsRest: boolean;
+  /**
+   * Counters of read bytes, for measurements.
+   */
+  public counter: { bytes: number } | undefined;
 
   /**
    * @param source The byte source.
@@ -216,6 +220,9 @@ export class PagedRegion {
         const length = Math.min(this.length, offset + this.pageSize + PAGE_OVERLAP) - offset;
         const bytes = PagedRegion.allocatePage(length);
         this.source.readInto(this.start + offset, bytes.subarray(0, length));
+        if (this.counter) {
+          this.counter.bytes += length;
+        }
         this.addPage(i, bytes);
       }
       this.finishLoadPages(needed, pins);
@@ -354,6 +361,9 @@ export class PagedRegion {
   private loadRun(first: number, last: number): Promise<void> {
     const offset = first * this.pageSize;
     const end = Math.min(this.length, (last + 1) * this.pageSize + PAGE_OVERLAP);
+    if (this.counter) {
+      this.counter.bytes += end - offset;
+    }
     const promise = this.source.read(this.start + offset, end - offset).then((data) => {
       this.setPages(first, last, data);
       for (let i = first; i <= last; i++) {
