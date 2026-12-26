@@ -35,6 +35,7 @@ export class HdtUnion implements IRdfJsSourceExtended {
     indexDistinctTerms: boolean;
     unusedVariables: boolean;
     offsetLimit: boolean;
+    bgp: boolean;
   };
 
   /**
@@ -80,6 +81,19 @@ export class HdtUnion implements IRdfJsSourceExtended {
    */
   public readonly matchNodes?: (graph: RDF.Term) => AsyncIterator<[RDF.Term, RDF.Term]>;
 
+  /**
+   * Evaluate a basic graph pattern, which is only available for a single document.
+   */
+  public readonly matchBgp?: (
+    patterns: RDF.BaseQuad[],
+    projection: RDF.Variable[],
+  ) => AsyncIterator<(RDF.Term | undefined)[]> | undefined;
+
+  /**
+   * Estimate the number of solutions of a basic graph pattern, which is only available for a single document.
+   */
+  public readonly countBgp?: (patterns: RDF.BaseQuad[], projection: RDF.Variable[]) => Promise<number>;
+
   // Per document, the sets of its terms, null if it has none, or undefined if they are not created yet
   private readonly filters: (TermFilter | null | undefined)[];
 
@@ -89,7 +103,8 @@ export class HdtUnion implements IRdfJsSourceExtended {
   public constructor(documents: HdtDocument[]) {
     this.documents = documents;
     this.filters = Array.from<TermFilter | null | undefined>({ length: documents.length });
-    // Nodes and distinct terms of multiple documents would have to be deduplicated
+    // Nodes and distinct terms of multiple documents would have to be deduplicated,
+    // and basic graph patterns would have to be joined across documents
     this.features = documents.length === 1 ?
       documents[0].features :
         // Offsets of several documents would have to be counted over all of them
@@ -99,6 +114,7 @@ export class HdtUnion implements IRdfJsSourceExtended {
           indexDistinctTerms: false,
           unusedVariables: true,
           offsetLimit: false,
+          bgp: false,
         };
     this.hasBlankNodes = documents.every(document => document.hasBlankNodes === false) ?
       false :
@@ -125,6 +141,8 @@ export class HdtUnion implements IRdfJsSourceExtended {
       this.matchDistinctTerms = document.matchDistinctTerms;
       this.countNodes = graph => document.countNodes(graph);
       this.matchNodes = graph => document.matchNodes(graph);
+      this.matchBgp = (patterns, projection) => document.matchBgp(patterns, projection);
+      this.countBgp = (patterns, projection) => document.countBgp(patterns, projection);
     }
   }
 

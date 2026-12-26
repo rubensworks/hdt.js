@@ -113,6 +113,35 @@ Repeated variables are bound once, and only match equal terms.
 A graph variable is bound to the default graph.
 Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
+### Evaluating basic graph patterns
+
+Triple patterns can be joined within the document, on term ids,
+so that only the terms of the projected variables are created:
+
+```typescript
+const person = DF.variable('person');
+const name = DF.variable('name');
+for await (const [ personTerm, nameTerm ] of document.queryBgp([
+  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/knows'), DF.namedNode('http://example.org/alice') ],
+  [ person, DF.namedNode('http://xmlns.com/foaf/0.1/name'), name ],
+], [ person, name ])) {
+  console.log(personTerm, nameTerm);
+}
+```
+
+Patterns are ordered by their estimated number of solutions,
+and each next pattern is joined by looking up the bound terms of a batch of solutions at once,
+so that over HTTP, the parts of the file that a batch needs are read together.
+A pattern with a constant predicate and object, of which the subject is bound, can instead be semi-joined:
+its subjects are read once via the index, which over HTTP takes fewer round trips than looking up each subject.
+Over HTTP, the first pattern is scanned while the statistics of the others are read,
+and semi-joins that the plan likely needs are read in the background.
+Solutions contain duplicates, as in SPARQL without `DISTINCT`.
+Variables that occur once and are not projected are counted instead of enumerated.
+A variable can not be both a predicate and a subject or object.
+Projected variables that are not in the patterns are `undefined`.
+The options of the third argument are documented by `IBgpOptions`.
+
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
@@ -126,6 +155,11 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 
 Documents also implement Comunica's extended RDF/JS source interface,
 which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
+Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
+evaluated and estimated by the document, as `queryBgp` does.
+The evaluation of `matchBgp` starts right away, until its first solutions,
+since an engine may wait for the estimate of `countBgp` before reading them.
+
 ### Counting quads
 
 ```typescript

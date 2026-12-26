@@ -1,4 +1,5 @@
 import { PinSet } from '../io/PageCache';
+import { speculate } from '../io/speculate';
 import type { LogArray } from '../structure/LogArray';
 import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
@@ -121,8 +122,20 @@ export class TriplesSearcher {
 
   /**
    * Count the triples matching the given pattern, as steps.
+   * @param subject The subject id, or 0.
+   * @param predicate The predicate id, or 0.
+   * @param object The object id, or 0.
+   * @param pins Pins.
+   * @param tolerance Relative error that an inexact count of a predicate and object may have,
+   * which needs fewer reads of the predicates of the triples of the object, and which is 0 by default.
    */
-  public* countSteps(subject: number, predicate: number, object: number, pins: PinSet): Steps<ITripleCount> {
+  public* countSteps(
+    subject: number,
+    predicate: number,
+    object: number,
+    pins: PinSet,
+    tolerance = 0,
+  ): Steps<ITripleCount> {
     const { triples, deletions } = this;
     triples.useLoadedBitmaps();
     if (subject > 0) {
@@ -174,8 +187,8 @@ export class TriplesSearcher {
       return { count: triples.numTriples - deleted, exact: false };
     }
     if (object > 0) {
-      const [ from, to ] = yield* this.objectRangeSteps(index, object, predicate, pins);
-      return { count: to - from - (deletions?.countObject(object, predicate) ?? 0), exact: true };
+      const [ from, to, exact ] = yield* this.objectRangeSteps(index, object, predicate, pins, tolerance);
+      return { count: Math.max(0, to - from - (deletions?.countObject(object, predicate) ?? 0)), exact };
     }
     if (predicate > index.predicateCount.length) {
       return { count: 0, exact: true };
@@ -329,7 +342,8 @@ export class TriplesSearcher {
     try {
       if (!memo.list) {
         if (object > 0) {
-          memo.list = yield* this.objectRangeSteps(index, object, predicate, pins);
+          const [ start, stop ] = yield* this.objectRangeSteps(index, object, predicate, pins);
+          memo.list = [ start, stop ];
         } else if (predicate > index.predicateBitmap.ones) {
           memo.list = [ 0, 0 ];
         } else {
@@ -1113,16 +1127,23 @@ export class TriplesSearcher {
 
   /**
    * Determine the range in the object index for the given object and optional predicate.
-   * @return Start (inclusive) and end (exclusive) positions.
+   * @param index The index.
+   * @param object The object id.
+   * @param predicate The predicate id, or 0.
+   * @param pins Pins.
+   * @param tolerance Relative error that the length of an inexact range of a predicate may have.
+   * @return Start (inclusive) and end (exclusive) positions, and if they are exact,
+   * or otherwise the estimated length of the range from the first possible start.
    */
   protected* objectRangeSteps(
     index: TriplesIndex,
     object: number,
     predicate: number,
     pins: PinSet,
-  ): Steps<[number, number]> {
+    tolerance = 0,
+  ): Steps<[number, number, boolean]> {
     if (object > index.objectBitmap.ones) {
-      return [ 0, 0 ];
+      return [ 0, 0, true ];
     }
     const starts = index.objectBitmap.ensureSelect(object - 1, pins);
     const ends = index.objectBitmap.ensureSelect(object, pins);
@@ -1132,35 +1153,39 @@ export class TriplesSearcher {
     const from = object === 1 ? 0 : index.objectBitmap.select1(object - 1) + 1;
     const to = index.objectBitmap.select1(object) + 1;
     if (predicate === 0) {
-      return [ from, to ];
+      return [ from, to, true ];
     }
-    const [ start, end ] = yield* this.lowerBoundsPredicate(index, from, to, [ predicate, predicate + 1 ], pins);
-    return [ start, end ];
+    const predicates = [ predicate, predicate + 1 ];
+    const { lows, highs } = yield* this.lowerBoundsPredicate(index, from, to, predicates, pins, tolerance);
+    if (lows[0] === highs[0] && lows[1] === highs[1]) {
+      return [ lows[0], lows[1], true ];
+    }
+    return [ lows[0], lows[0] + Math.round(((lows[1] - highs[0]) + (highs[1] - lows[0])) / 2), false ];
   }
 
   /**
    * Start loading the part of the object index that an object can span, while its range is loaded,
-   * if that costs less than another read of the source.
+   * if the speculative reads of the turn allow it.
    */
   protected speculateObject(index: TriplesIndex, object: number, pins: PinSet): Promise<void> | undefined {
     const { objectBitmap, objectArray } = index;
-    const cost = objectArray.region.source.readCost;
-    if (!cost || !(objectBitmap instanceof PagedBitmap)) {
+    if (!objectArray.region.source.readCost || !(objectBitmap instanceof PagedBitmap)) {
       return undefined;
     }
     const from = objectBitmap.selectBounds(object - 1)[0] + 1;
     const to = Math.min(objectArray.length, objectBitmap.selectBounds(object)[1] + 1);
-    return ((to - from) * objectArray.bits) / 8 <= cost ? objectArray.ensure(from, to, pins) : undefined;
+    return speculate(objectArray.region.source, ((to - from) * objectArray.bits) / 8) ?
+      objectArray.ensure(from, to, pins) :
+      undefined;
   }
 
   /**
    * If the predicates of all given positions of the object index can be loaded at once
-   * for less than the cost of another read, which is checked only if the entries are loaded.
+   * as a speculative read of the turn, which is checked only if the entries are loaded.
    */
   protected cheapPredicates(objectArray: LogArray, from: number, to: number): boolean {
     const { arrayY } = this.triples;
-    const cost = arrayY.region.source.readCost;
-    if (!cost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
+    if (!arrayY.region.source.readCost || to - from <= PREDICATE_PROBES || to - from > SPECULATED_MATCHES) {
       return false;
     }
     const { region } = arrayY;
@@ -1174,12 +1199,12 @@ export class TriplesSearcher {
         pages.add(page);
       }
     }
-    return pages.size * region.pageSize <= cost;
+    return speculate(region.source, pages.size * region.pageSize);
   }
 
   /**
    * Start loading the subjects of the positions that can still match, from the first to the last remaining position,
-   * if their index entries are loaded, and if that costs less than another read.
+   * if their index entries are loaded, and if the speculative reads of the turn allow it.
    * Searches of the matches need them next.
    */
   protected speculateMatchSubjects(
@@ -1207,6 +1232,14 @@ export class TriplesSearcher {
    * First positions in the given object index range with a predicate that is not smaller than each given one.
    * Since every comparison may need to load a value of the Y array,
    * several positions are compared per load if loading is needed.
+   * @param index The index.
+   * @param from Start of the range (inclusive).
+   * @param to End of the range (exclusive).
+   * @param predicates The predicates.
+   * @param pins Pins.
+   * @param tolerance For two predicates, the relative error that the distance between their positions may have,
+   * after which the search stops.
+   * @return Per predicate, bounds of its position, which are equal unless the search stopped.
    */
   protected* lowerBoundsPredicate(
     index: TriplesIndex,
@@ -1214,7 +1247,8 @@ export class TriplesSearcher {
     to: number,
     predicates: number[],
     pins: PinSet,
-  ): Steps<number[]> {
+    tolerance: number,
+  ): Steps<{ lows: number[]; highs: number[] }> {
     const { arrayY } = this.triples;
     const { objectArray } = index;
     const lows = predicates.map(() => from);
@@ -1233,6 +1267,11 @@ export class TriplesSearcher {
             highs[i] = mid;
           }
         }
+      }
+      // The distance between the positions of two predicates may be known well enough
+      const shortest = lows[1] - highs[0];
+      if (tolerance > 0 && shortest > 0 && highs[1] - lows[0] <= shortest * (1 + tolerance)) {
+        return { lows, highs };
       }
       // Since this must wait for data anyway, several positions per range are compared per load
       const probes: number[][] = [];
@@ -1256,7 +1295,7 @@ export class TriplesSearcher {
         probes.push(targetProbes);
       }
       if (ranges.length === 0) {
-        return lows;
+        return { lows, highs };
       }
       const loadingIndex = objectArray.ensureRanges(ranges, pins);
       if (loadingIndex) {
