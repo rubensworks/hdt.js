@@ -103,7 +103,7 @@ export async function* readInputStrings(inputs: string[], options: IInputOptions
 /**
  * Check that standard input is read at most once.
  */
-function checkInputs(inputs: string[], options: IInputOptions): void {
+export function checkInputs(inputs: string[], options: IInputOptions): void {
   if (inputs.filter(input => input === '-').length > 1) {
     throw new UsageError('Standard input can only be read once', options.command);
   }
@@ -142,6 +142,55 @@ export async function* batchQuads(quads: AsyncIterable<RDF.Quad>, size = QUAD_BA
 }
 
 /**
+ * How an input is read.
+ */
+export interface IInputFormat {
+  /**
+   * The name of the input in errors.
+   */
+  name: string;
+  /**
+   * The file name without .gz, of which the extension tells the format.
+   */
+  path: string;
+  /**
+   * If the input is an HDT file or a URL of one.
+   */
+  hdt: boolean;
+  stdin: boolean;
+  /**
+   * If the input is compressed with gzip.
+   */
+  compressed: boolean;
+  /**
+   * The media type of its RDF format, if known.
+   */
+  contentType?: string;
+  /**
+   * If the input is N-Triples or N-Quads, which are read without rdf-parse.
+   */
+  native: boolean;
+}
+
+/**
+ * Find how an RDF file, an HDT file, or a URL of an HDT file is read, where `-` is standard input.
+ */
+export function inputFormat(input: string, options: IInputOptions): IInputFormat {
+  const stdin = input === '-';
+  const name = stdin ? 'standard input' : input;
+  if (isUrl(input) || extname(input).toLowerCase() === '.hdt') {
+    return { name, path: input, hdt: true, stdin, compressed: false, native: false };
+  }
+  const compressed = !stdin && extname(input).toLowerCase() === '.gz';
+  const path = compressed ? input.slice(0, -3) : input;
+  const contentType = options.format ?
+    formatToContentType(options.command, options.format) :
+    NATIVE_EXTENSIONS.get(extname(path).toLowerCase()) ?? (stdin ? N_TRIPLES : undefined);
+  const native = contentType === N_TRIPLES || contentType === N_QUADS;
+  return { name, path, hdt: false, stdin, compressed, contentType, native };
+}
+
+/**
  * Read an RDF file, an HDT file, or a URL of an HDT file, where `-` is standard input, in batches.
  * @param input The input.
  * @param options Options.
@@ -154,7 +203,8 @@ async function* readInput<T>(
   parseNative: (text: AsyncIterable<string>, name: string) => AsyncIterable<T[]>,
   convert: (quads: RDF.Quad[]) => T[],
 ): AsyncGenerator<T[]> {
-  if (isUrl(input) || extname(input).toLowerCase() === '.hdt') {
+  const { name, path, hdt, stdin, compressed, contentType, native } = inputFormat(input, options);
+  if (hdt) {
     const document = await openDocument(input, { noIndex: true });
     try {
       for await (const quads of document.matchQuadBatches()) {
@@ -165,15 +215,6 @@ async function* readInput<T>(
     }
     return;
   }
-  const stdin = input === '-';
-  const name = stdin ? 'standard input' : input;
-  const compressed = !stdin && extname(input).toLowerCase() === '.gz';
-  // The file name without .gz, of which the extension tells the format
-  const path = compressed ? input.slice(0, -3) : input;
-  const contentType = options.format ?
-    formatToContentType(options.command, options.format) :
-    NATIVE_EXTENSIONS.get(extname(path).toLowerCase()) ?? (stdin ? N_TRIPLES : undefined);
-  const native = contentType === N_TRIPLES || contentType === N_QUADS;
   // Checked before opening the file, of which errors are otherwise not handled
   const parser = native ? undefined : loadRdfParser();
   if (!native && !parser) {

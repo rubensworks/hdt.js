@@ -1,4 +1,4 @@
-import { lstat, readFile, symlink, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type * as RDF from '@rdfjs/types';
@@ -158,7 +158,33 @@ describe('the command line interface', () => {
       await expect(readFile(output)).rejects.toThrow('ENOENT');
     });
 
+    it('reads inputs in parallel threads', async() => {
+      const inputs = [ 'create', asset('edge.nt'), asset('writer.nt'), '-o' ];
+      const output = join(directory, 'out.hdt');
+      await expect(runCli([ ...inputs, output, '--threads', '2' ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      const single = join(directory, 'single.hdt');
+      await expect(runCli([ ...inputs, single, '--threads', '1' ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      const triples = await dump(output);
+      expect(triples).toEqual(await dump(single));
+      expect(triples).toEqual(expect.arrayContaining(await dump(asset('writer.hdt'))));
+      // Errors of workers leave no files
+      await writeFile(join(directory, 'bad.nt'), '<a> <b> .\n');
+      const failed = join(directory, 'failed.hdt');
+      await expect(runCli([ 'create', asset('edge.nt'), join(directory, 'bad.nt'), '-o', failed, '--threads', '2' ]))
+        .resolves.toMatchObject({ code: 1, stderr: `hdt-js: ${join(directory, 'bad.nt')}, line 1: Expected the object\n` });
+      await expect(readdir(directory).then(names => names.sort())).resolves
+        .toEqual([ 'bad.nt', 'out.hdt', 'single.hdt' ]);
+    });
+
     it('rejects invalid arguments', async() => {
+      await expect(runCli([ 'create', asset('edge.nt'), '-o', '-', '--threads', '0' ])).resolves.toMatchObject({
+        code: 2,
+        stderr: 'hdt-js: --threads must be at least 1\nRun hdt-js create --help for help.\n',
+      });
+      await expect(runCli([ 'create', asset('edge.nt'), '-o', '-', '--threads', 'all' ])).resolves.toMatchObject({
+        code: 2,
+        stderr: expect.stringContaining('--threads must be a non-negative integer, not all'),
+      });
       await expect(runCli([ 'create', asset('edge.nt') ])).resolves.toMatchObject({
         code: 2,
         stderr: 'hdt-js: --output is required\nRun hdt-js create --help for help.\n',

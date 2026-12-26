@@ -23,22 +23,29 @@ function makeCrc16Table(): Uint16Array {
   return table;
 }
 
-function makeCrc32cTable(): Uint32Array {
+/**
+ * The tables of CRC-32C for slicing by 8, of which table k is the CRC of a byte followed by k zero bytes.
+ */
+function makeCrc32cTables(): Uint32Array {
   // Reflected Castagnoli polynomial 0x1EDC6F41
-  const table = new Uint32Array(256);
+  const tables = new Uint32Array(8 * 256);
   for (let i = 0; i < 256; i++) {
     let crc = i;
     for (let j = 0; j < 8; j++) {
       crc = (crc & 1) ? (crc >>> 1) ^ 0x82F63B78 : crc >>> 1;
     }
-    table[i] = crc;
+    tables[i] = crc;
   }
-  return table;
+  for (let i = 256; i < tables.length; i++) {
+    const previous = tables[i - 256];
+    tables[i] = (previous >>> 8) ^ tables[previous & 0xFF];
+  }
+  return tables;
 }
 
 const CRC8_TABLE = makeCrc8Table();
 const CRC16_TABLE = makeCrc16Table();
-const CRC32C_TABLE = makeCrc32cTable();
+const CRC32C_TABLES = makeCrc32cTables();
 
 /**
  * CRC-8-CCITT, as used by HDT for headers of sections.
@@ -63,14 +70,29 @@ export function crc16(data: Uint8Array, start: number, end: number): number {
 }
 
 /**
+ * Continue a CRC-32C, before its final inversion, with data, 8 bytes at once.
+ */
+function updateCrc32c(value: number, data: Uint8Array, start: number, end: number): number {
+  const tables = CRC32C_TABLES;
+  let crc = value;
+  let i = start;
+  for (const last = end - 8; i <= last; i += 8) {
+    const word = crc ^ (data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24));
+    crc = tables[1792 + (word & 0xFF)] ^ tables[1536 + ((word >>> 8) & 0xFF)] ^
+      tables[1280 + ((word >>> 16) & 0xFF)] ^ tables[1024 + (word >>> 24)] ^
+      tables[768 + data[i + 4]] ^ tables[512 + data[i + 5]] ^ tables[256 + data[i + 6]] ^ tables[data[i + 7]];
+  }
+  for (; i < end; i++) {
+    crc = tables[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return crc;
+}
+
+/**
  * CRC-32C, as used by HDT for data of sections.
  */
 export function crc32c(data: Uint8Array, start: number, end: number): number {
-  let crc = 0xFFFFFFFF;
-  for (let i = start; i < end; i++) {
-    crc = CRC32C_TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xFFFFFFFF) >>> 0;
+  return (updateCrc32c(0xFFFFFFFF, data, start, end) ^ 0xFFFFFFFF) >>> 0;
 }
 
 /**
@@ -80,11 +102,7 @@ export class Crc32c {
   private crc = 0xFFFFFFFF;
 
   public update(data: Uint8Array): void {
-    let crc = this.crc;
-    for (const byte of data) {
-      crc = CRC32C_TABLE[(crc ^ byte) & 0xFF] ^ (crc >>> 8);
-    }
-    this.crc = crc;
+    this.crc = updateCrc32c(this.crc, data, 0, data.length);
   }
 
   /**
