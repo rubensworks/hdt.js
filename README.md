@@ -126,6 +126,26 @@ const results = await document.getBindingsBatch(bindingsFactory, [
 ]);
 ```
 
+With the `encodedTerms` option, bindings contain encoded terms,
+which are identified by their dictionary ids, and only decoded once their values are read.
+Encoded terms of the same document are compared by their ids,
+and can be passed to the document again without decoding them, as in joins:
+
+```typescript
+const results = await document.matchBindings(bindingsFactory, subject, predicate, object, graph, {
+  encodedTerms: true,
+}).toArray();
+```
+
+Documents that are read lazily, such as over HTTP, can not decode terms synchronously,
+so their encoded terms must be decoded with `decodeTerms` before their values are read:
+
+```typescript
+await document.decodeTerms(terms);
+```
+
+For other documents, `features.lazyTerms` is true, and encoded terms decode themselves when their values are read.
+
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):

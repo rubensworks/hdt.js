@@ -55,8 +55,11 @@ describe('HdtDocument as RDF/JS source', () => {
         indexDistinctObjectCounts: true,
         unusedVariables: true,
         offsetLimit: true,
+        encodedTerms: true,
+        lazyTerms: true,
       });
     expect(blobDocument.synchronous).toBe(false);
+    expect(blobDocument.features.lazyTerms).toBe(false);
     expect(blobDocument.features.indexDistinctTerms).toBe(false);
     expect(blobDocument.features.indexDistinctSubjectCounts).toBe(false);
     expect(blobDocument.features.indexDistinctObjectCounts).toBe(false);

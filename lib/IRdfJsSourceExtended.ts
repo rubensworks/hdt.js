@@ -22,6 +22,11 @@ export interface IRdfJsBindingsOptions {
    * Only passed if the source declares the `offsetLimit` feature.
    */
   limit?: number;
+  /**
+   * If terms may be produced as encoded terms, which `decodeTerms` decodes.
+   * Only passed if the source declares the `encodedTerms` feature.
+   */
+  encodedTerms?: boolean;
 }
 
 /**
@@ -31,7 +36,9 @@ export interface IRdfJsBindingsOptions {
  * It includes `countQuadsCardinality` of comunica/comunica#2136,
  * the `offsetLimit` feature and options of `matchBindings` of comunica/comunica#2134,
  * the `unusedVariables` feature and options of comunica/comunica#1998,
- * and `getBindingsBatch` of comunica/comunica#2181.
+ * `getBindingsBatch` of comunica/comunica#2181,
+ * and the `encodedTerms` and `lazyTerms` features, `encodedTerms` options,
+ * `decodeTerms` and `isEncodedTerm` of comunica/comunica#2182.
  */
 export interface IRdfJsSourceExtended extends RDF.Source {
   /**
@@ -74,6 +81,15 @@ export interface IRdfJsSourceExtended extends RDF.Source {
      * and do not bind those variables.
      */
     unusedVariables?: boolean;
+    /**
+     * If this is true, `matchBindings`, `getBindings` and `getBindingsBatch` accept the `encodedTerms` option,
+     * and `decodeTerms` decodes those terms.
+     */
+    encodedTerms?: boolean;
+    /**
+     * If encoded terms decode synchronously once their values are read.
+     */
+    lazyTerms?: boolean;
   };
 
   /**
@@ -198,4 +214,15 @@ export interface IRdfJsSourceExtended extends RDF.Source {
    * @param filters Optional term names that are bound to specific terms, acting as filters.
    */
   countDistinctTerms?: (termNames: QuadTermName[], filters?: (RDF.Term | undefined)[]) => number;
+
+  /**
+   * Decodes the given encoded terms of this source, so that their values can be read.
+   * @return A promise if data had to be loaded, or undefined.
+   */
+  decodeTerms?: (terms: RDF.Term[]) => Promise<void> | undefined;
+
+  /**
+   * If the given term is an encoded term of this source.
+   */
+  isEncodedTerm?: (term: RDF.Term) => boolean;
 }

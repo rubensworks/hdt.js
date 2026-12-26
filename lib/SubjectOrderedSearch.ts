@@ -99,6 +99,197 @@ export interface ISeekableSearch {
 /**
  * Keyed steps in the term order of the given component, which can skip ahead if they have a search.
  */
+/**
+ * An order of terms by their ids in a dictionary.
+ */
+export interface IIdOrder {
+  /**
+   * Identifies the order: streams in orders of the same scope are in the same order.
+   */
+  scope: object;
+  /**
+   * Compare two terms in this order.
+   */
+  compare: (left: RDF.Term, right: RDF.Term) => number;
+  /**
+   * The id of a term in this order, if it has one.
+   */
+  idOf: (term: RDF.Term) => number | undefined;
+}
+
+/**
+ * Search bindings of runs of subject ids, merged in the order of their subject ids,
+ * which does not need their terms.
+ */
+export class SubjectIdOrderedSearch implements ISeekableSearch {
+  private readonly runsSteps: () => Steps<ISubjectRun[]>;
+  private readonly createSteps: (run: ISubjectRun, from: number) => KeyedSteps;
+  private readonly idOf: (term: RDF.Term) => number | undefined;
+  private readonly batchSize: number;
+  private readonly initialBatchSize: number;
+  private outputSize: number;
+  private runs: IRunState[] = [];
+  private seekTarget = 0;
+
+  public constructor(
+    runsSteps: () => Steps<ISubjectRun[]>,
+    createSteps: (run: ISubjectRun, from: number) => KeyedSteps,
+    idOf: (term: RDF.Term) => number | undefined,
+    batchSize: number,
+    initialBatchSize: number,
+  ) {
+    this.runsSteps = runsSteps;
+    this.createSteps = createSteps;
+    this.idOf = idOf;
+    this.batchSize = batchSize;
+    this.initialBatchSize = initialBatchSize;
+    this.outputSize = initialBatchSize;
+  }
+
+  public seek(target: RDF.Term): void {
+    // The iterator only seeks to terms with ids
+    this.seekTarget = Math.max(this.seekTarget, this.idOf(target)!);
+    this.skipped();
+  }
+
+  public skipped(): void {
+    this.outputSize = this.initialBatchSize;
+    for (const state of this.runs) {
+      state.run.sizer.size = this.initialBatchSize;
+    }
+  }
+
+  public* steps(): KeyedSteps {
+    const runs: IRunState[] = (yield* this.runsSteps()).map((run): IRunState => ({
+      run,
+      steps: this.createSteps(run, 0),
+      batch: createKeyedBatch(),
+      index: 0,
+      done: false,
+      from: 0,
+      next: 0,
+      lastKey: undefined,
+    }));
+    this.runs = runs;
+    try {
+      let output = createKeyedBatch();
+      for (;;) {
+        if (this.seekTarget > 0) {
+          this.seekRuns(runs, this.seekTarget);
+          this.seekTarget = 0;
+        }
+        const loads: Promise<void>[] = [];
+        for (const state of runs) {
+          while (!state.done && state.index >= state.batch.items.length) {
+            const step = state.steps.next();
+            if (step.done) {
+              state.done = true;
+            } else if (step.value instanceof Promise) {
+              loads.push(step.value);
+              break;
+            } else {
+              state.batch = step.value;
+              state.index = 0;
+              // The next batch can still have the last subject
+              state.next = Math.max(state.next, step.value.ids.at(-1) ?? 0);
+            }
+          }
+        }
+        if (loads.length > 0) {
+          if (output.items.length > 0) {
+            yield output;
+            output = createKeyedBatch();
+          }
+          yield Promise.all(loads).then(() => {});
+          continue;
+        }
+        let best: IRunState | undefined;
+        let next = Number.POSITIVE_INFINITY;
+        for (const state of runs) {
+          if (state.done) {
+            continue;
+          }
+          const id = state.batch.ids[state.index];
+          if (!best) {
+            best = state;
+          } else if (id < best.batch.ids[best.index]) {
+            next = best.batch.ids[best.index];
+            best = state;
+          } else if (id < next) {
+            next = id;
+          }
+        }
+        if (!best) {
+          break;
+        }
+        const { batch } = best;
+        if (next === Number.POSITIVE_INFINITY && output.items.length === 0 && best.index === 0 &&
+          batch.items.length <= this.outputSize) {
+          best.index = batch.items.length;
+          yield batch;
+          continue;
+        }
+        let i = best.index;
+        for (;;) {
+          appendKeyed(output, batch, i);
+          i++;
+          if (i >= batch.items.length || output.items.length >= this.outputSize || batch.ids[i] > next) {
+            break;
+          }
+        }
+        best.index = i;
+        if (output.items.length >= this.outputSize) {
+          this.outputSize = Math.min(this.outputSize * 4, this.batchSize);
+          yield output;
+          output = createKeyedBatch();
+        }
+      }
+      if (output.items.length > 0) {
+        yield output;
+      }
+    } finally {
+      for (const state of runs) {
+        state.steps.return();
+      }
+    }
+  }
+
+  /**
+   * Skip all runs ahead to subjects that are not before the given id.
+   */
+  protected seekRuns(runs: IRunState[], target: number): void {
+    for (const state of runs) {
+      if (state.done) {
+        continue;
+      }
+      const { ids } = state.batch;
+      if (state.index < ids.length && ids.at(-1)! >= target) {
+        let index = state.index;
+        while (ids[index] < target) {
+          index++;
+        }
+        if (index > state.index) {
+          state.run.sizer.size = this.initialBatchSize;
+        }
+        state.index = index;
+        continue;
+      }
+      const position = Math.max(state.from, state.next);
+      if (target <= position) {
+        state.index = state.batch.items.length;
+        state.run.sizer.size = this.initialBatchSize;
+        continue;
+      }
+      state.steps.return();
+      state.steps = this.createSteps(state.run, target);
+      state.from = target;
+      state.batch = createKeyedBatch();
+      state.index = 0;
+      state.run.sizer.size = this.initialBatchSize;
+    }
+  }
+}
+
 export interface IOrderedBindingsSteps {
   steps: KeyedSteps;
   order: QuadTermName;
@@ -442,6 +633,11 @@ export function appendSorted(batch: IKeyedBatch, unsorted: IKeyedBatch): void {
 export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
   public readonly resultOrder: QuadTermName[];
   /**
+   * If set, the bindings are not in the term order, but in an order of ids that this compares terms in.
+   * Only streams with the same scope are in the same order.
+   */
+  public readonly resultOrderComparator?: IIdOrder;
+  /**
    * Skip ahead to the first bindings of which the given component is not before the given term.
    * Bindings that are produced may still come before it.
    * This is bound to this iterator, since it may be called as a detached function.
@@ -450,6 +646,7 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
   private steps: KeyedSteps | undefined;
   private items: LazyBindings[] = [];
   private keys: RDF.Term[] = [];
+  private ids: number[] = [];
   private index = 0;
   private waiting = false;
 
@@ -458,11 +655,32 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
    * @param resultOrder The component that the keys are of.
    * @param search The search of the steps, if they can skip ahead.
    */
-  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, search?: ISeekableSearch) {
+  public constructor(steps: KeyedSteps, resultOrder: QuadTermName, search?: ISeekableSearch, idOrder?: IIdOrder) {
     super();
     this.steps = steps;
     this.resultOrder = [ resultOrder ];
-    if (search) {
+    this.resultOrderComparator = idOrder;
+    if (search && idOrder) {
+      this.seekTo = (component, term) => {
+        const id = idOrder.idOf(term);
+        if (!this.steps || component !== this.resultOrder[0] || id === undefined) {
+          return;
+        }
+        if (this.index < this.items.length && this.ids.at(-1)! >= id) {
+          let index = this.index;
+          while (this.ids[index] < id) {
+            index++;
+          }
+          if (index > this.index) {
+            search.skipped();
+          }
+          this.index = index;
+          return;
+        }
+        this.index = this.items.length;
+        search.seek(term);
+      };
+    } else if (search) {
       this.seekTo = (component, term) => {
         if (!this.steps || component !== this.resultOrder[0]) {
           return;
@@ -512,6 +730,7 @@ export class KeyedStepsIterator extends AsyncIterator<RDF.Bindings> {
       }
       this.items = step.value.items;
       this.keys = step.value.keys;
+      this.ids = step.value.ids;
       this.index = 0;
     }
     const item = this.items[this.index++];
