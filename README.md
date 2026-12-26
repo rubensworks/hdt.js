@@ -473,6 +473,7 @@ const bindingsStream = await engine.queryBindings('SELECT * WHERE { ?s ?p ?o }',
 Only HDT files with the default format of hdt-cpp and hdt-java are supported:
 a four-section dictionary with Plain Front Coding, and bitmap triples in SPO order.
 Compressed (`.hdt.gz`) files must be decompressed first.
+This format, and how it differs from the 2011 W3C Member Submission of HDT, is described in [docs/format.md](docs/format.md).
 
 HDT files can contain equal literals multiple times, such as `"a"` and `"a"^^xsd:string`, or `"a"@en` and `"a"@EN`.
 Like other HDT libraries, triple patterns produce these as separate results.
