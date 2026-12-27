@@ -3,7 +3,21 @@
 import { randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -30,7 +44,12 @@ const MANIFEST = /^manifest-(\d+)\.json$/u;
 // Files of the dataset, with the generation in which they were written
 const DATA_FILE = /^seg-(\d+)-[\da-f]+\.hdt(?:\.index\.v1-1|\.del-(\d+)-[\da-f]+)?$/u;
 const TEMPORARY_FILE = /^(?:manifest|LOCK|COMPACTION)\.tmp-[\da-f]+$/u;
+// A directory, with one file of the writer that holds it
 const LOCK_FILE = 'LOCK';
+// Errors of creating a lock directory that exists, also as a lock file of earlier versions
+const LOCK_EXISTS = new Set([ 'EEXIST', 'ENOTEMPTY', 'ENOTDIR' ]);
+// Errors of accessing a lock that another writer removed or acquired meanwhile
+const LOCK_CHANGED = new Set([ 'ENOENT', 'EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR' ]);
 // Held by the writer that merges all segments, with the files of the segments that it merges
 const COMPACTION_FILE = 'COMPACTION';
 
@@ -1124,7 +1143,8 @@ export class HdtDataset {
       // Other writers may remove files at the same time
       const modified = removable ? await modifiedIfExists(join(this.directory, name)) : undefined;
       if (modified !== undefined && now - modified >= this.options.garbageDelay) {
-        await rm(join(this.directory, name), { force: true });
+        // Temporary lock directories are left by writers that stop while creating a lock
+        await rm(join(this.directory, name), { force: true, recursive: true });
       }
     }
   }
@@ -1206,20 +1226,19 @@ async function collectQuads(quads: QuadSource | undefined): Promise<RDF.Quad[]> 
 }
 
 /**
- * Acquire the lock of a dataset, which is a file that only one writer can create,
+ * Acquire the lock of a dataset, which is a directory with a file of the writer that holds it,
  * and which is taken over if the process that created it on this host no longer exists.
- * If two writers take over a lock at the same time, which is rare, commits still fail rather than conflict.
  * @return A function that releases the lock.
  */
 async function acquireLock(directory: string, timeout: number): Promise<() => Promise<void>> {
   const path = join(directory, LOCK_FILE);
   const deadline = Date.now() + timeout;
   for (let wait = 1; ; wait = Math.min(wait * 2, 50)) {
-    if (await createLock(path, { pid: process.pid, host: hostname() })) {
-      return () => rm(path, { force: true });
+    const holder = await createLockDirectory(path, { pid: process.pid, host: hostname() });
+    if (holder) {
+      return () => releaseLock(path, holder);
     }
-    if (await isAbandonedLock(path)) {
-      await rm(path, { force: true });
+    if (await removeAbandonedLock(path)) {
       continue;
     }
     if (Date.now() >= deadline) {
@@ -1227,6 +1246,152 @@ async function acquireLock(directory: string, timeout: number): Promise<() => Pr
     }
     await new Promise(resolve => setTimeout(resolve, wait));
   }
+}
+
+/**
+ * Create a lock directory together with the file of its holder, so that it never exists without it.
+ * Holder files have random names, so that a writer only removes the holder file that it found abandoned,
+ * and not one of a writer that acquired the lock since.
+ * @return The name of the holder file, or undefined if the lock exists.
+ */
+async function createLockDirectory(path: string, holder: ILockHolder): Promise<string | undefined> {
+  const name = token();
+  const temporary = `${path}.tmp-${name}`;
+  await mkdir(temporary);
+  try {
+    await writeFile(join(temporary, name), JSON.stringify(holder));
+    // This replaces a lock directory without holder file, except on Windows
+    await rename(temporary, path);
+    return name;
+  } catch (error: unknown) {
+    await rm(temporary, { recursive: true, force: true });
+    const { code } = <NodeJS.ErrnoException> error;
+    // Windows does not replace directories
+    if (LOCK_EXISTS.has(code!) || (code === 'EPERM' && await modifiedIfExists(path) !== undefined)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Release a lock, of which the directory is kept if another writer acquired it since.
+ */
+async function releaseLock(path: string, holder: string): Promise<void> {
+  // If its file was removed while it was held, which writers do not do, the update is committed all the same
+  await removeLockFile(join(path, holder));
+  await removeLockDirectory(path);
+}
+
+/**
+ * Remove a file of a lock, unless another writer removed it, or acquired the lock, meanwhile.
+ */
+async function removeLockFile(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (error: unknown) {
+    if (!LOCK_CHANGED.has((<NodeJS.ErrnoException> error).code!)) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Remove a lock directory if it has no holder file.
+ */
+async function removeLockDirectory(path: string): Promise<void> {
+  try {
+    await rmdir(path);
+  } catch (error: unknown) {
+    // Another writer removed it, or acquired it
+    if (!LOCK_CHANGED.has((<NodeJS.ErrnoException> error).code!)) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Remove a lock if its holder is a process on this host that no longer exists,
+ * if its holder file is corrupt, which is only after a crash of the machine,
+ * or if it has no holder file, which writers that stop while releasing or taking over a lock leave.
+ * @return If the lock was removed or released, so that it can be acquired right away.
+ */
+async function removeAbandonedLock(path: string): Promise<boolean> {
+  let names: string[];
+  try {
+    names = await readdir(path);
+  } catch (error: unknown) {
+    const { code } = <NodeJS.ErrnoException> error;
+    if (code === 'ENOTDIR') {
+      return removeAbandonedLockFile(path);
+    }
+    if (code === 'ENOENT') {
+      return true;
+    }
+    throw error;
+  }
+  if (names.length > 0) {
+    const file = join(path, names[0]);
+    const { exists, holder } = await readHolder(file);
+    if (exists && !isAbandoned(holder)) {
+      return false;
+    }
+    // If another writer acquired the lock since, its holder file has another name, and is kept
+    await removeLockFile(file);
+  }
+  await removeLockDirectory(path);
+  return true;
+}
+
+/**
+ * Remove a lock file of earlier versions if it is abandoned.
+ * Locks of this version are directories, which are never removed here.
+ * @return If the lock was removed or released.
+ */
+async function removeAbandonedLockFile(path: string): Promise<boolean> {
+  const { exists, holder } = await readHolder(path);
+  if (exists && !isAbandoned(holder)) {
+    return false;
+  }
+  await removeLockFile(path);
+  return true;
+}
+
+/**
+ * Read the holder of a lock from its file.
+ * @return If the file exists, and its holder, which is undefined if the file is corrupt.
+ */
+async function readHolder(path: string): Promise<{ exists: boolean; holder?: ILockHolder }> {
+  let contents: string;
+  try {
+    contents = await readFile(path, 'utf8');
+  } catch (error: unknown) {
+    // The lock was released, or a lock file of earlier versions was replaced by a lock directory
+    if (LOCK_CHANGED.has((<NodeJS.ErrnoException> error).code!)) {
+      return { exists: false };
+    }
+    throw error;
+  }
+  try {
+    return { exists: true, holder: <ILockHolder> JSON.parse(contents) };
+  } catch {
+    return { exists: true };
+  }
+}
+
+/**
+ * The writer that holds a lock.
+ */
+interface ILockHolder {
+  pid: number;
+  host: string;
+}
+
+/**
+ * If the holder of a lock is unknown, or a process on this host that no longer exists.
+ */
+function isAbandoned(holder: ILockHolder | undefined): boolean {
+  return !holder || (holder.host === hostname() && !processExists(holder.pid));
 }
 
 /**
@@ -1275,14 +1440,6 @@ async function readLock<T>(path: string): Promise<{ exists: boolean; holder?: T;
   } finally {
     await handle.close();
   }
-}
-
-/**
- * If a lock is corrupt, or if the process that holds it on this host no longer exists.
- */
-async function isAbandonedLock(path: string): Promise<boolean> {
-  const { exists, holder } = await readLock<{ pid: number; host: string }>(path);
-  return exists && (!holder || (holder.host === hostname() && !processExists(holder.pid)));
 }
 
 /**
