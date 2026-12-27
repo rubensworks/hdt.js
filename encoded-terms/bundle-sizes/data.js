@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798357762765,
+  "lastUpdate": 1798369896887,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -255,6 +255,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 61194,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "561e6b1a90263d26ab3a24858ab475bf05f61b6a",
+          "message": "Ignore seeks to terms without ids, and mirror the Comunica docs\n\nA subject id ordered search took the id of a seek target with a non-null\nassertion, so a target without an id, such as a blank node that a consumer\nreplaced by its own term, set the seek target to NaN. That disabled every later\nseek of the search, without an error. It now ignores such targets.\n\nThe docs of the encodedTerms option and feature, lazyTerms and decodeTerms\nfollow the wording of the same interface in Comunica after its review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T11:08:24Z",
+          "tree_id": "e738abb4cdff9001c31806cf5b67e26363a571ae",
+          "url": "https://github.com/rubensworks/hdt.js/commit/561e6b1a90263d26ab3a24858ab475bf05f61b6a"
+        },
+        "date": 1798369896648,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 204917,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 59014,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 207755,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 61289,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 204944,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 59036,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 207608,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 61206,
             "unit": "bytes"
           }
         ]
