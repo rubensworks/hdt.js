@@ -105,6 +105,14 @@ function encodedOf(bindings: RDF.Bindings, variable: RDF.Variable): EncodedTerm 
   return <EncodedTerm> <unknown> (<Record<string, RDF.Term>> <unknown> bindings)[variable.value];
 }
 
+/**
+ * Let a document wait for the ranges of term types rather than decode terms.
+ */
+function withoutDecodes(document: HdtDocument): HdtDocument {
+  (<any> document).decodesWithoutRanges = 0;
+  return document;
+}
+
 function termOf(bindings: RDF.Bindings, variable: RDF.Variable): RDF.Term {
   return (<Record<string, RDF.Term>> <unknown> bindings)[variable.value];
 }
@@ -294,7 +302,7 @@ describe('encoded terms', () => {
     });
 
     it('compares IRIs with recently looked up IRIs by id', async() => {
-      const fresh = await open();
+      const fresh = withoutDecodes(await open());
       const a1 = DF.namedNode(`${EX}a1`);
       const a2 = DF.namedNode(`${EX}a2`);
       // Looking up the IRIs caches their ids
@@ -385,6 +393,7 @@ describe('encoded terms', () => {
     });
 
     it('decodes terms only when asked to', async() => {
+      withoutDecodes(document);
       expect(document.features.lazyTerms).toBe(false);
       const bindings = await all(document.matchBindings(BF, s, p3, o, G, { encodedTerms: true }));
       const subjects = bindings.map(item => encodedOf(item, s));
@@ -434,6 +443,78 @@ describe('encoded terms', () => {
       // Without loading data
       ensureIds.mockReturnValue(undefined);
       expect(() => document.decodeTerms([ <RDF.Term> <unknown> term ])).toThrow('fails');
+    });
+
+    /**
+     * Let the ranges of term types only be determined once the returned function is called.
+     */
+    function holdRanges(target: HdtDocument): { release: () => void; ranges: jest.SpyInstance } {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const steps = target.termTypeRangesSteps.bind(target);
+      const ranges = jest.spyOn(target, 'termTypeRangesSteps').mockImplementation(function* () {
+        yield gate;
+        yield* steps();
+      });
+      return { release, ranges };
+    }
+
+    it('decodes the first terms rather than waiting for the ranges of term types', async() => {
+      const { release, ranges } = holdRanges(document);
+      const [ bindings ] = await document.getBindingsBatch(BF, [[ DF.namedNode(`${EX}a2`), p2, o, G ]], {
+        encodedTerms: true,
+      });
+      const objects = bindings.map(item => encodedOf(item, o));
+      expect(objects.every(term => term instanceof EncodedTerm && term.decoded)).toBe(true);
+      expect(objects.map(term => term.termType).sort()).toEqual([ 'BlankNode', 'Literal' ]);
+      expect(objects.map(term => term.decoded)).toContainEqual(DF.blankNode('b1'));
+      // The ranges are loaded meanwhile
+      expect(ranges).toHaveBeenCalledTimes(1);
+      expect(document.hasIdOrder()).toBe(false);
+      release();
+      await (<any> document).loadTermTypeRanges();
+      expect(document.hasIdOrder()).toBe(true);
+    });
+
+    it('waits for the ranges of term types once it decoded enough terms', async() => {
+      const fresh = await HdtDocument.fromBlob(new Blob([ data ]), { ...REMOTE, batchSize: 100 });
+      const { release, ranges } = holdRanges(fresh);
+      // Ranges are determined once the subjects are decoded, but not before the objects are created
+      const resolveTerms = fresh.resolveTerms.bind(fresh);
+      jest.spyOn(fresh, 'resolveTerms').mockImplementation((...args) => {
+        release();
+        return resolveTerms(...args);
+      });
+      const bindings = await all(fresh.matchBindings(BF, s, p3, o, G, { encodedTerms: true }));
+      expect(bindings).toHaveLength(40);
+      expect(bindings.every(item => encodedOf(item, s).decoded)).toBe(true);
+      expect(bindings.some(item => encodedOf(item, o).decoded)).toBe(false);
+      expect(ranges).toHaveBeenCalledTimes(1);
+      await decodeAll(fresh, bindings);
+      const plain = await HdtDocument.fromBuffer(data, { orderedBindings: false });
+      const expected = await all(plain.matchBindings(BF, s, p3, o, G));
+      expect(bindings.map(bindingsString).sort()).toEqual(expected.map(bindingsString).sort());
+    });
+
+    it('does not determine the ranges of term types for patterns without bound variables', async() => {
+      const ranges = jest.spyOn(document, 'termTypeRangesSteps');
+      const options = { encodedTerms: true, unusedVariables: [ s, o ]};
+      await expect(all(document.matchBindings(BF, s, p3, o, G, options))).resolves.toHaveLength(40);
+      const [ bindings ] = await document.getBindingsBatch(BF, [[ s, p3, o, G ]], options);
+      expect(bindings).toHaveLength(40);
+      expect(ranges).not.toHaveBeenCalled();
+    });
+
+    it('passes on errors of determining the ranges of term types, and tries again', async() => {
+      withoutDecodes(document);
+      const ranges = jest.spyOn(document, 'termTypeRangesSteps').mockImplementation(function* () {
+        yield Promise.reject(new Error('fails'));
+      });
+      await expect(all(document.matchBindings(BF, s, p3, o, G, { encodedTerms: true }))).rejects.toThrow('fails');
+      ranges.mockRestore();
+      await expect(all(document.matchBindings(BF, s, p3, o, G, { encodedTerms: true }))).resolves.toHaveLength(40);
     });
 
     it('has no id order before term types are known', async() => {

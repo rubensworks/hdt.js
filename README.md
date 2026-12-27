@@ -133,6 +133,7 @@ so their encoded terms must be decoded with `decodeTerms` before their values ar
 await document.decodeTerms(terms);
 ```
 
+Such documents first need several reads to know which ids are literals or blank nodes, and meanwhile decode the first few terms right away.
 For other documents, `features.lazyTerms` is true, and encoded terms decode themselves when their values are read.
 
 ### Querying with SPARQL

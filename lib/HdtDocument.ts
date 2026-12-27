@@ -80,6 +80,8 @@ const FILE_RESIDENT_SIZE = 1_073_741_824;
 const ENCODER = new TextEncoder();
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
+// How many terms a document decodes rather than waiting for the ranges of term types
+const DECODES_WITHOUT_RANGES = 64;
 
 /**
  * Options for opening an HDT document.
@@ -370,6 +372,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
   // Local ids per dictionary section of its first and after its last literal,
   // and of its first and after its last blank node
   private termTypeRangesValue: Map<PfcSection, number[]> | undefined;
+  private termTypeRangesLoading: Promise<void> | undefined;
+  // How many more terms are decoded rather than waiting for the ranges of term types
+  private decodesWithoutRanges = DECODES_WITHOUT_RANGES;
   private readonly defaultGraph: RDF.DefaultGraph;
   /**
    * The triples that are deleted from this view of a document, if any.
@@ -1027,7 +1032,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     options: IMatchBindingsOptions | undefined,
   ): RDF.Bindings[] | undefined {
     const unused = options?.unusedVariables;
-    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    // Terms are only created for bound variables
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options) && variables.some(Boolean);
     if (encoded && !this.termTypeRanges) {
       return undefined;
     }
@@ -1042,7 +1049,6 @@ export class HdtDocument implements IRdfJsSourceExtended {
       // The default graph is not a subject, predicate, or object
       return [];
     }
-    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
     // Lookups of a subject and predicate, the most common ones, are searched without steps where possible
     if (subjects?.length === 1 && predicates?.length === 1 && objects?.length !== 0 &&
@@ -1113,8 +1119,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
     }
     const variables = boundVariables([ subject, predicate, object ], options.unusedVariables);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
-    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
-    const steps = this.searchItemsSteps(
+    // Terms are only created for bound variables
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options) && variables.some(Boolean);
+    if (encoded) {
+      // The ranges are loaded while the search reads its data, and only awaited to create terms
+      this.loadTermTypeRanges()?.catch(() => {});
+    }
+    return this.searchItemsSteps(
       subject,
       predicate,
       object,
@@ -1122,15 +1133,6 @@ export class HdtDocument implements IRdfJsSourceExtended {
       HdtDocument.hasRepeatedVariables(subject, predicate, object),
       batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable, encoded),
     );
-    return encoded && !this.termTypeRanges ? HdtDocument.afterSteps(this.termTypeRangesSteps(), steps) : steps;
-  }
-
-  /**
-   * Item steps that first run the given steps.
-   */
-  protected static* afterSteps<T>(first: Steps<void>, steps: ItemSteps<T>): ItemSteps<T> {
-    yield* first;
-    yield* steps;
   }
 
   /**
@@ -1515,13 +1517,47 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const keys = [[ 0x22 ], [ 0x23 ], [ 0x5F, 0x3A ], [ 0x5F, 0x3B ]].map(bytes => Uint8Array.from(bytes));
     const pins = new PinSet();
     try {
-      const bounds = yield* allSteps(sections.flatMap(section => keys.map(key => section.lowerBoundSteps(key, pins))));
+      const bounds = yield* allSteps(sections.flatMap(section => keys.map((key, i) => i === 0 ?
+        // Literals start most sections
+        section.lowerBoundNearStartSteps(key, pins) :
+        section.lowerBoundSteps(key, pins))));
       this.termTypeRangesValue = new Map(sections.map((section, i) => [ section, bounds.slice(i * 4, (i * 4) + 4) ]));
       // Documents contain blank nodes if a section has strings from `_:` to `_;`
       this.hasBlankNodes ??= sections.some((section, i) => bounds[(i * 4) + 3] > bounds[(i * 4) + 2]);
     } finally {
       pins.release();
     }
+  }
+
+  /**
+   * Start to determine the ranges of term types once, unless they are known.
+   * Errors are passed on to the callers that await the returned promise, and a later call tries again.
+   * @return A promise for when the ranges are known, if they must be loaded.
+   */
+  protected loadTermTypeRanges(): Promise<void> | undefined {
+    if (this.termTypeRanges) {
+      return undefined;
+    }
+    if (!this.termTypeRangesLoading) {
+      const steps = this.termTypeRangesSteps();
+      let step = steps.next();
+      if (step.done) {
+        return undefined;
+      }
+      const loading = (async() => {
+        while (!step.done) {
+          await step.value;
+          step = steps.next();
+        }
+      })();
+      this.termTypeRangesLoading = loading;
+      loading.then(() => {
+        this.termTypeRangesLoading = undefined;
+      }, () => {
+        this.termTypeRangesLoading = undefined;
+      });
+    }
+    return this.termTypeRangesLoading;
   }
 
   /**
@@ -1537,9 +1573,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * The encoded term of an id, of which the ranges of term types must be determined.
+   * The encoded term of an id, of which the ranges of term types must be determined unless its term is given.
+   * @param id The id.
+   * @param role The role of the id.
+   * @param decoded The term of the id, if it is decoded already.
    */
-  public encodedTerm(id: number, role: TripleComponentRole): EncodedTerm {
+  public encodedTerm(id: number, role: TripleComponentRole, decoded?: RDF.Term): EncodedTerm {
     const cache = this.encodedTermCache;
     if (!cache.keys) {
       cache.keys = cache.slots.map(slots => new Float64Array(slots).fill(-1));
@@ -1550,8 +1589,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
     if (keys[slot] === id) {
       return cache.terms![role][slot]!;
     }
-    const term = new EncodedTerm(this, role, id, this.termTypeOf(id, role));
-    const decoded = this.cachedTerm(id, role);
+    const term = new EncodedTerm(this, role, id, decoded ?
+      <EncodedTerm['termType']> decoded.termType :
+      this.termTypeOf(id, role));
+    decoded ??= this.cachedTerm(id, role);
     if (decoded) {
       term.setDecoded(decoded);
     }
@@ -1570,6 +1611,16 @@ export class HdtDocument implements IRdfJsSourceExtended {
     role: TripleComponentRole,
     pins: PinSet,
   ): Steps<RDF.Term[]> {
+    const loading = this.loadTermTypeRanges();
+    if (loading) {
+      // Finding the ranges takes several reads, so the first terms are decoded instead, which gives their term types
+      if (length <= this.decodesWithoutRanges) {
+        this.decodesWithoutRanges -= length;
+        const decoded = yield* this.resolveTerms(ids, length, role, pins);
+        return <RDF.Term[]> <unknown[]> decoded.map((term, i) => this.encodedTerm(ids[i], role, term));
+      }
+      yield loading;
+    }
     const terms: EncodedTerm[] = [];
     let blankNodes: number[] | undefined;
     for (let i = 0; i < length; i++) {
