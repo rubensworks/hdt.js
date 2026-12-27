@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798374661553,
+  "lastUpdate": 1798385888050,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -383,6 +383,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 61206,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a84ca3a80dd0552191f33e4140c7bea4c8f8079c",
+          "message": "Stop waiting for the ranges of term types in the first lookups\n\nThe first lookup with encoded terms waited for 16 searches of the\ndictionary, which tell which ids are literals or blank nodes. Over HTTP\nwithout a ranks file, these take 4 rounds of requests, while short\nqueries only need a few terms. LDBC IS 4 took 1.39 s cold over HTTP\nwith encoded terms, against about 1.06 s without.\n\n- Patterns without bound variables do not need the ranges.\n- A document loads the ranges once, from its first lookup with encoded\n  terms, while lookups read their own data, and only awaits them to\n  create terms.\n- Until then, a document decodes up to 64 terms rather than waiting,\n  which gives their term types in 1 round.\n- The start of literals is found by comparing the first string of a\n  section, as literals start most sections, which saves a round.\n\nCold over HTTP (50 ms round trips, 100 Mbit/s), 2 runs each, before and\nafter, sums of first runs:\n\n  WatDiv 100   29.8, 30.0 s   ->  29.1, 29.0 s\n  BSBM 10k     11.4, 11.3 s   ->  11.0, 10.9 s\n  LDBC         148.5, 148.5 s ->  145.7, 146.2 s (733 -> 672 MB)\n  LDBC IS 4    1,394 ms       ->  1,153, 1,161 ms\n  LDBC IS 5    1,722, 1,726 ms -> 1,530, 1,532 ms\n\nWaiting for the ranges only when the budget runs out, rather than\nloading them from the first lookup, made IS 4 as fast as without encoded\nterms, but BSBM 1.2 s slower. Locally, times stay within noise.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T15:35:03Z",
+          "tree_id": "bd882baafbe3563a85c382ab0e9f00a4f5c5f385",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a84ca3a80dd0552191f33e4140c7bea4c8f8079c"
+        },
+        "date": 1798385887657,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 205714,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 59242,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 208544,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 61516,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 205741,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 59262,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 208400,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 61438,
             "unit": "bytes"
           }
         ]
