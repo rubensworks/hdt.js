@@ -2648,9 +2648,6 @@ async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise
 }
 
 /**
- * The number of slots of a cache of terms of the given number of ids, which is a power of two.
- */
-/**
  * The interned encoded terms of a document per role, allocated on first use.
  */
 interface IEncodedTermCache {
@@ -2659,6 +2656,9 @@ interface IEncodedTermCache {
   terms?: (EncodedTerm | undefined)[][];
 }
 
+/**
+ * The number of slots of a cache of terms of the given number of ids, which is a power of two.
+ */
 function cacheSlots(ids: number): number {
   return Math.min(TERM_CACHE_SIZE, 2 ** Math.ceil(Math.log2(ids + 1)));
 }
