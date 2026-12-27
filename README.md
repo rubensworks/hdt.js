@@ -113,6 +113,8 @@ Repeated variables are bound once, and only match equal terms.
 A graph variable is bound to the default graph.
 Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
+The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
+
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
@@ -125,7 +127,9 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
+which lets Comunica obtain bindings (optionally with offset and/or limit), batches of bindings, counts, nodes,
+and distinct terms directly.
+
 ### Counting quads
 
 ```typescript
