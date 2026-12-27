@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798355552946,
+  "lastUpdate": 1798357762765,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -151,6 +151,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/fe228212559053284acb6a0f3a1625b045bfd7c1"
         },
         "date": 1798355552551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 204893,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 59006,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 207733,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 61277,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 204920,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 59028,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 207586,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 61194,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "8419ed05241a688dedee12253957373c71e248ee",
+          "message": "Merge master into encoded-terms\n\nmaster now has getBindingsBatch as a squashed commit, of which the tree\nis the same as that of the bindings-batch branch merged here before.\nThe conflicts are those same changes applied twice, so this keeps the\nfiles of this branch, and the diff against master is only the changes\nof encoded terms.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T07:47:36Z",
+          "tree_id": "eb630733e9437d6372a6fa0ed699b1bc73024c2e",
+          "url": "https://github.com/rubensworks/hdt.js/commit/8419ed05241a688dedee12253957373c71e248ee"
+        },
+        "date": 1798357762329,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
