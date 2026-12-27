@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798354578237,
+  "lastUpdate": 1798355552946,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -127,6 +127,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 61166,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "fe228212559053284acb6a0f3a1625b045bfd7c1",
+          "message": "Allocate the caches of encoded terms on first use\n\nDocuments allocated the caches of encoded terms when they were opened,\nof up to 16,384 slots per role, also if they were never queried with\nencoded terms. Opening BSBM 10k with its index took 3.8 ms instead of\n3.1 ms (median of 40 runs, alternating with the base branch), which the\nCI benchmark of opening a file with its index flagged as 1.41 times\nslower. With the caches allocated on first use, opening takes 2.8 to\n2.9 ms on both branches. Derived documents still share the caches of\ntheir base.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T07:09:24Z",
+          "tree_id": "eb630733e9437d6372a6fa0ed699b1bc73024c2e",
+          "url": "https://github.com/rubensworks/hdt.js/commit/fe228212559053284acb6a0f3a1625b045bfd7c1"
+        },
+        "date": 1798355552551,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 204893,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 59006,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 207733,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 61277,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 204920,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 59028,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 207586,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 61194,
             "unit": "bytes"
           }
         ]
