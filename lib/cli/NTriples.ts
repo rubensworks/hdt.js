@@ -10,8 +10,12 @@ const ESCAPED_IRI = /[\u0000-\u0020<>"{}|^`\\]/u;
 const ESCAPED_IRI_ALL = /[\u0000-\u0020<>"{}|^`\\]/gu;
 /* eslint-enable no-control-regex */
 const ESCAPE = /\\(?:u([\dA-Fa-f]{4})|U([\dA-Fa-f]{8})|(.)|$)/gu;
-const LANGUAGE = /^@([A-Za-z]+(?:-[\dA-Za-z]+)*)(?:--([A-Za-z]+))?/u;
+const LANGUAGE = /@([A-Za-z]+(?:-[\dA-Za-z]+)*)(?:--([A-Za-z]+))?/uy;
 const BLANK_NODE_END = /[\s"#<]/u;
+// The kinds of terms
+const IRI = 1;
+const BLANK_NODE = 2;
+const LITERAL = 3;
 const ECHARS = new Map([
   [ '\b', '\\b' ],
   [ '\t', '\\t' ],
@@ -77,45 +81,81 @@ export function tripleToNTriples(quad: RDF.Quad): string {
 }
 
 /**
- * Parses lines of N-Triples and N-Quads, of which the graphs are optional.
+ * Lexes lines of N-Triples and N-Quads, of which the graphs are optional, into terms that subclasses create.
  */
-export class NTriplesParser {
-  private readonly dataFactory: RDF.DataFactory;
-  private readonly name: string;
-  private line = '';
-  private lineNumber = 0;
-  private position = 0;
+abstract class NTriplesLexer<T> {
+  protected readonly name: string;
+  protected line = '';
+  protected lineNumber = 0;
+  protected position = 0;
+  /**
+   * The terms of the last statement, of which the graph is undefined if it has none.
+   */
+  protected subject!: T;
+  protected predicate!: T;
+  protected object!: T;
+  protected graph: T | undefined;
+  // The kind of the last term
+  private kind = 0;
 
   /**
    * @param name The name of the input in errors, such as its file name.
-   * @param dataFactory The factory of terms and quads.
    */
-  public constructor(name: string, dataFactory: RDF.DataFactory = new DataFactory()) {
+  public constructor(name: string) {
     this.name = name;
-    this.dataFactory = dataFactory;
   }
 
   /**
-   * Parse a line, which is a quad, or empty or a comment.
+   * Create an IRI.
+   */
+  protected abstract namedNode(iri: string): T;
+
+  /**
+   * Create a blank node, of which the label is from start to end in the line.
+   */
+  protected abstract blankNode(start: number, end: number): T;
+
+  /**
+   * Create a literal, which is from start up to the current position in the line.
+   * @param start The position of its opening quote.
+   * @param end The position of its closing quote.
+   * @param value The unescaped value if it has escapes, or undefined if it is the text between the quotes.
+   * @param language The language tag, or the empty string.
+   * @param direction The lowercase direction, or the empty string.
+   * @param datatype The datatype IRI, if any.
+   */
+  protected abstract literal(
+    start: number,
+    end: number,
+    value: string | undefined,
+    language: string,
+    direction: string,
+    datatype?: string,
+  ): T;
+
+  /**
+   * Parse a line into the terms of its statement, unless it is empty or a comment.
    * @param line The line, without line ending.
    * @param lineNumber The number of the line, for errors.
+   * @return If the line is a statement.
    */
-  public parseLine(line: string, lineNumber: number): RDF.Quad | undefined {
-    this.line = line;
-    this.lineNumber = lineNumber;
-    this.position = 0;
-    this.skipWhitespace();
+  protected parseStatement(line: string, lineNumber: number): boolean {
+    this.start(line, lineNumber);
     // #
     if (this.position === line.length || line.codePointAt(this.position) === 35) {
-      return undefined;
+      return false;
     }
-    const subject = this.readTerm('subject');
-    const predicate = this.readTerm('predicate');
-    const object = this.readTerm('object');
-    let graph: RDF.Term = this.dataFactory.defaultGraph();
+    this.subject = this.readTerm('subject');
+    const subjectKind = this.kind;
+    this.predicate = this.readTerm('predicate');
+    const predicateKind = this.kind;
+    this.object = this.readTerm('object');
+    this.graph = undefined;
+    let graphKind = 0;
     // .
     if (this.position < line.length && line.codePointAt(this.position) !== 46) {
-      graph = this.readTerm('graph or "."');
+      this.graph = this.readTerm('graph or "."');
+      graphKind = this.kind;
     }
     if (line.codePointAt(this.position) !== 46) {
       this.fail('Expected "." at the end of the statement');
@@ -125,52 +165,50 @@ export class NTriplesParser {
     if (this.position < line.length && line.codePointAt(this.position) !== 35) {
       this.fail('Expected the end of the line after "."');
     }
-    if (subject.termType === 'Literal') {
+    if (subjectKind === LITERAL) {
       this.fail('A subject can not be a literal');
     }
-    if (predicate.termType !== 'NamedNode') {
+    if (predicateKind !== IRI) {
       this.fail('A predicate must be an IRI');
     }
-    if (graph.termType === 'Literal') {
+    if (graphKind === LITERAL) {
       this.fail('A graph can not be a literal');
     }
-    return this.dataFactory.quad(subject, predicate, object, <RDF.Quad_Graph>graph);
+    return true;
   }
 
   /**
-   * Parse a single term, such as a command line argument.
+   * Start reading a line at its first term.
    */
-  public parseTerm(text: string): RDF.Term {
-    this.line = text;
-    this.lineNumber = 0;
+  protected start(line: string, lineNumber: number): void {
+    this.line = line;
+    this.lineNumber = lineNumber;
     this.position = 0;
     this.skipWhitespace();
-    const term = this.readTerm('term');
-    if (this.position < text.length) {
-      this.fail('Expected a single term');
-    }
-    return term;
   }
 
   /**
    * Read a term and the whitespace after it.
    */
-  private readTerm(role: string): RDF.NamedNode | RDF.BlankNode | RDF.Literal {
-    let term: RDF.NamedNode | RDF.BlankNode | RDF.Literal;
+  protected readTerm(role: string): T {
+    let term: T;
     switch (this.line.codePointAt(this.position)) {
       // <
       case 60:
         if (this.line.startsWith('<<', this.position)) {
           this.fail('Triple terms are not supported');
         }
-        term = this.dataFactory.namedNode(this.readIri());
+        this.kind = IRI;
+        term = this.namedNode(this.readIri());
         break;
       // _
       case 95:
+        this.kind = BLANK_NODE;
         term = this.readBlankNode();
         break;
       // "
       case 34:
+        this.kind = LITERAL;
         term = this.readLiteral();
         break;
       default:
@@ -190,7 +228,7 @@ export class NTriplesParser {
     return iri.includes('\\') ? this.unescape(iri, false) : iri;
   }
 
-  private readBlankNode(): RDF.BlankNode {
+  private readBlankNode(): T {
     // :
     if (this.line.codePointAt(this.position + 1) !== 58) {
       this.fail('Expected ":" after "_" of a blank node');
@@ -208,11 +246,12 @@ export class NTriplesParser {
       this.fail('Expected the label of a blank node');
     }
     this.position = end;
-    return this.dataFactory.blankNode(this.line.slice(start, end));
+    return this.blankNode(start, end);
   }
 
-  private readLiteral(): RDF.Literal {
-    let end = this.position + 1;
+  private readLiteral(): T {
+    const start = this.position;
+    let end = start + 1;
     for (;;) {
       end = this.line.indexOf('"', end);
       if (end < 0) {
@@ -228,25 +267,26 @@ export class NTriplesParser {
       }
       end++;
     }
-    const raw = this.line.slice(this.position + 1, end);
-    const value = raw.includes('\\') ? this.unescape(raw, true) : raw;
+    const escape = this.line.indexOf('\\', start + 1);
+    const value = escape >= 0 && escape < end ? this.unescape(this.line.slice(start + 1, end), true) : undefined;
     this.position = end + 1;
     switch (this.line.codePointAt(this.position)) {
       // @
       case 64: {
-        const match = LANGUAGE.exec(this.line.slice(this.position));
+        LANGUAGE.lastIndex = this.position;
+        const match = LANGUAGE.exec(this.line);
         if (!match) {
           this.fail('Expected a language tag after "@"');
         }
         this.position += match[0].length;
         if (!match[2]) {
-          return this.dataFactory.literal(value, match[1]);
+          return this.literal(start, end, value, match[1], '');
         }
         const direction = match[2].toLowerCase();
         if (direction !== 'ltr' && direction !== 'rtl') {
           this.fail(`Unknown direction ${match[2]}`);
         }
-        return this.dataFactory.literal(value, { language: match[1], direction });
+        return this.literal(start, end, value, match[1], direction);
       }
       // ^
       case 94:
@@ -254,9 +294,9 @@ export class NTriplesParser {
           this.fail('Expected "^^<" before the datatype');
         }
         this.position += 2;
-        return this.dataFactory.literal(value, this.dataFactory.namedNode(this.readIri()));
+        return this.literal(start, end, value, '', '', this.readIri());
       default:
-        return this.dataFactory.literal(value);
+        return this.literal(start, end, value, '', '');
     }
   }
 
@@ -288,7 +328,7 @@ export class NTriplesParser {
     }
   }
 
-  private fail(message: string): never {
+  protected fail(message: string): never {
     throw new CliError(this.lineNumber > 0 ?
       `${this.name}, line ${this.lineNumber}: ${message}` :
       `Invalid term ${this.line}: ${message}`);
@@ -296,34 +336,197 @@ export class NTriplesParser {
 }
 
 /**
- * Parse N-Triples or N-Quads from chunks of text.
- * @param chunks The text.
- * @param name The name of the input in errors, such as its file name.
- * @param dataFactory The factory of terms and quads.
+ * Parses lines of N-Triples and N-Quads, of which the graphs are optional, into quads.
  */
-export async function* parseNTriples(
+export class NTriplesParser extends NTriplesLexer<RDF.Term> {
+  private readonly dataFactory: RDF.DataFactory;
+
+  /**
+   * @param name The name of the input in errors, such as its file name.
+   * @param dataFactory The factory of terms and quads.
+   */
+  public constructor(name: string, dataFactory: RDF.DataFactory = new DataFactory()) {
+    super(name);
+    this.dataFactory = dataFactory;
+  }
+
+  /**
+   * Parse a line, which is a quad, or empty or a comment.
+   * @param line The line, without line ending.
+   * @param lineNumber The number of the line, for errors.
+   */
+  public parseLine(line: string, lineNumber: number): RDF.Quad | undefined {
+    if (!this.parseStatement(line, lineNumber)) {
+      return undefined;
+    }
+    return this.dataFactory.quad(
+      <RDF.Quad_Subject> this.subject,
+      <RDF.Quad_Predicate> this.predicate,
+      <RDF.Quad_Object> this.object,
+      <RDF.Quad_Graph> this.graph ?? this.dataFactory.defaultGraph(),
+    );
+  }
+
+  /**
+   * Parse a single term, such as a command line argument.
+   */
+  public parseTerm(text: string): RDF.Term {
+    this.start(text, 0);
+    const term = this.readTerm('term');
+    if (this.position < text.length) {
+      this.fail('Expected a single term');
+    }
+    return term;
+  }
+
+  protected namedNode(iri: string): RDF.Term {
+    return this.dataFactory.namedNode(iri);
+  }
+
+  protected blankNode(start: number, end: number): RDF.Term {
+    return this.dataFactory.blankNode(this.line.slice(start, end));
+  }
+
+  protected literal(
+    start: number,
+    end: number,
+    value: string | undefined,
+    language: string,
+    direction: string,
+    datatype?: string,
+  ): RDF.Term {
+    const lexical = value ?? this.line.slice(start + 1, end);
+    if (direction) {
+      return this.dataFactory.literal(lexical, { language, direction: <'ltr' | 'rtl'> direction });
+    }
+    if (language) {
+      return this.dataFactory.literal(lexical, language);
+    }
+    return this.dataFactory.literal(lexical, datatype === undefined ? undefined : this.dataFactory.namedNode(datatype));
+  }
+}
+
+/**
+ * Parses lines of N-Triples and N-Quads, of which the graphs are optional, into the HDT strings of the terms of
+ * their triples, without creating terms.
+ * The strings are the ones that TermConverter.termToString gives for the terms of NTriplesParser,
+ * of which language tags are lowercase.
+ */
+export class NTriplesStringParser extends NTriplesLexer<string> {
+  /**
+   * Parse a line, which is a statement, or empty or a comment.
+   * @param line The line, without line ending.
+   * @param lineNumber The number of the line, for errors.
+   * @param strings The array to which the strings of the subject, predicate, and object of a statement are appended.
+   * @return If the line is a statement.
+   */
+  public parseLine(line: string, lineNumber: number, strings: string[]): boolean {
+    if (!this.parseStatement(line, lineNumber)) {
+      return false;
+    }
+    strings.push(this.subject, this.predicate, this.object);
+    return true;
+  }
+
+  protected namedNode(iri: string): string {
+    return iri;
+  }
+
+  protected blankNode(start: number, end: number): string {
+    // With the _: before the label
+    return this.line.slice(start - 2, end);
+  }
+
+  protected literal(
+    start: number,
+    end: number,
+    value: string | undefined,
+    language: string,
+    direction: string,
+    datatype?: string,
+  ): string {
+    // The literal as it is written, if that is its HDT string
+    if (value === undefined) {
+      if (language) {
+        if (!direction && language.toLowerCase() === language) {
+          return this.line.slice(start, this.position);
+        }
+      } else if (datatype === undefined || datatype === XSD_STRING) {
+        return this.line.slice(start, end + 1);
+      } else if (datatype.length === this.position - end - 5) {
+        // The datatype IRI has no escapes, which are longer than the characters they stand for
+        return this.line.slice(start, this.position);
+      }
+    }
+    const lexical = `"${value ?? this.line.slice(start + 1, end)}"`;
+    if (language) {
+      return `${lexical}@${language.toLowerCase()}${direction ? `--${direction}` : ''}`;
+    }
+    return datatype === undefined || datatype === XSD_STRING ? lexical : `${lexical}^^<${datatype}>`;
+  }
+}
+
+/**
+ * Parse the lines of chunks of text, of which the results are yielded per chunk.
+ * @param chunks The text.
+ * @param parse Parses a line, without line ending, and appends its results.
+ */
+async function* parseLines<T>(
   chunks: AsyncIterable<string>,
-  name: string,
-  dataFactory?: RDF.DataFactory,
-): AsyncGenerator<RDF.Quad> {
-  const parser = new NTriplesParser(name, dataFactory);
+  parse: (line: string, lineNumber: number, results: T[]) => void,
+): AsyncGenerator<T[]> {
   let rest = '';
   let lineNumber = 0;
   for await (const chunk of chunks) {
     const text = rest + chunk;
+    const results: T[] = [];
     let start = 0;
     for (let end = text.indexOf('\n'); end >= 0; end = text.indexOf('\n', start)) {
       // \r
-      const quad = parser.parseLine(text.slice(start, text.codePointAt(end - 1) === 13 ? end - 1 : end), ++lineNumber);
-      if (quad) {
-        yield quad;
-      }
+      parse(text.slice(start, text.codePointAt(end - 1) === 13 ? end - 1 : end), ++lineNumber, results);
       start = end + 1;
     }
     rest = text.slice(start);
+    if (results.length > 0) {
+      yield results;
+    }
   }
-  const quad = parser.parseLine(rest.endsWith('\r') ? rest.slice(0, -1) : rest, ++lineNumber);
-  if (quad) {
-    yield quad;
+  const results: T[] = [];
+  parse(rest.endsWith('\r') ? rest.slice(0, -1) : rest, ++lineNumber, results);
+  if (results.length > 0) {
+    yield results;
   }
+}
+
+/**
+ * Parse N-Triples or N-Quads from chunks of text, into the quads of each chunk.
+ * @param chunks The text.
+ * @param name The name of the input in errors, such as its file name.
+ * @param dataFactory The factory of terms and quads.
+ */
+export function parseNTriples(
+  chunks: AsyncIterable<string>,
+  name: string,
+  dataFactory?: RDF.DataFactory,
+): AsyncGenerator<RDF.Quad[]> {
+  const parser = new NTriplesParser(name, dataFactory);
+  return parseLines<RDF.Quad>(chunks, (line, lineNumber, quads) => {
+    const quad = parser.parseLine(line, lineNumber);
+    if (quad) {
+      quads.push(quad);
+    }
+  });
+}
+
+/**
+ * Parse N-Triples or N-Quads from chunks of text, into the HDT strings of the terms of the triples of each chunk,
+ * three per triple, in the order subject, predicate, object.
+ * @param chunks The text.
+ * @param name The name of the input in errors, such as its file name.
+ */
+export function parseNTriplesStrings(chunks: AsyncIterable<string>, name: string): AsyncGenerator<string[]> {
+  const parser = new NTriplesStringParser(name);
+  return parseLines<string>(chunks, (line, lineNumber, strings) => {
+    parser.parseLine(line, lineNumber, strings);
+  });
 }

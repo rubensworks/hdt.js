@@ -113,6 +113,8 @@ Repeated variables are bound once, and only match equal terms.
 A graph variable is bound to the default graph.
 Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
+The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
+
 ### Evaluating basic graph patterns
 
 Triple patterns can be joined within the document, on term ids,
@@ -154,7 +156,8 @@ const bindingsStream = await engine.queryBindings('SELECT * { ?s ?p ?o } LIMIT 1
 ```
 
 Documents also implement Comunica's extended RDF/JS source interface,
-which lets Comunica obtain bindings (optionally with offset and/or limit), counts, nodes, and distinct terms directly.
+which lets Comunica obtain bindings (optionally with offset and/or limit), batches of bindings, counts, nodes,
+and distinct terms directly.
 Their `matchBgp` and `countBgp` let a query engine have a basic graph pattern of the default graph
 evaluated and estimated by the document, as `queryBgp` does.
 The evaluation of `matchBgp` starts right away, until its first solutions,
@@ -571,6 +574,11 @@ Alternatively, other tools can convert them to N-Triples on standard input:
 rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 ```
 
+`hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, and can be overridden using `--threads`.
+Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
+For example, 4 threads write WatDiv with 10.9 million triples about 2.4 times as fast as one,
+with 1.8 times as much memory.
+
 Commands only write the files they are asked for.
 So searches over a file without index generate the index in memory each time it is needed,
 which `hdt-js index` avoids for large files.
@@ -586,8 +594,10 @@ Other browsers can be tested once they are installed, such as via
 
 CI tracks performance and bundle sizes, which are stored per branch on the `gh-pages` branch,
 with alerts on regressions, and compared with their base commit in a comment on pull requests.
-`node perf/scale.js measure` times writing, merging, indexing, opening, searching, and updating
-a generated dataset of a million triples, after `yarn run build`.
+`node perf/scale.js measure` times writing, merging, indexing, opening, searching, matching bindings, counting,
+and updating a generated dataset of a million triples, and `hdt-js create` from its N-Triples, after `yarn run build`.
+It also reads the dataset over simulated HTTP, and counts the requests and bytes, which do not vary between runs,
+so that pull requests show any change in them.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
 
 ## License

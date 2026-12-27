@@ -28,9 +28,6 @@ export interface IRdfJsBindingsOptions {
  * A copy of the extended RDF/JS source of Comunica, `IRdfJsSourceExtended` of
  * `@comunica/actor-query-source-identify-rdfjs`, which sources of this library implement.
  * It is copied so that this library does not depend on Comunica.
- * It includes `countQuadsCardinality` of comunica/comunica#2136,
- * the `offsetLimit` feature and options of `matchBindings` of comunica/comunica#2134,
- * and the `unusedVariables` feature and options of comunica/comunica#1998.
  */
 export interface IRdfJsSourceExtended extends RDF.Source {
   /**
@@ -147,6 +144,19 @@ export interface IRdfJsSourceExtended extends RDF.Source {
     graph: RDF.Term,
     options?: IRdfJsBindingsOptions,
   ) => RDF.Bindings[];
+
+  /**
+   * Returns the batch of bindings matching the given quad patterns.
+   * @param bindingsFactory The factory that will be used to create bindings.
+   * @param patterns The subject, predicate, object and graph of each pattern.
+   * @param options Options for all patterns, which are only passed if the source declares the corresponding feature.
+   * @return The bindings of each pattern.
+   */
+  getBindingsBatch?: (
+    bindingsFactory: RDF.BindingsFactory,
+    patterns: RDF.Term[][],
+    options?: IRdfJsBindingsOptions,
+  ) => RDF.Bindings[][] | Promise<RDF.Bindings[][]>;
 
   /**
    * Returns a stream that produces all nodes as terms in the given graph.

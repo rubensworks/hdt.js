@@ -217,11 +217,9 @@ jobs:
       - name: Compare with the base commit
         if: github.event_name == 'pull_request'
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          node head/perf/scale.js compare performance.json performance-base.json "$HEAD_SHA" "$BASE_SHA" \
+          node head/perf/scale.js compare performance.json performance-base.json \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/gh-pages/$BASE_REF/performance" > comparison.md
           cat comparison.md >> "$GITHUB_STEP_SUMMARY"

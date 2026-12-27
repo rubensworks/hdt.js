@@ -44,12 +44,21 @@ export class DictionaryBuilder {
   private roles = new Uint8Array(1_024);
   private readonly predicateIds = new Map<string, number>();
   private readonly predicates: string[] = [];
+  // The last subject and predicate with their ids, which consecutive triples often share
+  private lastSubject: string | undefined;
+  private lastSubjectId = 0;
+  private lastPredicate: string | undefined;
+  private lastPredicateId = 0;
 
   /**
    * Get the temporary id of a subject.
    */
   public subject(value: string): number {
-    return this.node(value, SUBJECT);
+    if (value !== this.lastSubject) {
+      this.lastSubjectId = this.node(value, SUBJECT);
+      this.lastSubject = value;
+    }
+    return this.lastSubjectId;
   }
 
   /**
@@ -63,14 +72,18 @@ export class DictionaryBuilder {
    * Get the temporary id of a predicate.
    */
   public predicate(value: string): number {
-    let id = this.predicateIds.get(value);
-    if (id === undefined) {
-      id = this.predicates.length;
-      this.predicateIds.set(value, id);
-      this.predicates.push(value);
-      this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
+    if (value !== this.lastPredicate) {
+      let id = this.predicateIds.get(value);
+      if (id === undefined) {
+        id = this.predicates.length;
+        this.predicateIds.set(value, id);
+        this.predicates.push(value);
+        this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
+      }
+      this.lastPredicateId = id;
+      this.lastPredicate = value;
     }
-    return id;
+    return this.lastPredicateId;
   }
 
   protected node(value: string, role: number): number {
