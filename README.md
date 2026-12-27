@@ -425,6 +425,9 @@ An update is durable once its promise resolves, even if the process or machine c
 Multiple processes, such as the workers of a SPARQL endpoint, can safely query and update the same dataset.
 With the default `serializable` isolation, updates run one after another, by holding a lock file.
 With `snapshot` isolation, updates run in parallel, and retry if another process committed first.
+Updates read their quads from the generation in which they start, and fail without effect with an `UpdateConflictError`
+if another process deleted or inserted triples that they delete or insert since, after which they can be run again.
+This is snapshot isolation, so two `snapshot` updates can both commit if each one reads triples that the other one changes.
 Locks are only reliable on local file systems.
 
 #### Options

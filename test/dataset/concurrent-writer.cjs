@@ -2,6 +2,7 @@
 // node concurrent-writer.cjs <dir> <id> <count> <isolation> <mode> [background]
 // With mode counter, each update reads the counter of the dataset and increments it,
 // and with mode insert, each update inserts a triple of its own and deletes one that all writers insert.
+// Snapshot updates that conflict with those of other writers are run again.
 const { DataFactory } = require('rdf-data-factory');
 const { HdtDataset } = require('../../lib/dataset/HdtDataset');
 
@@ -18,7 +19,7 @@ const value = DF.namedNode(`${EX}value`);
     lockTimeout: 120_000,
     backgroundCompaction: background === 'background',
   });
-  for (let i = 0; i < Number(count); i++) {
+  async function update(i) {
     if (mode === 'counter') {
       let current = 0;
       // The quads are read once the update holds the lock, if it is serializable
@@ -40,6 +41,19 @@ const value = DF.namedNode(`${EX}value`);
         ],
         delete: [ DF.quad(DF.namedNode(`${EX}shared`), DF.namedNode(`${EX}item`), DF.literal(String(i - 1))) ],
       }, { isolation });
+    }
+  }
+  for (let i = 0; i < Number(count); i++) {
+    for (;;) {
+      try {
+        await update(i);
+        break;
+      } catch (error) {
+        // Snapshot updates that conflict are run again, while serializable ones must not conflict
+        if (error.name !== 'UpdateConflictError' || isolation !== 'snapshot') {
+          throw error;
+        }
+      }
     }
   }
   // Compactions in the background fail here

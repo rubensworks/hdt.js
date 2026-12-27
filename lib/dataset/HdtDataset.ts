@@ -123,12 +123,15 @@ export interface IHdtDatasetOptions {
   garbageDelay?: number;
   /**
    * How updates of multiple writers, such as processes, are isolated from each other.
+   * Updates read their quads from the generation in which they start, and commit their changes onto the newest
+   * generation, unless another writer deleted or inserted triples that they delete or insert since,
+   * in which case they fail with an `UpdateConflictError`.
    * With `serializable`, an update holds the lock of the dataset while it reads its quads and commits them,
    * so updates of which the quads depend on the dataset, such as SPARQL updates with WHERE clauses,
-   * behave as if they ran one after another.
-   * With `snapshot`, updates read their quads in parallel, and only retry their commit if another writer
-   * committed first, so quads that depend on the dataset may be based on an older generation.
-   * Updates of fixed quads, such as `INSERT DATA`, behave as if they ran one after another either way.
+   * behave as if they ran one after another, and only conflict with `snapshot` updates, or if the lock fails.
+   * With `snapshot`, updates read their quads in parallel, which is snapshot isolation:
+   * updates do not lose the changes of others, but two updates that each read triples that the other one changes
+   * can both commit (write skew).
    */
   isolation?: 'serializable' | 'snapshot';
   /**
@@ -168,6 +171,52 @@ export class ConcurrentCommitError extends Error {
 }
 
 /**
+ * Thrown when another writer deleted or inserted triples that an update deletes or inserts,
+ * after the generation from which the update read its quads.
+ * The update has no effect, and can be run again.
+ */
+export class UpdateConflictError extends Error {
+  public readonly generation: number;
+
+  public constructor(generation: number) {
+    super(`Another writer changed triples of the update after generation ${generation}, from which it read its quads`);
+    this.name = 'UpdateConflictError';
+    this.generation = generation;
+  }
+}
+
+/**
+ * A generation, with the documents and deletions of its segments.
+ */
+interface ILoadedGeneration {
+  generation: number;
+  segments: readonly IDatasetSegment[];
+  documents: HdtDocument[];
+  deletions: (TripleDeletions | undefined)[];
+  union: HdtUnion;
+}
+
+/**
+ * The changes of an update to a generation.
+ */
+interface IUpdateChanges {
+  generation: number;
+  segments: readonly IDatasetSegment[];
+  /**
+   * The quads of the live triples that the update deletes, one per triple.
+   */
+  deleted: RDF.Quad[];
+  /**
+   * The positions of those triples, per segment.
+   */
+  positions: BigSet<number>[];
+  /**
+   * The triples that the update inserts, which are not live after its deletions.
+   */
+  inserted: BigMap<string, RDF.Quad>;
+}
+
+/**
  * An updatable RDF dataset in a directory of HDT files, which are never changed once written.
  *
  * Each generation of the dataset is a manifest that lists its segments: HDT files, of which some triples
@@ -186,6 +235,8 @@ export class HdtDataset {
   private readonly options: Required<Omit<IHdtDatasetOptions, 'document'>> & Pick<IHdtDatasetOptions, 'document'>;
   private manifest: IDatasetManifest = { version: 1, generation: 0, segments: []};
   private union: HdtUnion = new HdtUnion([]);
+  // The generation from which the current update reads its quads
+  private reading: HdtUnion | undefined;
   private readonly documents = new Map<string, HdtDocument>();
   private readonly deletions = new Map<string, { files: string[]; deletions: TripleDeletions | undefined }>();
   private directoryTime = -1;
@@ -336,9 +387,10 @@ export class HdtDataset {
 
   /**
    * The current generation as a source, which does not change when the dataset changes.
+   * While an update reads its quads, this is the generation from which it reads them.
    */
   public get source(): HdtUnion {
-    return this.union;
+    return this.reading ?? this.union;
   }
 
   /**
@@ -374,6 +426,8 @@ export class HdtDataset {
    * @param options Options for this update.
    * @param options.isolation The isolation of this update, which defaults to that of the dataset.
    * @return If the dataset changed.
+   * @throws UpdateConflictError If another writer deleted or inserted triples that the update deletes or inserts,
+   *   after the generation from which it read its quads, in which case the update has no effect.
    */
   public update(
     quads: { insert?: QuadSource; delete?: QuadSource },
@@ -382,14 +436,24 @@ export class HdtDataset {
     return this.write(() => this.locked(options.isolation ?? this.options.isolation, async() => {
       // Quads are read under the lock, after the newest generation is loaded, so that they are based on it
       await this.refresh();
-      const deleted = await collectQuads(quads.delete);
-      const inserted = await collectQuads(quads.insert);
-      const changed = await this.retrying(() => this.applyUpdate(deleted, inserted));
-      if (changed) {
-        await this.maintain();
-        await this.collectGarbage();
+      const loaded = this.loadedGeneration();
+      // Quads are all read from this generation, also if newer ones are loaded meanwhile
+      this.reading = loaded.union;
+      let changes: IUpdateChanges;
+      try {
+        const deleted = await collectQuads(quads.delete);
+        const inserted = await collectQuads(quads.insert);
+        changes = await HdtDataset.changesOf(loaded, deleted, inserted);
+      } finally {
+        this.reading = undefined;
       }
-      return changed;
+      if (changes.deleted.length === 0 && changes.inserted.size === 0) {
+        return false;
+      }
+      await this.retrying(() => this.commitUpdate(changes));
+      await this.maintain();
+      await this.collectGarbage();
+      return true;
     }));
   }
 
@@ -499,25 +563,46 @@ export class HdtDataset {
   }
 
   /**
-   * Apply deletions and insertions to the newest generation, and commit the next generation.
-   * @return If the dataset changed.
+   * The generation that is loaded, with the documents and deletions of its segments.
    */
-  protected async applyUpdate(deletedQuads: RDF.Quad[], insertedQuads: RDF.Quad[]): Promise<boolean> {
-    await this.refresh();
-    const { segments } = this.manifest;
-    const documents = segments.map(segment => this.documents.get(segment.file)!);
-    const existing = segments.map(segment => this.deletions.get(segment.file)!.deletions);
-    const deleted = segments.map(() => new BigSet<number>());
-    const isLive = (input: number, position: number): boolean =>
-      !existing[input]?.has(position) && !deleted[input].has(position);
+  protected loadedGeneration(): ILoadedGeneration {
+    const { generation, segments } = this.manifest;
+    return {
+      generation,
+      segments,
+      documents: segments.map(segment => this.documents.get(segment.file)!),
+      deletions: segments.map(segment => this.deletions.get(segment.file)!.deletions),
+      union: this.union,
+    };
+  }
 
+  /**
+   * The changes of an update to a generation: the live triples that it deletes,
+   * and the triples that it inserts that are not live after its deletions.
+   */
+  protected static async changesOf(
+    loaded: ILoadedGeneration,
+    deletedQuads: RDF.Quad[],
+    insertedQuads: RDF.Quad[],
+  ): Promise<IUpdateChanges> {
+    const { documents, deletions } = loaded;
+    const positions = documents.map(() => new BigSet<number>());
+    const isLive = (input: number, position: number): boolean =>
+      !deletions[input]?.has(position) && !positions[input].has(position);
+
+    const deleted: RDF.Quad[] = [];
     for (const quad of deletedQuads) {
+      let live = false;
       for (const [ input, document ] of documents.entries()) {
         for (const position of await HdtDataset.positionsOf(document, quad)) {
           if (isLive(input, position)) {
-            deleted[input].add(position);
+            positions[input].add(position);
+            live = true;
           }
         }
+      }
+      if (live) {
+        deleted.push(quad);
       }
     }
 
@@ -529,14 +614,29 @@ export class HdtDataset {
         inserted.set(key, quad);
       }
     }
+    return { generation: loaded.generation, segments: loaded.segments, deleted, positions, inserted };
+  }
 
-    if (inserted.size === 0 && deleted.every(positions => positions.size === 0)) {
-      return false;
+  /**
+   * Commit the changes of an update as the next generation.
+   * If another writer committed after the generation of the changes, they are determined again on the newest
+   * generation, which conflicts if that writer deleted or inserted one of the same triples.
+   */
+  protected async commitUpdate(changes: IUpdateChanges): Promise<void> {
+    await this.refresh();
+    let current = changes;
+    if (this.manifest.generation !== changes.generation) {
+      current = await HdtDataset.changesOf(this.loadedGeneration(), changes.deleted, [ ...changes.inserted.values() ]);
+      // Triples that are no longer live are deleted, and triples that are already live are inserted
+      if (current.deleted.length < changes.deleted.length || current.inserted.size < changes.inserted.size) {
+        throw new UpdateConflictError(changes.generation);
+      }
     }
-    const generation = this.manifest.generation + 1;
+
+    const generation = current.generation + 1;
     const next: IDatasetSegment[] = [];
-    for (const [ input, segment ] of segments.entries()) {
-      const positions = [ ...deleted[input] ].sort((left, right) => left - right);
+    for (const [ input, segment ] of current.segments.entries()) {
+      const positions = [ ...current.positions[input] ].sort((left, right) => left - right);
       if (positions.length === 0) {
         next.push(segment);
       } else if (segment.deleted + positions.length < segment.triples) {
@@ -551,13 +651,13 @@ export class HdtDataset {
       // Segments of which all triples are deleted are left out
     }
     // Inserted triples are distinct, since their terms are
+    const inserted = current.inserted;
     const segment = await this.writeSegment(segmentName(generation), serializeHdt(inserted.values()), inserted.size);
     if (segment) {
       next.push(segment);
     }
     await this.commit({ version: 1, generation, segments: next });
     await this.refresh();
-    return true;
   }
 
   /**
