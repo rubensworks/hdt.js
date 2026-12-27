@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798369898441,
+  "lastUpdate": 1798374662836,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -869,6 +869,180 @@ window.BENCHMARK_DATA = {
           {
             "name": "hdt-js create from 1M N-Triples",
             "value": 1201.8,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "2578b37ab9840965300a96415c6699f9b0e66669",
+          "message": "Move the doc of cacheSlots back above it\n\nThe interface of the encoded term cache was added between cacheSlots and\nits doc comment, which left cacheSlots without one.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T12:27:20Z",
+          "tree_id": "94d4b36f5ef8d99d1b300b252bd95925477c5f1f",
+          "url": "https://github.com/rubensworks/hdt.js/commit/2578b37ab9840965300a96415c6699f9b0e66669"
+        },
+        "date": 1798374662642,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1040.7,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1238.9,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 276.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 93.8,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 155,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.973,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.371,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 41.43,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 36.995,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 18.986,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 7.173,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 51.171,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 23.392,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 1592.446,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 7.077,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 3.175,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 3.028,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.735,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 132.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 8,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6820056,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 339,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 129,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 976.8,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.8,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 1456.6,
             "unit": "ms"
           }
         ]
