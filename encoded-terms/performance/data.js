@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798354579908,
+  "lastUpdate": 1798355554624,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -347,6 +347,180 @@ window.BENCHMARK_DATA = {
           {
             "name": "hdt-js create from 1M N-Triples",
             "value": 1593.5,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "fe228212559053284acb6a0f3a1625b045bfd7c1",
+          "message": "Allocate the caches of encoded terms on first use\n\nDocuments allocated the caches of encoded terms when they were opened,\nof up to 16,384 slots per role, also if they were never queried with\nencoded terms. Opening BSBM 10k with its index took 3.8 ms instead of\n3.1 ms (median of 40 runs, alternating with the base branch), which the\nCI benchmark of opening a file with its index flagged as 1.41 times\nslower. With the caches allocated on first use, opening takes 2.8 to\n2.9 ms on both branches. Derived documents still share the caches of\ntheir base.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T07:09:24Z",
+          "tree_id": "eb630733e9437d6372a6fa0ed699b1bc73024c2e",
+          "url": "https://github.com/rubensworks/hdt.js/commit/fe228212559053284acb6a0f3a1625b045bfd7c1"
+        },
+        "date": 1798355554236,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 936,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1138,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 270,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 91.4,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 90.8,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.3,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 6.672,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.698,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 38.609,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 34.712,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 16.163,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 7.214,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 66.376,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 29.465,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 1571.506,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 8.928,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 2.546,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 2.039,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.338,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 114.5,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 8,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6820056,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 343.5,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 129,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 976.1,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.7,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 1202.7,
             "unit": "ms"
           }
         ]
