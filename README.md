@@ -113,18 +113,7 @@ Repeated variables are bound once, and only match equal terms.
 A graph variable is bound to the default graph.
 Bindings also accept `offset` and `limit` options, and can be consumed in batches via `matchBindingBatches`.
 
-The bindings of several patterns can be looked up together with `getBindingsBatch`,
-which query engines use to look up many bound patterns at once, as in index nested-loop joins.
-For documents that are read lazily, such as over HTTP, this loads the data of all patterns together,
-instead of waiting for each pattern in turn.
-It returns arrays of bindings per pattern, or a promise of them if data had to be loaded:
-
-```typescript
-const results = await document.getBindingsBatch(bindingsFactory, [
-  [ DF.namedNode('http://example.org/s1'), DF.namedNode('http://example.org/p'), DF.variable('o'), DF.defaultGraph() ],
-  [ DF.namedNode('http://example.org/s2'), DF.namedNode('http://example.org/p'), DF.variable('o'), DF.defaultGraph() ],
-]);
-```
+The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
 
 ### Querying with SPARQL
 

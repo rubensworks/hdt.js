@@ -1566,8 +1566,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * Get the bindings of several patterns, loading the data that they need together, in rounds.
-   * Returns without waiting if no data had to be loaded.
+   * Returns the batch of bindings matching the given quad patterns.
    * @param bindingsFactory The factory to create bindings with.
    * @param patterns The subject, predicate, object and graph of each pattern.
    * @param options Options for all patterns.
