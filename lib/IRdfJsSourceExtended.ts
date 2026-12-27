@@ -33,12 +33,6 @@ export interface IRdfJsBindingsOptions {
  * A copy of the extended RDF/JS source of Comunica, `IRdfJsSourceExtended` of
  * `@comunica/actor-query-source-identify-rdfjs`, which sources of this library implement.
  * It is copied so that this library does not depend on Comunica.
- * It includes `countQuadsCardinality` of comunica/comunica#2136,
- * the `offsetLimit` feature and options of `matchBindings` of comunica/comunica#2134,
- * the `unusedVariables` feature and options of comunica/comunica#1998,
- * `getBindingsBatch` of comunica/comunica#2181,
- * and the `encodedTerms` and `lazyTerms` features, `encodedTerms` options,
- * `decodeTerms` and `isEncodedTerm` of comunica/comunica#2182.
  */
 export interface IRdfJsSourceExtended extends RDF.Source {
   /**
@@ -166,11 +160,11 @@ export interface IRdfJsSourceExtended extends RDF.Source {
   ) => RDF.Bindings[];
 
   /**
-   * Returns the bindings of several quad patterns, loading the data they need together.
+   * Returns the batch of bindings matching the given quad patterns.
    * @param bindingsFactory The factory that will be used to create bindings.
    * @param patterns The subject, predicate, object and graph of each pattern.
    * @param options Options for all patterns, which are only passed if the source declares the corresponding feature.
-   * @return The bindings of each pattern, without waiting if no data had to be loaded.
+   * @return The bindings of each pattern.
    */
   getBindingsBatch?: (
     bindingsFactory: RDF.BindingsFactory,
