@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798329664875,
+  "lastUpdate": 1798354593658,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -23,6 +23,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/6beb7e73783689e44ad1fdc5b720d9cad408bdd5"
         },
         "date": 1798329664580,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 195785,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 57039,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 198891,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 59298,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 195812,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 57061,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 198742,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 59213,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "a403a901f6da34a67d8730262ed3d28a6b8d66bd",
+          "message": "Shorten the getBindingsBatch docs and drop Comunica PR references\n\nAs asked in review: the header of the copied source interface no longer\nlists Comunica pull requests, the docs of getBindingsBatch are shorter,\nand the README mentions the method in one sentence.\n\nThe docs do not call the method synchronous, because it returns a\npromise when data has to be loaded first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-27T06:50:39Z",
+          "tree_id": "ab6d3d7e3419275a2f7406afa9957237a7b74e18",
+          "url": "https://github.com/rubensworks/hdt.js/commit/a403a901f6da34a67d8730262ed3d28a6b8d66bd"
+        },
+        "date": 1798354593442,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
