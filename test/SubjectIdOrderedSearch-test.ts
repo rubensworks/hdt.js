@@ -43,4 +43,26 @@ describe('SubjectIdOrderedSearch', () => {
     }
     expect(produced).toEqual([[ 1, 2, 3 ], 'load', [ 4, 5, 6, 7 ]]);
   });
+
+  it('ignores seeks to terms without ids', () => {
+    const search = new SubjectIdOrderedSearch(
+      // eslint-disable-next-line require-yield
+      function* () {
+        return [ <ISubjectRun> <unknown> { sizer: { size: 2 }} ];
+      },
+      function* (): KeyedSteps {
+        yield batch(1, 2, 3, 4, 5, 6, 7, 8);
+      },
+      term => term.termType === 'NamedNode' ? Number(term.value.slice(1)) : undefined,
+      2,
+      2,
+    );
+    const steps = search.steps();
+    expect((<IKeyedBatch> steps.next().value).ids).toEqual([ 1, 2 ]);
+    search.seek(DF.blankNode('b'));
+    expect((<IKeyedBatch> steps.next().value).ids).toEqual([ 3, 4 ]);
+    search.seek(DF.blankNode('b'));
+    search.seek(DF.namedNode('s7'));
+    expect((<IKeyedBatch> steps.next().value).ids).toEqual([ 7, 8 ]);
+  });
 });

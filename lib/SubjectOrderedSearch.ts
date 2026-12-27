@@ -147,9 +147,12 @@ export class SubjectIdOrderedSearch implements ISeekableSearch {
   }
 
   public seek(target: RDF.Term): void {
-    // The iterator only seeks to terms with ids
-    this.seekTarget = Math.max(this.seekTarget, this.idOf(target)!);
-    this.skipped();
+    // Terms without ids, such as those of other sources, are not in this order to seek to
+    const id = this.idOf(target);
+    if (id !== undefined) {
+      this.seekTarget = Math.max(this.seekTarget, id);
+      this.skipped();
+    }
   }
 
   public skipped(): void {
