@@ -450,7 +450,7 @@ export class HdtDataset {
       if (changes.deleted.length === 0 && changes.inserted.size === 0) {
         return false;
       }
-      await this.retrying(() => this.commitUpdate(changes));
+      await this.retrying(() => this.applyUpdate(changes));
       await this.maintain();
       await this.collectGarbage();
       return true;
@@ -618,11 +618,11 @@ export class HdtDataset {
   }
 
   /**
-   * Commit the changes of an update as the next generation.
+   * Apply the changes of an update to the newest generation, and commit the next generation.
    * If another writer committed after the generation of the changes, they are determined again on the newest
    * generation, which conflicts if that writer deleted or inserted one of the same triples.
    */
-  protected async commitUpdate(changes: IUpdateChanges): Promise<void> {
+  protected async applyUpdate(changes: IUpdateChanges): Promise<void> {
     await this.refresh();
     let current = changes;
     if (this.manifest.generation !== changes.generation) {
