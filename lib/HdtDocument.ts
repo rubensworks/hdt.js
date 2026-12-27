@@ -365,8 +365,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
   private readonly objectTermKeys: Float64Array;
   private readonly objectTerms: RDF.Term[];
   // Encoded terms per role, so that joins can compare the same objects
-  private readonly encodedTermKeys: Float64Array[];
-  private readonly encodedTerms: (EncodedTerm | undefined)[][];
+  // Allocated on first use, as most documents are not queried with encoded terms
+  private readonly encodedTermCache: IEncodedTermCache;
   // Local ids per dictionary section of its first and after its last literal,
   // and of its first and after its last blank node
   private termTypeRangesValue: Map<PfcSection, number[]> | undefined;
@@ -392,9 +392,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.subjectTerms = base ? base.subjectTerms : Array.from({ length: subjectSlots });
     this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(objectSlots).fill(-1);
     this.objectTerms = base ? base.objectTerms : Array.from({ length: objectSlots });
-    const encodedSlots = [ subjectSlots, cacheSlots(args.dictionary.numPredicates), objectSlots ];
-    this.encodedTermKeys = base ? base.encodedTermKeys : encodedSlots.map(slots => new Float64Array(slots).fill(-1));
-    this.encodedTerms = base ? base.encodedTerms : encodedSlots.map(slots => Array.from({ length: slots }));
+    this.encodedTermCache = base ?
+      base.encodedTermCache :
+        { slots: [ subjectSlots, cacheSlots(args.dictionary.numPredicates), objectSlots ]};
     this.hasBlankNodes = base?.hasBlankNodes;
     this.source = args.source;
     this.header = args.header;
@@ -1540,10 +1540,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * The encoded term of an id, of which the ranges of term types must be determined.
    */
   public encodedTerm(id: number, role: TripleComponentRole): EncodedTerm {
-    const keys = this.encodedTermKeys[role];
+    const cache = this.encodedTermCache;
+    if (!cache.keys) {
+      cache.keys = cache.slots.map(slots => new Float64Array(slots).fill(-1));
+      cache.terms = cache.slots.map(slots => Array.from({ length: slots }));
+    }
+    const keys = cache.keys[role];
     const slot = slotOf(id, keys);
     if (keys[slot] === id) {
-      return this.encodedTerms[role][slot]!;
+      return cache.terms![role][slot]!;
     }
     const term = new EncodedTerm(this, role, id, this.termTypeOf(id, role));
     const decoded = this.cachedTerm(id, role);
@@ -1551,7 +1556,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       term.setDecoded(decoded);
     }
     keys[slot] = id;
-    this.encodedTerms[role][slot] = term;
+    cache.terms![role][slot] = term;
     return term;
   }
 
@@ -2645,6 +2650,15 @@ async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise
 /**
  * The number of slots of a cache of terms of the given number of ids, which is a power of two.
  */
+/**
+ * The interned encoded terms of a document per role, allocated on first use.
+ */
+interface IEncodedTermCache {
+  slots: number[];
+  keys?: Float64Array[];
+  terms?: (EncodedTerm | undefined)[][];
+}
+
 function cacheSlots(ids: number): number {
   return Math.min(TERM_CACHE_SIZE, 2 ** Math.ceil(Math.log2(ids + 1)));
 }
