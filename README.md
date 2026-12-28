@@ -197,8 +197,8 @@ Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 
 #### Rank directories of files on other servers
 
-HDT files and their indexes are often published on servers that you can not write to,
-so there are no ranks files next to them, and opening them over HTTP reads all their bitmaps.
+When HDT files are published on servers that you have no access to,
+and they do not publish ranks files, you can generate them yourself locally to speed up queries over HTTP.
 Their rank directories can instead be generated once, for example with the [command line](#command-line),
 which reads the bitmaps once and writes `data.hdt.ranks` and `data.hdt.index.v1-1.ranks` to the current directory:
 
