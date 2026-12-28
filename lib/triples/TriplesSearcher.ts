@@ -15,10 +15,10 @@ const PREDICATE_PROBES = 8;
 const SUBJECT_PREFETCH = 16_384;
 // Positions of the object index of which subjects are loaded along with the predicates that bound them
 const SPECULATED_MATCHES = 4_096;
-// Entries of the object index that are read at once when counting distinct objects
+// Entries of the predicate index that are read at once when counting distinct objects
 const OBJECT_COUNT_BATCH = 65_536;
 // Distinct objects per predicate id, for each index, which views of a document share
-const distinctObjectCounts = new WeakMap<TriplesIndex, Float64Array>();
+const distinctObjectCounts = new WeakMap<TriplesIndex, Map<number, number>>();
 
 /**
  * Options for searching triples.
@@ -706,8 +706,7 @@ export class TriplesSearcher {
 
   /**
    * Count the distinct objects of a predicate, as steps.
-   * The first call counts them for all predicates in one pass over the object index,
-   * and the counts are kept for later calls.
+   * Each predicate is counted when it is first needed, and its count is kept for later calls.
    * Deletions are not taken into account.
    * @param predicate The id of a predicate.
    * @return The count, or undefined if there is no index.
@@ -719,54 +718,90 @@ export class TriplesSearcher {
     }
     let counts = distinctObjectCounts.get(index);
     if (!counts) {
-      counts = yield* this.countObjectsPerPredicateSteps(index);
+      counts = new Map();
       distinctObjectCounts.set(index, counts);
     }
-    return counts[predicate] ?? 0;
+    let count = counts.get(predicate);
+    if (count === undefined) {
+      count = yield* this.countObjectsOfPredicateSteps(index, predicate);
+      counts.set(predicate, count);
+    }
+    return count;
   }
 
   /**
-   * Count the distinct objects of all predicates, as steps.
-   * The list of each object in the object index is sorted by predicate,
-   * so each predicate of an object starts a run of entries.
-   * @return The counts, by predicate id.
+   * Count the distinct objects of a predicate from its triples, which the predicate index lists by Y position.
+   * This reads only the triples of the predicate, instead of the whole object index.
+   * @return The count.
    */
-  protected* countObjectsPerPredicateSteps(index: TriplesIndex): Steps<Float64Array> {
-    const { objectArray, objectBitmap } = index;
-    const { arrayY } = this.triples;
-    const counts = new Float64Array(index.predicateCount.length + 1);
-    const ys = new Float64Array(OBJECT_COUNT_BATCH);
-    // The predicate of the previous entry of the same object, or 0 at the start of an object
-    let previous = 0;
-    for (let from = 0; from < objectArray.length; from += OBJECT_COUNT_BATCH) {
-      const to = Math.min(objectArray.length, from + OBJECT_COUNT_BATCH);
-      const pins = new PinSet();
+  protected* countObjectsOfPredicateSteps(index: TriplesIndex, predicate: number): Steps<number> {
+    if (predicate > index.predicateBitmap.ones) {
+      return 0;
+    }
+    const pins = new PinSet();
+    try {
+      const loading = this.ensurePredicateRange(index, predicate, pins);
+      if (loading) {
+        yield loading;
+      }
+    } finally {
+      pins.release();
+    }
+    const from = this.predicateStart(index, predicate);
+    const to = this.predicateStart(index, predicate + 1);
+    const { arrayZ, bitmapZ, paged } = this.triples;
+    const { predicateArray } = index;
+    // Objects are marked in a bitmap, unless it would take more than 4 bytes per triple
+    const words = Math.ceil((2 ** arrayZ.bits) / 32);
+    const marks = index.predicateCount.get(predicate - 1) >= words ? new Uint32Array(words) : undefined;
+    const seen = marks ? undefined : new Set<number>();
+    const zRanges: number[] = [];
+    let count = 0;
+    for (let start = from; start < to; start += OBJECT_COUNT_BATCH) {
+      const end = Math.min(to, start + OBJECT_COUNT_BATCH);
+      const chunkPins = new PinSet();
       try {
-        const loadingList = objectArray.ensure(from, to, pins);
-        const loadingEnds = objectBitmap.ensureBits(from, to, pins);
-        if (loadingList ?? loadingEnds) {
-          yield Promise.all([ loadingList, loadingEnds ]).then(() => {});
+        const loading = predicateArray.ensure(start, end, chunkPins);
+        if (loading) {
+          yield loading;
         }
-        objectArray.decode(from, to, ys, 0);
-        const loadingPredicates = arrayY.ensureIndexes(ys, 0, to - from, pins);
-        if (loadingPredicates) {
-          yield loadingPredicates;
+        const ys = paged ?
+          yield* this.decodePagedYsSteps(predicateArray, start, end, chunkPins) :
+          this.getBufferA(end - start);
+        if (!paged) {
+          predicateArray.decode(start, end, ys, 0);
         }
-        for (let i = 0; i < to - from; i++) {
-          const predicate = arrayY.get(ys[i]);
-          if (predicate !== previous) {
-            counts[predicate]++;
-            previous = predicate;
-          }
-          if (objectBitmap.access(from + i)) {
-            previous = 0;
+        zRanges.length = 0;
+        for (let i = 0; i < end - start; i++) {
+          const zFrom = this.triples.zStart(ys[i]);
+          // The data of paged bitmaps is only loaded for the end of the list
+          zRanges.push(zFrom, paged ? bitmapZ.nextOneFrom(zFrom, ys[i] + 1) + 1 : this.triples.zEndFrom(zFrom));
+        }
+        const loadingZ = arrayZ.ensureRanges(zRanges, chunkPins);
+        if (loadingZ) {
+          yield loadingZ;
+        }
+        for (let r = 0; r < zRanges.length; r += 2) {
+          for (let z = zRanges[r]; z < zRanges[r + 1]; z++) {
+            const object = arrayZ.get(z);
+            if (marks) {
+              const bit = 1 << (object & 31);
+              const word = object >>> 5;
+              if ((marks[word] & bit) === 0) {
+                marks[word] |= bit;
+                count++;
+              }
+            } else if (!seen!.has(object)) {
+              seen!.add(object);
+              count++;
+            }
           }
         }
       } finally {
-        pins.release();
+        chunkPins.release();
       }
     }
-    return counts;
+    return count;
   }
 
   /**

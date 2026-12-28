@@ -403,7 +403,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
       // Distinct subjects and objects of a predicate are counted from the index, which deletions would make inexact.
-      // Objects are counted for all predicates at once, in one pass over the index.
+      // Objects are counted per predicate when first needed, from the triples of the predicate.
       indexDistinctSubjectCounts: indexedCounts,
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
