@@ -302,6 +302,21 @@ async function measure(root: string): Promise<IEntry[]> {
       await opened.close();
     }
     add('distinct objects of one predicate', median(firstDistinctTimes));
+    // Earlier versions have no counts files
+    if ('serializeCounts' in document) {
+      writeFileSync(`${path}.counts`, await document.serializeCounts());
+      const countedTimes: number[] = [];
+      for (let run = 0; run < 5; run++) {
+        const opened = await library.HdtDocument.fromFile(path);
+        await opened.getIndex();
+        const start = performance.now();
+        opened.countDistinctTerms!([ 'object' ], [ undefined, knows ]);
+        countedTimes.push(performance.now() - start);
+        await opened.close();
+      }
+      add('distinct objects of one predicate, with a counts file', median(countedTimes));
+      rmSync(`${path}.counts`);
+    }
 
     // Cold patterns over HTTP, of 6 shapes, each counted and then matched like Comunica does
     const server = serve(new Map([

@@ -209,7 +209,8 @@ export interface IRdfJsSourceExtended extends RDF.Source {
   /**
    * Returns the number of distinct combinations of the specified terms.
    *
-   * This will only be used if `features.indexDistinctTerms` is true.
+   * This will only be used if `features.indexDistinctTerms` is true,
+   * or for the distinct objects of a predicate in a graph if `features.indexDistinctObjectCounts` is true.
    *
    * @param termNames The term names to count combinations of.
    * @param filters Optional term names that are bound to specific terms, acting as filters.

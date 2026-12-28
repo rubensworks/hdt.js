@@ -25,6 +25,14 @@ export interface IOpenOptions {
    */
   indexRanks?: string;
   /**
+   * The counts file, instead of the one next to the HDT file.
+   */
+  counts?: string;
+  /**
+   * If no counts file is read.
+   */
+  noCounts?: boolean;
+  /**
    * If no index is generated in memory when one is needed but not available.
    */
   noIndexGeneration?: boolean;
@@ -69,6 +77,11 @@ export const OPEN_OPTIONS: IOptionsConfig = {
     type: 'string',
     value: 'file',
     description: 'The rank directory of the index, instead of the one next to it',
+  },
+  counts: {
+    type: 'string',
+    value: 'file',
+    description: 'The counts file, instead of the one next to the HDT file',
   },
 };
 
@@ -124,6 +137,7 @@ export async function openDocument(location: string, options: IOpenOptions): Pro
       index: options.noIndex ? false : await file(options.index),
       ranks: await file(options.ranks),
       indexRanks: await file(options.indexRanks),
+      counts: options.noCounts ? false : await file(options.counts),
       generateIndex: !options.noIndexGeneration && !options.noIndex,
     };
     return isUrl(location) ?

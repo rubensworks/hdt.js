@@ -1,4 +1,5 @@
 import { PinSet } from '../io/PageCache';
+import type { IPredicateCounts } from '../structure/CountsFile';
 import type { LogArray } from '../structure/LogArray';
 import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
@@ -73,6 +74,7 @@ export class TriplesSearcher {
   public readonly triples: BitmapTriples;
   public readonly deletions: TripleDeletions | undefined;
   private readonly getIndexSteps: () => Steps<TriplesIndex | undefined>;
+  private readonly counts: IPredicateCounts | undefined;
   // Buffers for decoded values, which are only used in between yields, so they can be shared by searches
   private bufferA = new Float64Array(64);
   private bufferB = new Float64Array(64);
@@ -81,14 +83,17 @@ export class TriplesSearcher {
    * @param triples The triples.
    * @param getIndexSteps Callback for the optional index, which is only invoked when needed.
    * @param deletions The deleted triples, if any.
+   * @param counts The distinct subjects and objects of each predicate, such as of a counts file, if known.
    */
   public constructor(
     triples: BitmapTriples,
     getIndexSteps: () => Steps<TriplesIndex | undefined>,
     deletions?: TripleDeletions,
+    counts?: IPredicateCounts,
   ) {
     this.triples = triples;
     this.getIndexSteps = getIndexSteps;
+    this.counts = counts;
     // Deletions of no triples behave as no deletions
     this.deletions = deletions && deletions.count > 0 ? deletions : undefined;
   }
@@ -682,9 +687,12 @@ export class TriplesSearcher {
    * Count the distinct subjects of a predicate, which are its Y positions in the predicate index, as steps.
    * Deletions are not taken into account.
    * @param predicate The id of a predicate.
-   * @return The count, or undefined if there is no index.
+   * @return The count, or undefined if it is not known and there is no index.
    */
   public* countPredicateSubjectsSteps(predicate: number): Steps<number | undefined> {
+    if (this.counts) {
+      return this.counts.subjects[predicate - 1] ?? 0;
+    }
     const index = yield* this.indexSteps();
     if (!index) {
       return undefined;
@@ -706,15 +714,22 @@ export class TriplesSearcher {
 
   /**
    * Count the distinct objects of a predicate, as steps.
-   * Each predicate is counted when it is first needed, and its count is kept for later calls.
+   * Unless they are known, such as from a counts file or from generating the index,
+   * each predicate is counted when it is first needed, and its count is kept for later calls.
    * Deletions are not taken into account.
    * @param predicate The id of a predicate.
-   * @return The count, or undefined if there is no index.
+   * @return The count, or undefined if it is not known and there is no index.
    */
   public* countPredicateObjectsSteps(predicate: number): Steps<number | undefined> {
+    if (this.counts) {
+      return this.counts.objects[predicate - 1] ?? 0;
+    }
     const index = yield* this.indexSteps();
     if (!index) {
       return undefined;
+    }
+    if (index.distinctObjects) {
+      return index.distinctObjects[predicate] ?? 0;
     }
     let counts = distinctObjectCounts.get(index);
     if (!counts) {
@@ -727,6 +742,25 @@ export class TriplesSearcher {
       counts.set(predicate, count);
     }
     return count;
+  }
+
+  /**
+   * The distinct subjects and objects of all predicates, as steps, of which those that are not known are counted.
+   * Deletions are not taken into account.
+   * @param numPredicates The number of predicates.
+   * @return The counts, or undefined if they are not known and there is no index.
+   */
+  public* predicateCountsSteps(numPredicates: number): Steps<IPredicateCounts | undefined> {
+    const counts = { subjects: new Float64Array(numPredicates), objects: new Float64Array(numPredicates) };
+    for (let predicate = 1; predicate <= numPredicates; predicate++) {
+      const subjects = yield* this.countPredicateSubjectsSteps(predicate);
+      if (subjects === undefined) {
+        return undefined;
+      }
+      counts.subjects[predicate - 1] = subjects;
+      counts.objects[predicate - 1] = (yield* this.countPredicateObjectsSteps(predicate))!;
+    }
+    return counts;
   }
 
   /**

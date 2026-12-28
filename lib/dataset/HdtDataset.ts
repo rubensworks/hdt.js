@@ -1061,12 +1061,15 @@ export class HdtDataset {
   protected async openSegment(segment: IDatasetSegment): Promise<HdtDocument> {
     const bytes = this.written.get(segment.file);
     this.written.delete(segment.file);
-    // Indexes are loaded upfront, so that they can not be removed before they are needed
+    // Indexes are loaded upfront, so that they can not be removed before they are needed.
+    // Datasets do not count distinct terms per predicate, so segments have no counts files.
     return bytes ?
       HdtDocument.fromBuffer(bytes, this.options.document) :
       HdtDocument.fromFile(join(this.directory, segment.file), {
         ...this.options.document,
         eagerIndex: Boolean(segment.index),
+        counts: false,
+        writeCounts: false,
       });
   }
 
