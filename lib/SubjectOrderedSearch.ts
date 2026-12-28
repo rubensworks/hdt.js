@@ -118,8 +118,7 @@ export interface IIdOrder {
 }
 
 /**
- * Search bindings of runs of subject ids, merged in the order of their subject ids,
- * which does not need their terms.
+ * Search bindings of runs of subject ids, merged in the order of their subject ids.
  */
 export class SubjectIdOrderedSearch implements ISeekableSearch {
   private readonly runsSteps: () => Steps<ISubjectRun[]>;

@@ -426,8 +426,7 @@ export class PfcSection {
   }
 
   /**
-   * Find the id of the first string that is not smaller than the given encoded string, like `lowerBoundSteps`,
-   * for keys that are likely not larger than the first string, which is compared first to need fewer reads.
+   * Find the id of the first string that is not smaller than the given encoded string, like `lowerBoundSteps`.
    */
   public* lowerBoundNearStartSteps(key: Uint8Array, pins: PinSet): Steps<number> {
     if (this.numBlocks > 0) {

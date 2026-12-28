@@ -116,9 +116,8 @@ Bindings also accept `offset` and `limit` options, and can be consumed in batche
 The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
 
 With the `encodedTerms` option, bindings contain encoded terms,
-which are identified by their dictionary ids, and only decoded once their values are read.
-Encoded terms of the same document are compared by their ids,
-and can be passed to the document again without decoding them, as in joins:
+which are identified by their dictionary ids.
+Their internal value will be decoded lazily once they are needed:
 
 ```typescript
 const results = await document.matchBindings(bindingsFactory, subject, predicate, object, graph, {
@@ -126,15 +125,12 @@ const results = await document.matchBindings(bindingsFactory, subject, predicate
 }).toArray();
 ```
 
-Documents that are read lazily, such as over HTTP, can not decode terms synchronously,
+Documents that are loaded over HTTP can not decode terms synchronously,
 so their encoded terms must be decoded with `decodeTerms` before their values are read:
 
 ```typescript
 await document.decodeTerms(terms);
 ```
-
-Such documents first need several reads to know which ids are literals or blank nodes, and meanwhile decode the first few terms right away.
-For other documents, `features.lazyTerms` is true, and encoded terms decode themselves when their values are read.
 
 ### Querying with SPARQL
 

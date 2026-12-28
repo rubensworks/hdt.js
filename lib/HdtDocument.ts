@@ -208,9 +208,7 @@ export interface IMatchBindingsOptions {
    */
   unusedVariables?: RDF.Variable[];
   /**
-   * If terms are produced as encoded terms, which are compared by id and decoded once their values are read.
-   * Values of encoded terms of remote documents can only be read once they are decoded via `decodeTerms`.
-   * Bindings with encoded terms are not ordered.
+   * If terms are produced as encoded terms.
    */
   encodedTerms?: boolean;
   /**
@@ -1649,8 +1647,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * Decode the given encoded terms of this document, loading their dictionary data,
-   * so that their values can be read. Other terms are ignored.
+   * Decode the given encoded terms of this document, loading their dictionary data.
    * Returns undefined if nothing had to be loaded.
    * Terms of documents that load data synchronously are decoded once their values are read.
    */
@@ -2080,7 +2077,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * The order of subjects by id, in which they are compared without their strings.
+   * The order of subjects by id.
    */
   public get subjectIdOrder(): IIdOrder {
     this.subjectIdOrderValue ??= {
@@ -2106,8 +2103,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * If subjects can be ordered by id, which requires that equal subjects have equal ids,
-   * so that no subjects are literals.
+   * If subjects can be ordered by id.
    */
   public hasIdOrder(): boolean {
     if (this.base) {
