@@ -30,3 +30,4 @@ export * from './lib/write/ChunkStorage';
 export * from './lib/write/ChunkStorageFile';
 export * from './lib/write/writeHdt';
 export * from './lib/write/buildHdt';
+export * from './lib/EncodedTerm';

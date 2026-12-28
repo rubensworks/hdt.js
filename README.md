@@ -115,6 +115,23 @@ Bindings also accept `offset` and `limit` options, and can be consumed in batche
 
 The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
 
+With the `encodedTerms` option, bindings contain encoded terms,
+which are identified by their dictionary ids.
+Their internal value will be decoded lazily once they are needed:
+
+```typescript
+const results = await document.matchBindings(bindingsFactory, subject, predicate, object, graph, {
+  encodedTerms: true,
+}).toArray();
+```
+
+Documents that are loaded over HTTP can not decode terms synchronously,
+so their encoded terms must be decoded with `decodeTerms` before their values are read:
+
+```typescript
+await document.decodeTerms(terms);
+```
+
 ### Evaluating basic graph patterns
 
 Triple patterns can be joined within the document, on term ids,
@@ -228,32 +245,79 @@ Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 `fromFile` only reads them if a bitmap is paged.
 
-For files on servers that you can not write to, rank directories can be generated once and stored locally.
-The first time a document is opened over HTTP, its bitmaps are still read,
-after which its rank directories can be written to local files.
-These files can then be passed as the `ranks` and `indexRanks` options when opening the document later:
+#### Rank directories of files on other servers
+
+When HDT files are published on servers that you have no access to,
+and they do not publish ranks files, you can generate them yourself locally to speed up queries over HTTP.
+This can for example be done with the [command line](#command-line),
+which reads the bitmaps once and writes `data.hdt.ranks` and `data.hdt.index.v1-1.ranks` to the current directory:
+
+```bash
+hdt-js ranks https://example.org/data.hdt
+```
+
+Or in code:
 
 ```typescript
 import { writeFile } from 'node:fs/promises';
+import { HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt');
+await writeFile('data.hdt.ranks', await document.serializeRanks());
+await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
+```
+
+Applications then pass these files as the `ranks` and `indexRanks` options, from wherever they can read them.
+In Node.js, they can be local files:
+
+```typescript
 import { ByteSourceFile, HdtDocument } from 'hdt-js';
 
-const url = 'http://lod-a-lot.lod.labs.vu.nl/data/LOD_a_lot_v1.hdt';
-
-// Once, which reads the bitmaps
-const document = await HdtDocument.fromUrl(url);
-await writeFile('LOD_a_lot_v1.hdt.ranks', await document.serializeRanks());
-await writeFile('LOD_a_lot_v1.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
-
-// Later, which does not read the bitmaps
-const later = await HdtDocument.fromUrl(url, {
-  ranks: new ByteSourceFile('LOD_a_lot_v1.hdt.ranks'),
-  indexRanks: new ByteSourceFile('LOD_a_lot_v1.hdt.index.v1-1.ranks'),
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceFile('data.hdt.ranks'),
+  indexRanks: new ByteSourceFile('data.hdt.index.v1-1.ranks'),
 });
 ```
 
-If the remote file changes, the rank directories no longer match its bitmaps, which are then read again.
+Web applications can host them on their own server:
 
-For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
+```typescript
+import { ByteSourceHttp, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceHttp('/ranks/data.hdt.ranks'),
+  indexRanks: new ByteSourceHttp('/ranks/data.hdt.index.v1-1.ranks'),
+});
+```
+
+Since ranks files are small, they can also be bundled with an application, which saves their requests when opening.
+Their bytes can be loaded like any other asset, and passed with `ByteSourceBuffer`, or as a `Blob` with `ByteSourceBlob`:
+
+```typescript
+import { ByteSourceBuffer, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceBuffer(ranksBytes),
+  indexRanks: new ByteSourceBuffer(indexRanksBytes),
+});
+```
+
+Rank directories are only used for bitmaps of which the size and checksum match.
+If the remote file changes, its bitmaps are read again when opening, as without ranks files, until they are generated again.
+Ranks files that can not be found are also ignored.
+
+If the server has no index either, it can be generated and hosted the same way, and passed as the `index` option:
+
+```bash
+hdt-js index https://example.org/data.hdt -o data.hdt.index.v1-1
+hdt-js ranks https://example.org/data.hdt --index data.hdt.index.v1-1
+```
+
+For example, WatDiv with 109 million triples has an HDT file of 814 MB and an index of 430 MB,
+and ranks files of 102 KB and 8 KB.
+Over HTTP with a round trip of 50 ms and 100 Mbit/s, opening it reads 18.9 MB in 1.9 seconds without ranks files,
+2.5 MB in 0.3 seconds with ranks files on another server, and 2.4 MB in 0.25 seconds with bundled ranks files.
+Opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
 with 28 billion triples in 325.7 GB and an index of 236 GB,
 reads 6.6 GB of bitmaps in about 3 minutes.
 With rank directories, opening takes only 2 to 3 seconds, and triple patterns with an empty cache take 1.5 to 13 seconds,

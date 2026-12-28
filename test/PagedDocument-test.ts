@@ -144,6 +144,15 @@ describe('HdtDocument with bitmaps of many pages', () => {
     await expectSameResults(await fromFile(path, paged));
   }, 60_000);
 
+  it('counts distinct objects from parts of the index that are not loaded yet', async() => {
+    const document = await fromFile(path, paged);
+    for (let predicate = resident.dictionary.numPredicates; predicate > 0; predicate--) {
+      await expect(runSteps(document.searcher.countPredicateObjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateObjectsSteps(predicate)));
+    }
+    await document.close();
+  }, 60_000);
+
   it('produces the same results if only large bitmaps are paged', async() => {
     const document = await fromFile(path, { ...paged, residentSize: 16_000, indexRanks: false });
     expect(document.triples.bitmapY).not.toBeInstanceOf(PagedBitmap);

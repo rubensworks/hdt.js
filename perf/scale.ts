@@ -291,6 +291,17 @@ async function measure(root: string): Promise<IEntry[]> {
       await opened.close();
     }
     add('distinct subjects and objects of each predicate', median(distinctTimes));
+    const firstDistinctTimes: number[] = [];
+    for (let run = 0; run < 5; run++) {
+      // A query that needs the distinct objects of one predicate, on a newly opened document
+      const opened = await library.HdtDocument.fromFile(path);
+      await opened.getIndex();
+      const start = performance.now();
+      opened.countDistinctTerms!([ 'object' ], [ undefined, knows ]);
+      firstDistinctTimes.push(performance.now() - start);
+      await opened.close();
+    }
+    add('distinct objects of one predicate', median(firstDistinctTimes));
 
     // Cold patterns over HTTP, of 6 shapes, each counted and then matched like Comunica does
     const server = serve(new Map([
