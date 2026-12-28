@@ -165,6 +165,9 @@ Patterns of which the subject is a wildcard, but the predicate or object is not,
 This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates next to HDT files, ending with `.hdt.index.v1-1`.
 
 `fromFile` and `fromUrl` automatically use such an index if it exists next to the HDT file.
+For URLs, the suffix is added to the path, before the query string,
+so the index of `https://example.org/data.hdt?v=1` is `https://example.org/data.hdt.index.v1-1?v=1`.
+The counts and ranks files below are found in the same way.
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
 With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 

@@ -3,7 +3,7 @@ import type { IHdtDocumentOptions } from '../HdtDocument';
 import { HdtDocument } from '../HdtDocument';
 import type { HdtUnion } from '../HdtUnion';
 import { ByteSourceFile, fileExists } from '../io/ByteSourceFile';
-import { ByteSourceHttp } from '../io/ByteSourceHttp';
+import { appendToUrlPath, ByteSourceHttp } from '../io/ByteSourceHttp';
 import type { IByteSource } from '../io/IByteSource';
 import type { IOptionsConfig } from './args';
 import { CliError } from './errors';
@@ -90,6 +90,15 @@ export const OPEN_OPTIONS: IOptionsConfig = {
  */
 export function isUrl(location: string): boolean {
   return /^https?:\/\//iu.test(location);
+}
+
+/**
+ * The location of a file next to a file or URL, as `fromFile` and `fromUrl` look for it.
+ * @param location A path or URL.
+ * @param suffix The suffix, such as `.ranks`.
+ */
+export function locationNextTo(location: string, suffix: string): string {
+  return isUrl(location) ? appendToUrlPath(location, suffix) : `${location}${suffix}`;
 }
 
 /**

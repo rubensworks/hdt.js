@@ -10,7 +10,7 @@ import { UsageError } from './errors';
 import { NTriplesParser, tripleToNTriples } from './NTriples';
 import { writeCounts, writeIndex, writeRanks } from './outputs';
 import type { IOpenedSource, IOpenOptions } from './sources';
-import { findIndexFile, isUrl, locationExists, OPEN_OPTIONS, openSource } from './sources';
+import { findIndexFile, isUrl, locationExists, locationNextTo, OPEN_OPTIONS, openSource } from './sources';
 
 const VARIABLE = /^\?([\w\u00B7\u00C0-\uFFFF-]*)$/u;
 
@@ -98,7 +98,7 @@ and the files that are used with it, or the generation and segments of a dataset
         return;
       }
       const index = <string | undefined>values.index ?? (isUrl(location) ?
-        await existing(`${location}.index.v1-1`) :
+        await existing(locationNextTo(location, '.index.v1-1')) :
         await findIndexFile(location));
       const statistics = {
         file: location,
@@ -109,10 +109,10 @@ and the files that are used with it, or the generation and segments of a dataset
         objects: document.dictionary.numObjects,
         shared: document.dictionary.numShared,
         index: index ?? null,
-        ranks: <string | undefined>values.ranks ?? await existing(`${location}.ranks`) ?? null,
+        ranks: <string | undefined>values.ranks ?? await existing(locationNextTo(location, '.ranks')) ?? null,
         indexRanks: <string | undefined>values.indexRanks ??
-          (index === undefined ? undefined : await existing(`${index}.ranks`)) ?? null,
-        counts: <string | undefined>values.counts ?? await existing(`${location}.counts`) ?? null,
+          (index === undefined ? undefined : await existing(locationNextTo(index, '.ranks'))) ?? null,
+        counts: <string | undefined>values.counts ?? await existing(locationNextTo(location, '.counts')) ?? null,
         header: document.header,
       };
       await context.stdout.write(values.json ?

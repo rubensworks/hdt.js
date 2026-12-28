@@ -85,6 +85,23 @@ describe('HdtDocument', () => {
       expect(fetch.requests.some(request => request.url.endsWith('.index.v1-1'))).toBe(true);
     });
 
+    it('discovers files next to URLs with a query string', async() => {
+      const fetch = createFetch({
+        'http://example.org/edge.hdt?v=1': readAsset('edge.hdt'),
+        'http://example.org/edge.hdt.index.v1-1?v=1': readAsset('edge.hdt.index.v1-1'),
+      });
+      const document = await HdtDocument.fromUrl('http://example.org/edge.hdt?v=1', { fetch, generateIndex: false });
+      await expect(collect(document.match(null, null, DF.namedNode(`${EX}s1`))))
+        .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+      expect(new Set(fetch.requests.map(request => request.url))).toEqual(new Set([
+        'http://example.org/edge.hdt?v=1',
+        'http://example.org/edge.hdt.ranks?v=1',
+        'http://example.org/edge.hdt.index.v1-1.ranks?v=1',
+        'http://example.org/edge.hdt.counts?v=1',
+        'http://example.org/edge.hdt.index.v1-1?v=1',
+      ]));
+    });
+
     it('opens with default options', async() => {
       const fetch = createFetch({ 'http://example.org/edge.hdt': readAsset('edge.hdt') });
       const spy = jest.spyOn(globalThis, 'fetch').mockImplementation(fetch);

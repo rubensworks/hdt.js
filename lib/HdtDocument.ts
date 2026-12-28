@@ -13,7 +13,7 @@ import { ByteSourceBlob } from './io/ByteSourceBlob';
 import { ByteSourceBuffer } from './io/ByteSourceBuffer';
 import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFile';
 import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
-import { ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
+import { appendToUrlPath, ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
 import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
@@ -781,15 +781,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * Open an HDT document over HTTP(S), only fetching the parts that are needed via Range requests.
    * Unless an index is passed in the options, an index at `<url>.index.v1-1` is used if it exists.
    * Likewise for the ranks files at `<url>.ranks` and `<url>.index.v1-1.ranks`, and the counts file at `<url>.counts`.
+   * These suffixes are added to the path of the URL, before its query string.
    * @param url The HDT file URL.
    * @param options Options.
    */
   public static async fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}):
   Promise<HdtDocument> {
-    const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options));
+    const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.ranks'), options));
     const indexRanks = options.indexRanks ??
-      new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options));
-    const counts = options.counts ?? new OptionalByteSource(new ByteSourceHttp(`${url}.counts`, options));
+      new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.index.v1-1.ranks'), options));
+    const counts = options.counts ??
+      new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.counts'), options));
     // The ranks files are fetched in parallel with the start of the file,
     // after which the ranges that opening reads are fetched in parallel
     const http = new ByteSourceHttp(url, options);
@@ -808,7 +810,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     };
     const source = new PrefetchingByteSource(http, openRanges(ranks), PREFIX_LENGTH);
     const index = options.index ?? new OptionalByteSource(new PrefetchingByteSource(
-      new ByteSourceHttp(`${url}.index.v1-1`, options),
+      new ByteSourceHttp(appendToUrlPath(url, '.index.v1-1'), options),
       openRanges(indexRanks),
       PREFIX_LENGTH,
     ));
