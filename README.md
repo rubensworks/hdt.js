@@ -199,7 +199,7 @@ Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 
 When HDT files are published on servers that you have no access to,
 and they do not publish ranks files, you can generate them yourself locally to speed up queries over HTTP.
-Their rank directories can instead be generated once, for example with the [command line](#command-line),
+This can for example be done with the [command line](#command-line),
 which reads the bitmaps once and writes `data.hdt.ranks` and `data.hdt.index.v1-1.ranks` to the current directory:
 
 ```bash
