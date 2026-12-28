@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798446209189,
+  "lastUpdate": 1798463490130,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -23,6 +23,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/d39b553125f2d45d8c27ee5b168de5850c266935"
         },
         "date": 1798446208588,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 201314,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 58565,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 204415,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 60817,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 201341,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 58587,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 204267,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 60740,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "144e0a4f99b7fe2be85705bcd0f1afd2993157a6",
+          "message": "Merge master into distinct-counts-file\n\nMaster now has #25 squashed and #22. The conflicts were all in files that\nthis branch had changed on top of #25's head, which master equals apart\nfrom #22's README changes, so they keep this branch's versions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-28T13:07:47Z",
+          "tree_id": "f48ec2df6c8ba087633e881663638d0debd7b0c7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/144e0a4f99b7fe2be85705bcd0f1afd2993157a6"
+        },
+        "date": 1798463489253,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
