@@ -15,6 +15,8 @@ async function serializedIndex(document: HdtDocument): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+const WITH_COUNTS = [ 'synthetic.hdt', 'synthetic.hdt.counts', 'synthetic.hdt.index.v1-1' ];
+
 describe('Index files of local HDT files', () => {
   let directory: string;
   let path: string;
@@ -38,8 +40,9 @@ describe('Index files of local HDT files', () => {
     await generate(document);
     await expect(document.indexStored()).resolves.toBe(true);
     expect(readFileSync(`${path}.index.v1-1`)).toEqual(await serializedIndex(document));
+    expect(readFileSync(`${path}.counts`)).toEqual(Buffer.from(await document.serializeCounts()));
     await document.close();
-    expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+    expect(readdirSync(directory).sort()).toEqual(WITH_COUNTS);
 
     const reopened = await HdtDocument.fromFile(path);
     await reopened.getIndex();
@@ -82,7 +85,26 @@ describe('Index files of local HDT files', () => {
     await expect(document.getIndex()).resolves.toBeDefined();
     await expect(document.indexStored()).resolves.toBe(false);
     await document.close();
+    // The counts file is still written
+    expect(readdirSync(directory).sort()).toEqual(WITH_COUNTS);
+  });
+
+  it('does not write a counts file if that is disabled', async() => {
+    const document = await HdtDocument.fromFile(path, { writeCounts: false });
+    await document.getIndex();
+    await expect(document.indexStored()).resolves.toBe(true);
+    await document.close();
     expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+  });
+
+  it('uses the generated index if its counts file can not be written', async() => {
+    mkdirSync(`${path}.counts`);
+    writeFileSync(join(`${path}.counts`, 'other'), '');
+    const document = await HdtDocument.fromFile(path);
+    await document.getIndex();
+    await expect(document.indexStored()).resolves.toBe(true);
+    await document.close();
+    expect(readdirSync(`${path}.counts`)).toEqual([ 'other' ]);
   });
 
   it('stores generated indexes in the given way', async() => {
@@ -102,9 +124,10 @@ describe('Index files of local HDT files', () => {
 
   it('generates indexes on disk when opening, if generating them in memory would take too much', async() => {
     const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0, indexMemoryBudget: 100 });
-    expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+    expect(readdirSync(directory).sort()).toEqual(WITH_COUNTS);
     const reference = await HdtDocument.fromBuffer(readFileSync(path), { index: false });
     expect(readFileSync(`${path}.index.v1-1`)).toEqual(await serializedIndex(reference));
+    expect(readFileSync(`${path}.counts`)).toEqual(Buffer.from(await reference.serializeCounts()));
     await document.getIndex();
     // The index was read, not generated
     await expect(document.indexStored()).resolves.toBe(false);
@@ -116,7 +139,7 @@ describe('Index files of local HDT files', () => {
     const constrainedMemory = jest.spyOn(process, 'constrainedMemory').mockReturnValue(1);
     try {
       const document = await HdtDocument.fromFile(path, { indexMemoryBudget: 100 });
-      expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
+      expect(readdirSync(directory).sort()).toEqual(WITH_COUNTS);
       await document.close();
     } finally {
       constrainedMemory.mockRestore();
@@ -138,14 +161,38 @@ describe('Index files of local HDT files', () => {
     const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0 });
     await expect(document.getIndex()).resolves.toBeDefined();
     await document.close();
+    expect(readdirSync(directory).sort()).toEqual(WITH_COUNTS);
+  });
+
+  it('generates indexes on disk when opening without counts file if it can not be written', async() => {
+    mkdirSync(`${path}.counts`);
+    writeFileSync(join(`${path}.counts`, 'other'), '');
+    const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0, indexMemoryBudget: 100 });
+    await expect(document.indexStored()).resolves.toBe(false);
+    await document.close();
+    expect(readdirSync(`${path}.counts`)).toEqual([ 'other' ]);
+  });
+
+  it('generates indexes on disk when opening without counts file if that is disabled', async() => {
+    const document = await HdtDocument.fromFile(path, { indexMemoryLimit: 0, writeCounts: false });
+    await document.close();
     expect(readdirSync(directory).sort()).toEqual([ 'synthetic.hdt', 'synthetic.hdt.index.v1-1' ]);
   });
 
-  it('generates index files of documents', async() => {
-    const document = await HdtDocument.fromFile(path, { writeIndex: false });
-    await document.generateIndexFile(join(directory, 'index'));
-    expect(readFileSync(join(directory, 'index'))).toEqual(await serializedIndex(document));
+  it('generates index files of documents, counting the distinct terms of predicates', async() => {
+    const document = await HdtDocument.fromFile(path, { writeIndex: false, generateIndex: false });
+    // Views count for their document
+    const view = document.withDeletions(undefined);
+    await view.generateIndexFile(join(directory, 'index'));
+    const reference = await HdtDocument.fromFile(path, { writeIndex: false });
+    expect(readFileSync(join(directory, 'index'))).toEqual(await serializedIndex(reference));
+    // Without index, the counts are those of writing the index
+    await expect(document.getIndex()).resolves.toBeUndefined();
+    const expected = await reference.serializeCounts();
+    await expect(document.serializeCounts()).resolves.toEqual(expected);
+    await expect(view.serializeCounts()).resolves.toEqual(expected);
     await document.close();
+    await reference.close();
   });
 
   it('removes files of which writing fails', async() => {

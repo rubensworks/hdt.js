@@ -2,6 +2,7 @@ import { ControlInformationType, serializeControlInformation } from '../format/C
 import { PinSet } from '../io/PageCache';
 import type { IBitmap } from '../structure/Bitmap';
 import { dataLengthOf, serializeBitmapHeader } from '../structure/Bitmap';
+import type { IPredicateCounts } from '../structure/CountsFile';
 import { serializeLogArrayHeader } from '../structure/LogArray';
 import { bitsFor } from '../util/Bits';
 import type { Steps } from '../util/Steps';
@@ -42,22 +43,36 @@ interface ITripleCounts {
 }
 
 /**
+ * An index that was written, with what was counted while writing it.
+ */
+export interface IWrittenIndex {
+  /**
+   * The number of bytes of the index.
+   */
+  byteLength: number;
+  /**
+   * The distinct subjects and objects of each predicate.
+   */
+  counts: IPredicateCounts;
+}
+
+/**
  * Generate the index of the given triples, in the format of hdt-cpp's `.hdt.index.v1-1` files,
  * without keeping it in memory, as steps that only yield if data must be loaded.
  * Triples are read in chunks, and the lists of ranges of objects and predicates are sorted within a memory budget,
  * so that large indexes take multiple passes over the triples.
  * The result is the same as serializing an index of `TriplesIndex.generateSteps`.
  * As the sizes of all parts are known upfront, they are written at their final positions.
+ * The distinct subjects and objects of each predicate are counted along the way.
  * @param triples The triples.
  * @param write Writes bytes at a position.
  * @param options Options.
- * @return The number of bytes of the index.
  */
 export function* writeIndexSteps(
   triples: BitmapTriples,
   write: PositionalWrite,
   options: IWriteIndexOptions = {},
-): Steps<number> {
+): Steps<IWrittenIndex> {
   const numY = triples.arrayY.length;
   const numZ = triples.arrayZ.length;
   const yBits = bitsFor(numY);
@@ -105,14 +120,24 @@ export function* writeIndexSteps(
   yield* writePredicates(triples, counts, Math.max(1, Math.floor(budget / 8)), predicateArray, predicateBitmap);
   predicateArray.finish();
   predicateBitmap.finish();
-  yield* writeObjects(triples, counts, Math.max(1, Math.floor(budget / 10)), objectArray, objectBitmap);
+  const distinctObjects = yield* writeObjects(
+    triples,
+    counts,
+    Math.max(1, Math.floor(budget / 10)),
+    objectArray,
+    objectBitmap,
+  );
   objectArray.finish();
   objectBitmap.finish();
   for (let p = 1; p <= counts.numPredicates; p++) {
     predicateCount.push(counts.triples[p], countBits);
   }
   predicateCount.finish();
-  return predicateCount.end;
+  return {
+    byteLength: predicateCount.end,
+    // Each Y position is a distinct subject of its predicate
+    counts: { subjects: counts.ys.slice(1, counts.numPredicates + 1), objects: distinctObjects.subarray(1) },
+  };
 }
 
 /**
@@ -307,7 +332,7 @@ function* writeObjects(
   staging: number,
   array: BitOutput,
   bitmap: BitOutput,
-): Steps<void> {
+): Steps<Float64Array> {
   const numZ = triples.arrayZ.length;
   const yBits = bitsFor(triples.arrayY.length);
   const { buckets } = counts;
@@ -369,6 +394,7 @@ function* writeObjects(
     }
     bFrom = bTo;
   }
+  return sorter.distinctObjects;
 }
 
 /**
@@ -410,6 +436,10 @@ function stageObjects(
  * sorted by predicate and Y position.
  */
 class ObjectSorter {
+  /**
+   * The number of distinct objects of each predicate, at its id, of the lists that were written.
+   */
+  public readonly distinctObjects: Float64Array;
   private readonly sorted: Float64Array;
   private readonly starts = new Uint32Array(BUCKET + 1);
   private readonly positions: Float64Array;
@@ -433,6 +463,7 @@ class ObjectSorter {
     this.sorted = new Float64Array(largest);
     this.positions = new Float64Array(numPredicates + 1);
     this.predicates = new Uint32Array(numPredicates + 1);
+    this.distinctObjects = new Float64Array(numPredicates + 1);
     this.yFactor = yFactor;
     this.yBits = yBits;
     this.array = array;
@@ -473,10 +504,17 @@ class ObjectSorter {
       ordered = sorted[i] > sorted[i - 1];
     }
     if (ordered) {
+      let previous = 0;
       for (let i = from; i < to; i++) {
         const key = sorted[i];
+        const predicate = Math.floor(key / yFactor);
+        // The keys of a predicate are adjacent, since they are sorted
+        if (predicate !== previous) {
+          this.distinctObjects[predicate]++;
+          previous = predicate;
+        }
         // Exact, and faster than the remainder of floating-point numbers
-        this.array.push(key - (Math.floor(key / yFactor) * yFactor), this.yBits);
+        this.array.push(key - (predicate * yFactor), this.yBits);
       }
     } else {
       // Group by predicate, which keeps the order of Y positions, by counting the positions per predicate
@@ -497,6 +535,7 @@ class ObjectSorter {
         const predicateCount = positions[predicates[p]];
         positions[predicates[p]] = position;
         position += predicateCount;
+        this.distinctObjects[predicates[p]]++;
       }
       for (let i = from; i < to; i++) {
         const key = sorted[i];

@@ -306,7 +306,14 @@ describe('HdtDocument as RDF/JS source', () => {
       });
 
       it('count the objects of each predicate once', async() => {
-        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+        // An index that is read, rather than generated, has no counts
+        const generated = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of generated.serializeIndex()) {
+          chunks.push(chunk);
+        }
+        const index = new ByteSourceBuffer(new Uint8Array(Buffer.concat(chunks)));
+        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { index });
         const spy = jest.spyOn(<any> TriplesSearcher.prototype, 'countObjectsOfPredicateSteps');
         const p2 = DF.namedNode(`${EX}p2`);
         doc.countDistinctTerms!([ 'object' ], [ undefined, p1 ]);

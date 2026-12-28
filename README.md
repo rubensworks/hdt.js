@@ -170,6 +170,22 @@ await pipeline(Readable.from(document.serializeIndex()), createWriteStream('data
 
 In browsers, the index can for example be turned into a Blob via `new Blob(await Array.fromAsync(document.serializeIndex()))`.
 
+Query engines such as [Comunica](https://comunica.dev/) also use the number of distinct subjects and objects of each predicate
+to plan joins, which are counted from the index when they are first needed.
+For large files, that takes seconds, and documents over HTTP do not count them at all.
+A counts file stores them next to the HDT file, as `<file>.counts`.
+`fromFile` writes it together with a generated index, and `fromFile` and `fromUrl` use it if it exists.
+It can also be written explicitly, which is useful next to an index that was written otherwise, such as by hdt-cpp:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+
+await writeFile('data.hdt.counts', await document.serializeCounts());
+```
+
+Note that this counts file is not part of the standard HDT format, and is only used by this library.
+Its purpose and format are explained in [docs/counts.md](docs/counts.md).
+
 ### Large files
 
 The bitmaps of the triples and the index, and the block offsets of the dictionary,
@@ -302,6 +318,8 @@ All methods to open HDT files accept the following options:
 | `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
 | `eagerIndex` | `false` | If the index is loaded or generated when opening, instead of when it is first needed. |
 | `storeIndex` | writes `<file>.index.v1-1` for `fromFile` | A function that stores the chunks of an index once it is generated, of which failures are ignored. |
+| `counts` | auto-discovered | A source of the [counts file](docs/counts.md) with the distinct subjects and objects of each predicate, or `false` to never read one. |
+| `storeCounts` | writes `<file>.counts` for `fromFile` if it writes the index | A function that stores the counts file once an index is generated, of which failures are ignored. |
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 512 MiB | Maximum number of bytes of read pages to keep in memory. |
@@ -314,6 +332,7 @@ All methods to open HDT files accept the following options:
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
 `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given,
+`writeCounts` (default `true`), which also writes a counts file next to the file when it writes an index,
 `indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
@@ -515,9 +534,11 @@ hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>
 hdt-js search data.hdt '?x' '?p' '?x' --count
 hdt-js dump data.hdt > data.nt
 
-# Create index and rank directories next to an HDT file
+# Create the index, counts file, and rank directories next to an HDT file
 hdt-js index data.hdt
 hdt-js ranks data.hdt
+# Create the counts file from an existing index, such as of hdt-cpp
+hdt-js counts data.hdt
 
 # Writing and merging HDT files
 hdt-js create data.nt.gz -o data.hdt --index

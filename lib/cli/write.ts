@@ -56,7 +56,7 @@ const OUTPUT_OPTIONS: IOptionsConfig = {
     value: 'file',
     description: 'The HDT file, or - for standard output, which is required',
   },
-  index: { type: 'boolean', description: 'Also write the index of the HDT file' },
+  index: { type: 'boolean', description: 'Also write the index and the counts file of the HDT file' },
   ranks: { type: 'boolean', description: 'Also write the rank directories of the HDT file and its index' },
 };
 
@@ -104,7 +104,7 @@ async function writeHdt(
   }
   await writeOutput(context, output, chunks());
   if (values.index) {
-    await writeIndex(output, `${output}.index.v1-1`);
+    await writeIndex(output, `${output}.index.v1-1`, undefined, `${output}.counts`);
   }
   if (values.ranks) {
     await writeRanks(output);

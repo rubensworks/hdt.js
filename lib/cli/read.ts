@@ -8,7 +8,7 @@ import type { ICommand, ICommandContext } from './command';
 import { expectArguments } from './command';
 import { UsageError } from './errors';
 import { NTriplesParser, tripleToNTriples } from './NTriples';
-import { writeIndex, writeRanks } from './outputs';
+import { writeCounts, writeIndex, writeRanks } from './outputs';
 import type { IOpenedSource, IOpenOptions } from './sources';
 import { findIndexFile, isUrl, locationExists, OPEN_OPTIONS, openSource } from './sources';
 
@@ -22,6 +22,7 @@ export function openOptions(values: IOptionValues): IOpenOptions {
     index: <string | undefined>values.index,
     ranks: <string | undefined>values.ranks,
     indexRanks: <string | undefined>values.indexRanks,
+    counts: <string | undefined>values.counts,
   };
 }
 
@@ -111,6 +112,7 @@ and the files that are used with it, or the generation and segments of a dataset
         ranks: <string | undefined>values.ranks ?? await existing(`${location}.ranks`) ?? null,
         indexRanks: <string | undefined>values.indexRanks ??
           (index === undefined ? undefined : await existing(`${index}.ranks`)) ?? null,
+        counts: <string | undefined>values.counts ?? await existing(`${location}.counts`) ?? null,
         header: document.header,
       };
       await context.stdout.write(values.json ?
@@ -125,6 +127,7 @@ and the files that are used with it, or the generation and segments of a dataset
           [ 'Index', statistics.index ?? 'none' ],
           [ 'Rank directory', statistics.ranks ?? 'none' ],
           [ 'Rank directory of the index', statistics.indexRanks ?? 'none' ],
+          [ 'Counts', statistics.counts ?? 'none' ],
         ]));
     });
   },
@@ -286,9 +289,15 @@ export const index: ICommand = {
   summary: 'Write the index of an HDT file',
   description: `Write the index of an HDT file or a URL of one, which speeds up searches of which the subject is a wildcard,
 to <file>.index.v1-1 next to the HDT file, where hdt-cpp also finds it.
-Commands only use an index, and do not generate one, if it is needed and none exists.`,
+Commands only use an index, and do not generate one, if it is needed and none exists.
+The counts file of the HDT file is also written, as the counts command does, to <file>.counts for local files.`,
   options: {
     output: { type: 'string', short: 'o', value: 'file', description: 'The index file, which is required for URLs' },
+    countsOutput: {
+      type: 'string',
+      value: 'file',
+      description: 'The counts file, which is only written for URLs if it is given',
+    },
     memoryBudget: {
       type: 'string',
       value: 'size',
@@ -306,7 +315,34 @@ Commands only use an index, and do not generate one, if it is needed and none ex
       }
       output = `${location}.index.v1-1`;
     }
-    await writeIndex(location, output, memoryBudget);
+    const countsOutput = <string | undefined>values.countsOutput ?? (isUrl(location) ? undefined : `${location}.counts`);
+    await writeIndex(location, output, memoryBudget, countsOutput);
+  },
+};
+
+export const counts: ICommand = {
+  name: 'counts',
+  arguments: '<file> [options]',
+  summary: 'Write the distinct subjects and objects of each predicate of an HDT file',
+  description: `Write the number of distinct subjects and objects of each predicate of an HDT file or a URL of one,
+which query engines use to plan queries, to <file>.counts next to the HDT file.
+They are counted from its index, which must exist. As the index command also writes them,
+this is only needed for indexes that were written otherwise, such as by hdt-cpp or earlier versions of hdt-js.`,
+  options: {
+    output: { type: 'string', short: 'o', value: 'file', description: 'The counts file, which is required for URLs' },
+    index: OPEN_OPTIONS.index,
+  },
+  async run(context, values, positionals) {
+    expectArguments(this, positionals, 1);
+    const location = positionals[0];
+    let output = <string | undefined>values.output;
+    if (output === undefined) {
+      if (isUrl(location)) {
+        throw new UsageError('--output is required for URLs', this.name);
+      }
+      output = `${location}.counts`;
+    }
+    await writeCounts(location, output, <string | undefined>values.index);
   },
 };
 

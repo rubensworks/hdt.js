@@ -21,10 +21,14 @@ import { WindowReader } from './io/WindowReader';
 import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
+import type { ICountsFile, IPredicateCounts } from './structure/CountsFile';
+import { parseCountsFile, serializeCountsFile } from './structure/CountsFile';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
 import { readCrc } from './structure/PagedBitmap';
-import type { IOpenRange, IRankDirectoryEntry, IRanksFile, IRanksFileTarget } from './structure/RankDirectory';
+import type { IOpenRange, IRankDirectoryEntry, IRanksFile } from './structure/RankDirectory';
 import { parseRanksFile, serializeRanksFile } from './structure/RankDirectory';
+import type { IFileTarget } from './structure/SectionFile';
+import { sameTarget } from './structure/SectionFile';
 import type {
   IKeyedBatch,
   IOrderedBindingsSteps,
@@ -102,6 +106,20 @@ export interface IHdtDocumentOptions {
    */
   storeIndex?: (chunks: AsyncIterable<Uint8Array>) => Promise<void>;
   /**
+   * Source of the counts file of the HDT file, as written by `serializeCounts`, or false to never read one.
+   * It holds the distinct subjects and objects of each predicate, which query engines such as Comunica use to plan
+   * queries, and which are otherwise counted from the index when they are first needed.
+   * Only documents with a counts file have these counts if they are not synchronous, such as over HTTP.
+   * Counts files that are invalid or that were made for another file are ignored.
+   */
+  counts?: IByteSource | false;
+  /**
+   * Stores the counts file of an index once it is generated, such as in a file.
+   * Failures are ignored.
+   * `fromFile` uses this to write the counts file next to the HDT file together with the index.
+   */
+  storeCounts?: (bytes: Uint8Array) => Promise<void>;
+  /**
    * If the index is loaded or generated when opening, instead of when it is first needed.
    * Defaults to false.
    */
@@ -167,6 +185,11 @@ export interface IHdtFileOptions extends IHdtDocumentOptions {
    * Defaults to true.
    */
   writeIndex?: boolean;
+  /**
+   * If a counts file is written to `<path>.counts` together with an index that is written next to the HDT file.
+   * Defaults to true.
+   */
+  writeCounts?: boolean;
   /**
    * If generating an index in memory would take more than this many bytes, it is generated on disk instead,
    * when opening, if it can be written. Defaults to half of the memory available to the process,
@@ -243,7 +266,7 @@ interface IHdtDocumentArgs {
   /**
    * The size of the file and the CRC of its start up to the end of the header, which identify it.
    */
-  target: IRanksFileTarget;
+  target: IFileTarget;
   dictionary: FourSectionDictionary;
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
@@ -252,6 +275,15 @@ interface IHdtDocumentArgs {
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
+  /**
+   * The distinct subjects and objects of each predicate, from a counts file of this file.
+   */
+  counts: IPredicateCounts | undefined;
+  /**
+   * The ids of the predicates by their strings, for counts of documents that are not synchronous.
+   */
+  predicateIds: Map<string, number> | undefined;
+  storeCounts: ((bytes: Uint8Array) => Promise<void>) | undefined;
   residentCache: PageCache;
   cache: PageCache;
   pageSize: number;
@@ -337,6 +369,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
   private indexPromise: Promise<TriplesIndex | undefined> | undefined;
   // Storing an index that was generated, which resolves to whether it succeeded
   private indexStoring: Promise<boolean> | undefined;
+  // The distinct subjects and objects of each predicate, as counted when writing the index with generateIndexFile
+  private writtenCounts: IPredicateCounts | undefined;
   // The index, once it is loaded or generated
   private indexResult: { index: TriplesIndex | undefined } | undefined;
   // The index of the index source, which synchronous documents read upfront
@@ -392,18 +426,21 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.residentSize = args.residentSize;
     this.batchSize = args.batchSize;
     this.orderedBindings = args.orderedBindings;
-    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
+    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions, args.counts);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
-    const indexedCounts = this.synchronous && !this.deletions &&
-      (this.generateIndex || Boolean(base?.sourceIndex?.index));
+    const { counts, predicateIds } = args;
+    const indexedCounts = !this.deletions && (this.synchronous ?
+      this.generateIndex || Boolean(base?.sourceIndex?.index) || Boolean(counts) :
+      Boolean(predicateIds));
     this.features = {
       quotedTripleFiltering: true,
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
-      // Distinct subjects and objects of a predicate are counted from the index, which deletions would make inexact.
-      // Objects are counted per predicate when first needed, from the triples of the predicate.
+      // Distinct subjects and objects of a predicate are read from the counts file or counted from the index,
+      // which deletions would make inexact.
+      // Without counts file, objects are counted per predicate when first needed, from the triples of the predicate.
       indexDistinctSubjectCounts: indexedCounts,
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
@@ -418,7 +455,36 @@ export class HdtDocument implements IRdfJsSourceExtended {
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
+    } else if (indexedCounts) {
+      this.countDistinctTerms = (termNames, filters) =>
+        this.countPredicateTerms(counts!, predicateIds!, termNames, filters);
     }
+  }
+
+  /**
+   * Count the distinct subjects or objects of a predicate from the counts file,
+   * which is all that `countDistinctTerms` counts for documents that are not synchronous.
+   */
+  protected countPredicateTerms(
+    counts: IPredicateCounts,
+    predicateIds: Map<string, number>,
+    termNames: QuadTermName[],
+    filters: (RDF.Term | undefined)[] = [],
+  ): number {
+    const [ subject, predicate, object, graph ] = filters;
+    const bound = (term: RDF.Term | undefined): boolean => Boolean(term) && term!.termType !== 'Variable';
+    // The predicate and the graph are bound, so they do not change the count
+    const names = new Set(termNames.filter(name => name !== 'predicate' && name !== 'graph'));
+    if (names.size !== 1 || !bound(predicate) || bound(subject) || bound(object)) {
+      throw new Error(
+        'Documents that are not synchronous can only count the distinct subjects or objects of a predicate',
+      );
+    }
+    if (!matchesDefaultGraph(graph)) {
+      return 0;
+    }
+    const id = (this.converter.termToStrings(predicate) ?? []).map(value => predicateIds.get(value) ?? 0).find(Boolean);
+    return id ? (names.has('subject') ? counts.subjects : counts.objects)[id - 1] : 0;
   }
 
   /**
@@ -440,6 +506,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
       preferredPageSize > LARGE_REGIONS.pageSize ?
       LARGE_REGIONS :
       undefined;
+    // The counts file is read in parallel with the start of the file
+    const countsLoading = options.counts ? loadCountsFile(options.counts) : undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
@@ -491,6 +559,19 @@ export class HdtDocument implements IRdfJsSourceExtended {
         samples.some(sample => section.useSamples(sample));
       }
     }
+    const indexSource = options.index === false ? undefined : options.index;
+    const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
+    const synchronous = isSynchronous(source) && (!indexSource || isSynchronous(indexSource));
+    // Counts files are only used for the file that they were made for
+    const countsFile = await countsLoading;
+    const matchingCounts = countsFile && sameTarget(countsFile.target, target) &&
+      countsFile.counts.subjects.length === dictionary.numPredicates ?
+      countsFile :
+      undefined;
+    // Documents that are not synchronous look up the predicates of counts without waiting, if they are not too many
+    const predicateIdsLoading = matchingCounts && !synchronous && dictionary.predicates.text.length <= residentSize ?
+      readStringIds(dictionary.predicates) :
+      undefined;
     const triples = await BitmapTriples.read(reader, position, {
       residentCache,
       cache,
@@ -509,9 +590,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
       ].map(region => region.ensure(0, region.length)));
     }
 
-    const indexSource = options.index === false ? undefined : options.index;
-    const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
-    const synchronous = isSynchronous(source) && (!indexSource || isSynchronous(indexSource));
+    const predicateIds = await predicateIdsLoading;
+    const counts = matchingCounts?.numTriples === triples.numTriples ? matchingCounts.counts : undefined;
     const document = new HdtDocument({
       source,
       header,
@@ -524,6 +604,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       storeIndex: options.storeIndex,
+      counts,
+      predicateIds: counts && predicateIds,
+      storeCounts: options.storeCounts,
       residentCache,
       cache,
       pageSize: regionPageSize,
@@ -609,7 +692,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
         opened.push(ranks);
       }
     }
+    const countsPath = `${path}.counts`;
+    // Counts files are small and only read when opening
+    const counts = options.counts ??
+      (await fileExists(countsPath) ? new ByteSourceBuffer(await readFileToBuffer(countsPath)) : undefined);
     const writeIndex = index === undefined && (options.writeIndex ?? true);
+    const writeCounts = writeIndex && !options.storeIndex && (options.writeCounts ?? true);
     let document: HdtDocument;
     try {
       document = await HdtDocument.fromSource(source, {
@@ -618,9 +706,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
         index,
         ranks,
         indexRanks,
+        counts,
         storeIndex: options.storeIndex ?? (writeIndex ?
           chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
           undefined),
+        storeCounts: options.storeCounts ?? (writeCounts ? bytes => writeAtomically(countsPath, [ bytes ]) : undefined),
       });
     } catch (error: unknown) {
       await Promise.all(opened.map(opening => opening.close()));
@@ -635,6 +725,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
         // The index is generated in memory once it is needed instead
         return document;
       }
+      if (writeCounts) {
+        // Without counts file, they are counted when needed
+        await writeAtomically(countsPath, [ await document.serializeCounts() ]).catch(() => {});
+      }
       await document.close();
       return HdtDocument.fromFile(path, options);
     }
@@ -646,18 +740,27 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * in the format of hdt-cpp's `.hdt.index.v1-1` files, without keeping it in memory.
    * The triples are read in chunks, and sorted in ranges within a memory budget.
    * The file is written via a temporary file, so that it only exists once it is complete.
+   * The distinct subjects and objects of each predicate are counted along the way, for `serializeCounts`.
    * @param path The path of the index file.
    * @param options Options.
    */
   public async generateIndexFile(path: string, options: IWriteIndexOptions = {}): Promise<void> {
+    let counts: IPredicateCounts | undefined;
     await writeAtomicallyAt(path, async(write) => {
-      await runSteps(writeIndexSteps(this.triples, write, options));
+      ({ counts } = await runSteps(writeIndexSteps(this.triples, write, options)));
     });
+    // Predicates that no triples use are not counted
+    const numPredicates = this.dictionary.numPredicates;
+    const written = { subjects: new Float64Array(numPredicates), objects: new Float64Array(numPredicates) };
+    written.subjects.set(counts!.subjects);
+    written.objects.set(counts!.objects);
+    (this.base ?? this).writtenCounts = written;
   }
 
   /**
    * Open an HDT document over HTTP(S), only fetching the parts that are needed via Range requests.
    * Unless an index is passed in the options, an index at `<url>.index.v1-1` is used if it exists.
+   * Likewise for the ranks files at `<url>.ranks` and `<url>.index.v1-1.ranks`, and the counts file at `<url>.counts`.
    * @param url The HDT file URL.
    * @param options Options.
    */
@@ -666,6 +769,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options));
     const indexRanks = options.indexRanks ??
       new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options));
+    const counts = options.counts ?? new OptionalByteSource(new ByteSourceHttp(`${url}.counts`, options));
     // The ranks files are fetched in parallel with the start of the file,
     // after which the ranges that opening reads are fetched in parallel
     const http = new ByteSourceHttp(url, options);
@@ -688,7 +792,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       openRanges(indexRanks),
       PREFIX_LENGTH,
     ));
-    const document = await HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks });
+    const document = await HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks, counts });
     source.release();
     return document;
   }
@@ -767,15 +871,21 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * Store an index that was generated, if a way to store it was given.
    */
   protected generated(index: TriplesIndex): TriplesIndex {
-    if (this.args.storeIndex) {
-      this.indexStoring = this.args.storeIndex(index.serialize(this.triples.numTriples)).then(() => true, () => false);
+    const { storeIndex, storeCounts } = this.args;
+    if (storeIndex ?? storeCounts) {
+      const indexStoring = storeIndex ?
+        storeIndex(index.serialize(this.triples.numTriples)).then(() => true, () => false) :
+        Promise.resolve(false);
+      const countsStoring = storeCounts?.(this.countsFile(index.generatedCounts(this.dictionary.numPredicates)))
+        .catch(() => {});
+      this.indexStoring = Promise.all([ indexStoring, countsStoring ]).then(([ stored ]) => stored);
     }
     return index;
   }
 
   /**
    * Wait until an index that was generated is stored, via the `storeIndex` option,
-   * such as the index file that `fromFile` writes.
+   * such as the index file that `fromFile` writes, and its counts file via the `storeCounts` option.
    * @return If an index was generated and stored.
    */
   public indexStored(): Promise<boolean> {
@@ -810,9 +920,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
   public async serializeRanks(options: { sampleSpan?: number } = {}): Promise<Uint8Array<ArrayBuffer>> {
     const bitmaps = [ this.triples.bitmapY, this.triples.bitmapZ ];
     const directories = await Promise.all(bitmaps.map(bitmap => rankDirectoryEntry(this.source, bitmap)));
-    // The reads of opening remotely with default options
+    // The reads of opening remotely with default options, which include the predicates if there is a counts file
     const recorder = new RecordingByteSource(this.source);
-    await HdtDocument.fromSource(recorder, { index: false });
+    const counts = this.args.counts ? new ByteSourceBuffer(this.countsFile(this.args.counts)) : false;
+    await HdtDocument.fromSource(recorder, { index: false, counts });
     const openRanges = recordedOpenRanges(recorder.ranges, bitmaps);
     const { shared, subjects, predicates, objects } = this.dictionary;
     const samples = [];
@@ -845,6 +956,31 @@ export class HdtDocument implements IRdfJsSourceExtended {
       residentSize: 67_108_864,
     }, new PageCache(134_217_728), 16_384);
     return serializeRanksFile({ directories, openRanges: recordedOpenRanges(recorder.ranges, bitmaps), samples: []});
+  }
+
+  /**
+   * Serialize the counts file of the HDT file, with the distinct subjects and objects of each predicate,
+   * which query engines such as Comunica use to plan queries.
+   * Without it, they are counted from the index when they are first needed, which can take seconds for large files,
+   * and documents that are not synchronous, such as over HTTP, do not have them.
+   * The counts are those of writing the index with `generateIndexFile`, or of a counts file that was read,
+   * or are otherwise counted from the index, which is loaded or generated if needed.
+   * Stored at `<file>.counts`, it is found by `fromFile` and `fromUrl`.
+   */
+  public async serializeCounts(): Promise<Uint8Array<ArrayBuffer>> {
+    const counts = (this.base ?? this).writtenCounts ?? this.args.counts ??
+      await runSteps(this.searcher.predicateCountsSteps(this.dictionary.numPredicates));
+    if (!counts) {
+      throw new Error('No index is available, and generating one is disabled');
+    }
+    return this.countsFile(counts);
+  }
+
+  /**
+   * The counts file of this HDT file with the given counts.
+   */
+  protected countsFile(counts: IPredicateCounts): Uint8Array<ArrayBuffer> {
+    return serializeCountsFile({ target: this.args.target, numTriples: this.triples.numTriples, counts });
   }
 
   /**
@@ -2175,10 +2311,6 @@ function rankDirectoryLoader(
   return async() => source ? (await loadRanksFile(source))?.directories : undefined;
 }
 
-function sameTarget(a: IRanksFileTarget, b: IRanksFileTarget): boolean {
-  return a.size === b.size && a.headerLength === b.headerLength && a.headerCrc === b.headerCrc;
-}
-
 /**
  * The ranges that opening reads, of which bitmap data is marked, followed by the CRCs of the bitmaps,
  * which are read when opening if they are loaded in pages.
@@ -2219,6 +2351,34 @@ function loadRanksFile(source: IByteSource): Promise<IRanksFile | undefined> {
     ranksFiles.set(source, loading);
   }
   return loading;
+}
+
+/**
+ * Load a counts file, of which a missing or invalid one is not used.
+ */
+async function loadCountsFile(source: IByteSource): Promise<ICountsFile | undefined> {
+  try {
+    return parseCountsFile(await source.read(0, await source.getSize()));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The ids of the strings of a dictionary section, for which it is read completely.
+ */
+async function readStringIds(section: PfcSection): Promise<Map<string, number>> {
+  const pins = new PinSet();
+  try {
+    await section.ensureBlocks(Array.from({ length: section.numBlocks }, (value, block) => block), pins);
+    const ids = new Map<string, number>();
+    for (let id = 1; id <= section.numStrings; id++) {
+      ids.set(section.extract(id), id);
+    }
+    return ids;
+  } finally {
+    pins.release();
+  }
 }
 
 /**
