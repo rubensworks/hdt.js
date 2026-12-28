@@ -155,8 +155,11 @@ describe('PfcSection with sampled keys of a ranks file', () => {
       for (const key of keys) {
         const bytes = encoder.encode(key);
         const pins = new PinSet();
-        const lookups = (target: PfcSection): Promise<number[]> =>
-          Promise.all([ target.locate(bytes), runSteps(target.lowerBoundSteps(bytes, pins)) ]);
+        const lookups = (target: PfcSection): Promise<number[]> => Promise.all([
+          target.locate(bytes),
+          runSteps(target.lowerBoundSteps(bytes, pins)),
+          runSteps(target.lowerBoundNearStartSteps(bytes, pins)),
+        ]);
         await expect(lookups(section)).resolves.toEqual(await lookups(expectedSections[i]));
         pins.release();
       }

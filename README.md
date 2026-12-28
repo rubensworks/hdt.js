@@ -115,6 +115,23 @@ Bindings also accept `offset` and `limit` options, and can be consumed in batche
 
 The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
 
+With the `encodedTerms` option, bindings contain encoded terms,
+which are identified by their dictionary ids.
+Their internal value will be decoded lazily once they are needed:
+
+```typescript
+const results = await document.matchBindings(bindingsFactory, subject, predicate, object, graph, {
+  encodedTerms: true,
+}).toArray();
+```
+
+Documents that are loaded over HTTP can not decode terms synchronously,
+so their encoded terms must be decoded with `decodeTerms` before their values are read:
+
+```typescript
+await document.decodeTerms(terms);
+```
+
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
