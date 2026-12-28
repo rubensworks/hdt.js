@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798463490130,
+  "lastUpdate": 1798468003832,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -87,6 +87,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/144e0a4f99b7fe2be85705bcd0f1afd2993157a6"
         },
         "date": 1798463489253,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 201314,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 58565,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 204415,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 60817,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 201341,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 58587,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 204267,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 60740,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "786d956c47c175be2fcf6958b130a75e6bb4f477",
+          "message": "Address the review of the counts file docs\n\nApply the suggested wording in HdtDocument, the CLI and the README,\nand drop the measured query times from docs/counts.md.\n\nExplain in docs/counts.md why the file is named after the HDT file\nrather than the index: it counts the triples of the HDT file, its file\nsection identifies the HDT file, and every index of that file gives\nthe same counts.\n\nAdd a README section on counts files of files on other servers, like\nthe one for rank directories. Writing the counts file of WatDiv with\n10.9 million triples over HTTP read 42 of its 116 MB (the triples and\nthe predicate index) in 1.6 s, and gave the same bytes as the local\ncounts file.\n\nReword the --counts-output option of the index command, which read as\nif it only applied to URLs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-28T14:23:18Z",
+          "tree_id": "e6dfc464f0741a90a79416afe74eab98e5e3a842",
+          "url": "https://github.com/rubensworks/hdt.js/commit/786d956c47c175be2fcf6958b130a75e6bb4f477"
+        },
+        "date": 1798468002958,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
