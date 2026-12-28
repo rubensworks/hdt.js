@@ -1,4 +1,5 @@
-import { crc32c } from '../util/Crc';
+import type { IFileTarget, Section } from './SectionFile';
+import { parseSections, parseTarget, serializeSections, serializeTarget } from './SectionFile';
 
 // "HDTRANKS" followed by format version 1
 const MAGIC = [ 0x48, 0x44, 0x54, 0x52, 0x41, 0x4E, 0x4B, 0x53, 0x01 ];
@@ -105,22 +106,10 @@ export interface IOpenRange {
 }
 
 /**
- * What identifies the file of a ranks file, which parts that depend on the whole file are checked against.
- */
-export interface IRanksFileTarget {
-  size: number;
-  /**
-   * Length of the start of the file of which the CRC is kept, such as up to the end of the HDT header.
-   */
-  headerLength: number;
-  headerCrc: number;
-}
-
-/**
  * The contents of a ranks file, which helps reading its HDT or index file remotely.
  */
 export interface IRanksFile {
-  target?: IRanksFileTarget;
+  target?: IFileTarget;
   directories: Map<number, IRankDirectoryEntry>;
   /**
    * The ranges that opening the file reads with default options.
@@ -135,14 +124,9 @@ export interface IRanksFile {
  */
 export function serializeRanksFile(file: Omit<IRanksFile, 'directories'> & { directories: IRankDirectoryEntry[] }):
 Uint8Array<ArrayBuffer> {
-  const sections: [number, Uint8Array][] = [];
+  const sections: Section[] = [];
   if (file.target) {
-    const bytes = new Uint8Array(20);
-    const view = new DataView(bytes.buffer);
-    view.setFloat64(0, file.target.size, true);
-    view.setFloat64(8, file.target.headerLength, true);
-    view.setUint32(16, file.target.headerCrc, true);
-    sections.push([ TAG_FILE, bytes ]);
+    sections.push([ TAG_FILE, serializeTarget(file.target) ]);
   }
   sections.push([ TAG_DIRECTORIES, serializeDirectoryEntries(file.directories) ]);
   if (file.openRanges) {
@@ -176,19 +160,7 @@ Uint8Array<ArrayBuffer> {
     }
     sections.push([ TAG_SAMPLES, bytes ]);
   }
-  const length = MAGIC.length + sections.reduce((sum, [ , bytes ]) => sum + 5 + bytes.length, 0) + 4;
-  const bytes = new Uint8Array(length);
-  const view = new DataView(bytes.buffer);
-  bytes.set(MAGIC, 0);
-  let position = MAGIC.length;
-  for (const [ tag, section ] of sections) {
-    bytes[position] = tag;
-    view.setUint32(position + 1, section.length, true);
-    bytes.set(section, position + 5);
-    position += 5 + section.length;
-  }
-  view.setUint32(position, crc32c(bytes, 0, position), true);
-  return bytes;
+  return serializeSections(MAGIC, sections);
 }
 
 /**
@@ -196,29 +168,10 @@ Uint8Array<ArrayBuffer> {
  */
 export function parseRanksFile(bytes: Uint8Array): IRanksFile {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < MAGIC.length + 4 || MAGIC.some((byte, i) => bytes[i] !== byte)) {
-    throw new Error('Invalid rank directory');
-  }
-  if (view.getUint32(bytes.length - 4, true) !== crc32c(bytes, 0, bytes.length - 4)) {
-    throw new Error('Corrupt rank directory');
-  }
   const file: IRanksFile = { directories: new Map(), samples: []};
-  let position = MAGIC.length;
-  while (position < bytes.length - 4) {
-    const tag = bytes[position];
-    const length = view.getUint32(position + 1, true);
-    const start = position + 5;
-    position = start + length;
-    // Sections end at the CRC, which also rejects files of earlier versions without sections
-    if (position > bytes.length - 4) {
-      throw new Error('Invalid rank directory');
-    }
+  for (const { tag, start } of parseSections(bytes, MAGIC, 'rank directory')) {
     if (tag === TAG_FILE) {
-      file.target = {
-        size: view.getFloat64(start, true),
-        headerLength: view.getFloat64(start + 8, true),
-        headerCrc: view.getUint32(start + 16, true),
-      };
+      file.target = parseTarget(view, start);
     } else if (tag === TAG_DIRECTORIES) {
       file.directories = parseDirectoryEntries(view, start);
     } else if (tag === TAG_OPEN_RANGES) {

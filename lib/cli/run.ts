@@ -5,7 +5,7 @@ import type { ICommand, ICommandContext } from './command';
 import { datasetClear, datasetCompact, datasetCreate, datasetImport, datasetUpdate } from './dataset';
 import { CliError, UsageError } from './errors';
 import { Output } from './Output';
-import { dump, index, info, ranks, search } from './read';
+import { counts, dump, index, info, ranks, search } from './read';
 import { cat, create } from './write';
 
 /**
@@ -16,6 +16,7 @@ export const COMMANDS: ICommand[] = [
   search,
   dump,
   index,
+  counts,
   ranks,
   create,
   cat,

@@ -36,7 +36,7 @@ async function writeIndex(document: HdtDocument, memoryBudget?: number): Promise
     output.set(bytes, position);
     size = Math.max(size, position + bytes.length);
   }, memoryBudget === undefined ? undefined : { memoryBudget }));
-  expect(written).toBe(size);
+  expect(written.byteLength).toBe(size);
   return output.subarray(0, size);
 }
 
@@ -75,7 +75,7 @@ describe('writeIndexSteps', () => {
     const generated = await runSteps(TriplesIndex.generateSteps(triples, cache));
     const expected = await bytesOf(generated.serialize(triples.numTriples));
     const output = Buffer.alloc(1_024);
-    const size = await runSteps(writeIndexSteps(triples, (bytes, position) => {
+    const { byteLength: size } = await runSteps(writeIndexSteps(triples, (bytes, position) => {
       output.set(bytes, position);
     }));
     expect(output.subarray(0, size)).toEqual(expected);

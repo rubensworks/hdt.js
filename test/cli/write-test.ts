@@ -67,7 +67,12 @@ describe('the command line interface', () => {
       await expect(runCli([ 'create', asset('edge.nt'), '-o', output, '--index', '--ranks', '--memory-budget', '1M' ]))
         .resolves.toMatchObject({ code: 0, stderr: '' });
       await expect(runCli([ 'info', output, '--json' ]).then(result => JSON.parse(result.stdout))).resolves
-        .toMatchObject({ index: `${output}.index.v1-1`, ranks: `${output}.ranks`, indexRanks: `${output}.index.v1-1.ranks` });
+        .toMatchObject({
+          index: `${output}.index.v1-1`,
+          ranks: `${output}.ranks`,
+          indexRanks: `${output}.index.v1-1.ranks`,
+          counts: `${output}.counts`,
+        });
     });
 
     it('writes to files that are not regular, such as named pipes, without replacing them', async() => {
