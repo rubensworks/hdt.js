@@ -89,7 +89,8 @@ export function lines(text: string): string[] {
  */
 export async function serve(directory: string): Promise<[ string, () => Promise<void> ]> {
   const server: Server = createServer((request, response) => {
-    readFile(join(directory, decodeURIComponent(request.url!))).then((data) => {
+    // Query strings are ignored, as by static file servers
+    readFile(join(directory, decodeURIComponent(request.url!.replace(/\?.*$/u, '')))).then((data) => {
       const range = /bytes=(\d+)-(\d*)/u.exec(request.headers.range ?? '');
       if (!range) {
         response.writeHead(200, { 'content-length': data.length, 'accept-ranges': 'bytes' });

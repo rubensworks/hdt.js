@@ -11,7 +11,7 @@ import {
   fileExists,
   readFileToBuffer,
 } from '../../lib/io/ByteSourceFile';
-import { ByteSourceHttp } from '../../lib/io/ByteSourceHttp';
+import { appendToUrlPath, ByteSourceHttp } from '../../lib/io/ByteSourceHttp';
 import { createFetch } from '../util';
 
 const DATA = new Uint8Array(Array.from({ length: 100 }, (_, i) => i));
@@ -142,6 +142,22 @@ function createGatedFetch(
   });
   return gated;
 }
+
+describe('appendToUrlPath', () => {
+  it('appends to URLs without query string or fragment', () => {
+    expect(appendToUrlPath('https://example.org/data.hdt', '.ranks')).toBe('https://example.org/data.hdt.ranks');
+    expect(appendToUrlPath('/data.hdt', '.ranks')).toBe('/data.hdt.ranks');
+  });
+
+  it('appends to the path before the query string and fragment', () => {
+    expect(appendToUrlPath('https://example.org/data.hdt?v=1&t=a.b', '.counts'))
+      .toBe('https://example.org/data.hdt.counts?v=1&t=a.b');
+    expect(appendToUrlPath('https://example.org/data.hdt#x', '.counts')).toBe('https://example.org/data.hdt.counts#x');
+    expect(appendToUrlPath('https://example.org/data.hdt?v=1#x?y', '.counts'))
+      .toBe('https://example.org/data.hdt.counts?v=1#x?y');
+    expect(appendToUrlPath('data.hdt?v=1', '.index.v1-1')).toBe('data.hdt.index.v1-1?v=1');
+  });
+});
 
 describe('ByteSourceHttp', () => {
   const url = 'http://example.org/data';

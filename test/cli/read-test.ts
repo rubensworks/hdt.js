@@ -143,6 +143,26 @@ Counts:                      none
       }
     });
 
+    it('shows the statistics of a file over HTTP with a query string', async() => {
+      await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
+      await expect(runCli([ 'ranks', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
+      await expect(runCli([ 'counts', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
+      const [ url, stop ] = await serve(directory);
+      try {
+        const result = await runCli([ 'info', `${url}/edge.hdt?v=1`, '--json' ]);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          file: `${url}/edge.hdt?v=1`,
+          triples: 12,
+          index: `${url}/edge.hdt.index.v1-1?v=1`,
+          ranks: `${url}/edge.hdt.ranks?v=1`,
+          indexRanks: `${url}/edge.hdt.index.v1-1.ranks?v=1`,
+          counts: `${url}/edge.hdt.counts?v=1`,
+        });
+      } finally {
+        await stop();
+      }
+    });
+
     it('shows the statistics of a file over HTTP without other files', async() => {
       await copyAssets('single.hdt');
       const [ url, stop ] = await serve(directory);

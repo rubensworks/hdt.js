@@ -203,3 +203,14 @@ export class ByteSourceHttp implements IByteSource {
     this.prefix = undefined;
   }
 }
+
+/**
+ * The URL of a file next to the file at a URL, which adds a suffix to the path of the URL.
+ * The query string and fragment are kept after it, as they may be needed to access the file, such as a token.
+ * @param url An absolute or relative URL.
+ * @param suffix The suffix, such as `.ranks`.
+ */
+export function appendToUrlPath(url: string, suffix: string): string {
+  const end = url.search(/[?#]/u);
+  return end < 0 ? `${url}${suffix}` : `${url.slice(0, end)}${suffix}${url.slice(end)}`;
+}
