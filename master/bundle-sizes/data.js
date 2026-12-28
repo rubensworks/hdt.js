@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798463118472,
+  "lastUpdate": 1798465053875,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -2367,6 +2367,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 59317,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0efa8b3af29ae5fe7db3fd4faae82ef8b46e4d9c",
+          "message": "Allow encoded terms to be returned from match methods (#20)\n\nThis allows engines such as Comunica to work with encoded terms,\nwhich avoids dictionary decodings, which can sometimes get expensive,\nespecially when HDT files are requested over HTTP.",
+          "timestamp": "2026-12-28T14:36:16+01:00",
+          "tree_id": "9a3f9fc1d26ace7e65a858f61077d80e1f85730b",
+          "url": "https://github.com/rubensworks/hdt.js/commit/0efa8b3af29ae5fe7db3fd4faae82ef8b46e4d9c"
+        },
+        "date": 1798465053639,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 206204,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 59338,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 209024,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 61622,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 206231,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 59359,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 208880,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 61543,
             "unit": "bytes"
           }
         ]
