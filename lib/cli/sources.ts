@@ -81,7 +81,7 @@ export const OPEN_OPTIONS: IOptionsConfig = {
   counts: {
     type: 'string',
     value: 'file',
-    description: 'The counts file, instead of the one next to the HDT file or URL',
+    description: 'The counts file, instead of the one next to the HDT file',
   },
 };
 

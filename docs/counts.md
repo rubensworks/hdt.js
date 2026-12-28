@@ -40,6 +40,9 @@ generating the index of WatDiv takes about 13 seconds with or without it.
 | --- | --- | --- |
 | `data.hdt.counts` | The distinct subjects and objects of each predicate | `serializeCounts()`, `fromFile` when it writes an index, `hdt-js index` and `hdt-js counts` |
 
+It is named after the HDT file, unlike the `.ranks` file of an index,
+since it counts the triples of the HDT file, and its file section identifies the HDT file:
+every index of the same HDT file has the same counts, and documents use it without reading their index.
 `fromFile` and `fromUrl` use this file if it exists next to the HDT file.
 The `counts` option gives another source instead, or `false` to use none.
 `fromFile` writes it next to the HDT file when it writes a generated index there,
@@ -65,13 +68,6 @@ of which the subject and object are not bound, in the default graph, which is wh
 
 - Local documents, and documents over HTTP, have the counts of each predicate from the moment they are opened,
   instead of after seconds of counting for large files, or never over HTTP.
-- Over HTTP, with a round trip of 50 ms and 100 Mbit/s, the 20 queries of Comunica over WatDiv with 108 million triples,
-  each on a newly opened document, take 156 to 160 instead of 172 to 173 seconds,
-  and read 1.48 instead of 1.64 GB in 22,400 instead of 24,400 requests, since their join orders are better.
-  The benefit is largest for S4, which takes 16.8 instead of 27.8 seconds,
-  followed by C2 (13.0 instead of 16.9) and F4 (4.4 instead of 6.0).
-  For smaller datasets, such as WatDiv with 10.9 million triples, BSBM, and LDBC, the total is about the same,
-  with some queries faster and others slower.
 - Opening over HTTP takes as long with a counts file as without one: 293 ms for this WatDiv with a round trip of 50 ms.
 - The file is small: 16 bytes per predicate, plus 59 bytes, which is 1,435 bytes for WatDiv.
 

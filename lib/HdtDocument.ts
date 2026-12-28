@@ -107,10 +107,6 @@ export interface IHdtDocumentOptions {
   storeIndex?: (chunks: AsyncIterable<Uint8Array>) => Promise<void>;
   /**
    * Source of the counts file of the HDT file, as written by `serializeCounts`, or false to never read one.
-   * It holds the distinct subjects and objects of each predicate, which query engines such as Comunica use to plan
-   * queries, and which are otherwise counted from the index when they are first needed.
-   * Only documents with a counts file have these counts if they are not synchronous, such as over HTTP.
-   * Counts files that are invalid or that were made for another file are ignored.
    */
   counts?: IByteSource | false;
   /**
@@ -462,8 +458,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * Count the distinct subjects or objects of a predicate from the counts file,
-   * which is all that `countDistinctTerms` counts for documents that are not synchronous.
+   * Count the distinct subjects or objects of a predicate from the counts file.
    */
   protected countPredicateTerms(
     counts: IPredicateCounts,
@@ -959,13 +954,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
-   * Serialize the counts file of the HDT file, with the distinct subjects and objects of each predicate,
-   * which query engines such as Comunica use to plan queries.
-   * Without it, they are counted from the index when they are first needed, which can take seconds for large files,
-   * and documents that are not synchronous, such as over HTTP, do not have them.
-   * The counts are those of writing the index with `generateIndexFile`, or of a counts file that was read,
-   * or are otherwise counted from the index, which is loaded or generated if needed.
-   * Stored at `<file>.counts`, it is found by `fromFile` and `fromUrl`.
+   * Serialize the counts file of the HDT file.
    */
   public async serializeCounts(): Promise<Uint8Array<ArrayBuffer>> {
     const counts = (this.base ?? this).writtenCounts ?? this.args.counts ??

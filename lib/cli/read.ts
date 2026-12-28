@@ -296,7 +296,7 @@ The counts file of the HDT file is also written, as the counts command does, to 
     countsOutput: {
       type: 'string',
       value: 'file',
-      description: 'The counts file, which is only written for URLs if it is given',
+      description: 'The counts file, by default <file>.counts for local files, and none for URLs',
     },
     memoryBudget: {
       type: 'string',
@@ -324,10 +324,8 @@ export const counts: ICommand = {
   name: 'counts',
   arguments: '<file> [options]',
   summary: 'Write the distinct subjects and objects of each predicate of an HDT file',
-  description: `Write the number of distinct subjects and objects of each predicate of an HDT file or a URL of one,
-which query engines use to plan queries, to <file>.counts next to the HDT file.
-They are counted from its index, which must exist. As the index command also writes them,
-this is only needed for indexes that were written otherwise, such as by hdt-cpp or earlier versions of hdt-js.`,
+  description: `Write the number of distinct subjects and objects of each predicate of an HDT file,
+to <file>.counts next to the HDT file.`,
   options: {
     output: { type: 'string', short: 'o', value: 'file', description: 'The counts file, which is required for URLs' },
     index: OPEN_OPTIONS.index,

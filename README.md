@@ -175,7 +175,7 @@ to plan joins, which are counted from the index when they are first needed.
 For large files, that takes seconds, and documents over HTTP do not count them at all.
 A counts file stores them next to the HDT file, as `<file>.counts`.
 `fromFile` writes it together with a generated index, and `fromFile` and `fromUrl` use it if it exists.
-It can also be written explicitly, which is useful next to an index that was written otherwise, such as by hdt-cpp:
+It can also be written explicitly to a file to avoid later regeneration:
 
 ```typescript
 import { writeFile } from 'node:fs/promises';
@@ -185,6 +185,38 @@ await writeFile('data.hdt.counts', await document.serializeCounts());
 
 Note that this counts file is not part of the standard HDT format, and is only used by this library.
 Its purpose and format are explained in [docs/counts.md](docs/counts.md).
+
+#### Counts files of files on other servers
+
+When HDT files are published on servers that you have no access to,
+and they do not publish counts files, you can generate them yourself locally, so that query engines plan better over HTTP.
+This can for example be done with the [command line](#command-line),
+which reads the triples and the predicate index of the file once, and requires that the file has an index:
+
+```bash
+hdt-js counts https://example.org/data.hdt -o data.hdt.counts
+```
+
+Or in code:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+import { HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt');
+await writeFile('data.hdt.counts', await document.serializeCounts());
+```
+
+Applications then pass this file as the `counts` option,
+from wherever they can read it, in the same ways as [ranks files](#rank-directories-of-files-on-other-servers):
+
+```typescript
+import { ByteSourceFile, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  counts: new ByteSourceFile('data.hdt.counts'),
+});
+```
 
 ### Large files
 
