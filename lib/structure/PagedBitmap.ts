@@ -465,7 +465,7 @@ export async function readBitmap(
   const source = reader.region.source;
   // Over sources with a read cost, bitmaps with a rank directory are read in pages, which makes opening faster.
   // Pages of a bitmap that is used much are read completely at once.
-  // An invalid ranks file only fails opening if the directory is needed to scan the bitmap
+  // A ranks file that can not be read only fails opening if the directory is needed to scan the bitmap
   const directory = source.readCost ? await options.directory?.().catch((): undefined => void 0) : undefined;
   if (header.dataLength <= options.residentSize && !directory?.has(offset)) {
     return Bitmap.read(reader, offset, options.residentCache);

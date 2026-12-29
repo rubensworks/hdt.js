@@ -13,6 +13,7 @@ import { LogArray } from '../structure/LogArray';
 import type { IReadBitmapOptions } from '../structure/PagedBitmap';
 import { PagedBitmap, readBitmap } from '../structure/PagedBitmap';
 import { bitsFor } from '../util/Bits';
+import { HdtFormatError } from '../util/HdtFormatError';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 
@@ -122,10 +123,10 @@ export class TriplesIndex {
   ): Promise<TriplesIndex> {
     const ci = await reader.parse(0, parseControlInformation);
     if (ci.type !== ControlInformationType.index) {
-      throw new Error('Invalid HDT index: control information is not of type index');
+      throw new HdtFormatError('Invalid HDT index: control information is not of type index');
     }
     if (Number(ci.properties.numTriples) !== numTriples) {
-      throw new Error(`Invalid HDT index: has ${ci.properties.numTriples} triples instead of ${numTriples}`);
+      throw new HdtFormatError(`Invalid HDT index: has ${ci.properties.numTriples} triples instead of ${numTriples}`);
     }
     let position = ci.byteLength;
     const objectBitmap = await readBitmap(reader, position, bitmapOptions);
@@ -137,6 +138,10 @@ export class TriplesIndex {
     const predicateArray = await LogArray.read(reader, position, cache, pageSize);
     position += predicateArray.byteLength;
     const predicateCount = await LogArray.read(reader, position, bitmapOptions.residentCache, Number.POSITIVE_INFINITY);
+    // Without this, missing counts would be read as zeros. The CRC after them is not checked.
+    if (position + predicateCount.byteLength - 4 > reader.region.length) {
+      throw new HdtFormatError('Invalid HDT index: the file is truncated');
+    }
     await predicateCount.array.ensure(0, predicateCount.array.length);
     if (reader.region.source.inMemory) {
       await objectArray.array.region.ensure(0, objectArray.array.region.length);

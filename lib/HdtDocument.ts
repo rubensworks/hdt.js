@@ -57,6 +57,7 @@ import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
 import { crc32c } from './util/Crc';
+import { HdtFormatError } from './util/HdtFormatError';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -82,6 +83,9 @@ const CACHE_SIZE = 536_870_912;
 // all bitmaps, which only larger files exceed, for which memory would otherwise not be bounded
 const FILE_RESIDENT_SIZE = 1_073_741_824;
 const ENCODER = new TextEncoder();
+// The names of ranks files in warnings
+const RANKS_FILE = 'The ranks file';
+const INDEX_RANKS_FILE = 'The ranks file of the index';
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
 // How many terms a document decodes rather than waiting for the ranges of term types
@@ -156,6 +160,11 @@ export interface IHdtDocumentOptions {
    * or false to never read one.
    */
   indexRanks?: IByteSource | false;
+  /**
+   * Called with a message when an index, ranks file, or counts file is invalid, or a counts file can not be read,
+   * after which it is not used, as if it did not exist. Without it, an error is thrown instead.
+   */
+  onWarning?: (message: string) => void;
   /**
    * Number of triples produced per batch. Defaults to 4096.
    */
@@ -280,6 +289,7 @@ interface IHdtDocumentArgs {
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
+  warn: UnusedFileReporter;
   /**
    * The distinct subjects and objects of each predicate, from a counts file of this file.
    */
@@ -513,6 +523,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * @param options Options.
    */
   public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.openSource(source, options, unusedFileReporter(options));
+  }
+
+  /**
+   * Open an HDT document from a byte source.
+   * @param source The source.
+   * @param options Options.
+   * @param warn Reports optional files that are not used.
+   */
+  private static async openSource(source: IByteSource, options: IHdtDocumentOptions, warn: UnusedFileReporter):
+  Promise<HdtDocument> {
     const preferredPageSize = source.preferredPageSize ?? 16_384;
     const pageSize = options.pageSize ?? preferredPageSize;
     const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
@@ -527,7 +548,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       LARGE_REGIONS :
       undefined;
     // The counts file is read in parallel with the start of the file
-    const countsLoading = options.counts ? loadCountsFile(options.counts) : undefined;
+    const countsLoading = options.counts ? loadCountsFile(options.counts, warn) : undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
@@ -572,8 +593,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     position += byteLength;
     if (options.ranks && !source.inMemory && !source.readInto) {
       // Sampled keys make remote lookups read fewer blocks, if they were made for this file.
-      // An invalid ranks file only fails opening if its rank directories are needed.
-      const file = await loadRanksFile(options.ranks).catch((): IRanksFile | undefined => void 0);
+      // A ranks file that can not be read only fails opening if its rank directories are needed.
+      const file = await loadRanksFile(options.ranks, warn, RANKS_FILE).catch((): IRanksFile | undefined => void 0);
       const samples = file?.target && sameTarget(file.target, target) ? file.samples : [];
       for (const section of [ dictionary.shared, dictionary.subjects, dictionary.predicates, dictionary.objects ]) {
         samples.some(sample => section.useSamples(sample));
@@ -597,7 +618,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       cache,
       pageSize,
       residentSize,
-      directory: rankDirectoryLoader(options.ranks),
+      directory: rankDirectoryLoader(options.ranks, warn, RANKS_FILE),
     }, cache, regionPageSize);
 
     // Load everything upfront if the source is in memory anyway
@@ -624,6 +645,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       storeIndex: options.storeIndex,
+      warn,
       counts,
       predicateIds: counts && predicateIds,
       storeCounts: options.storeCounts,
@@ -720,7 +742,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const writeCounts = writeIndex && !options.storeIndex && (options.writeCounts ?? true);
     let document: HdtDocument;
     try {
-      document = await HdtDocument.fromSource(source, {
+      document = await HdtDocument.openSource(source, {
         ...options,
         residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
         index,
@@ -731,7 +753,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
           chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
           undefined),
         storeCounts: options.storeCounts ?? (writeCounts ? bytes => writeAtomically(countsPath, [ bytes ]) : undefined),
-      });
+      }, unusedFileReporter(options, path));
     } catch (error: unknown) {
       await Promise.all(opened.map(opening => opening.close()));
       throw error;
@@ -796,11 +818,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
     // after which the ranges that opening reads are fetched in parallel
     const http = new ByteSourceHttp(url, options);
     const residentSize = options.residentSize ?? 67_108_864;
-    const openRanges = async(ranksSource: IByteSource | false): Promise<number[] | undefined> => {
+    const warn = unusedFileReporter(options, url);
+    const openRanges = async(ranksSource: IByteSource | false, name: string): Promise<number[] | undefined> => {
       if (!ranksSource) {
         return;
       }
-      const file = await loadRanksFile(ranksSource);
+      const file = await loadRanksFile(ranksSource, warn, name);
       // Data of bitmaps that are loaded in pages is not read when opening,
       // which are those with a rank directory if reads have a cost
       return file?.openRanges?.filter(({ bitmap }) => bitmap === undefined ||
@@ -808,13 +831,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
           Math.ceil((file.directories.get(bitmap)?.bits ?? 0) / 8) <= residentSize))
         .flatMap(({ start, end }) => [ start, end ]);
     };
-    const source = new PrefetchingByteSource(http, openRanges(ranks), PREFIX_LENGTH);
+    const source = new PrefetchingByteSource(http, openRanges(ranks, RANKS_FILE), PREFIX_LENGTH);
     const index = options.index ?? new OptionalByteSource(new PrefetchingByteSource(
       new ByteSourceHttp(appendToUrlPath(url, '.index.v1-1'), options),
-      openRanges(indexRanks),
+      openRanges(indexRanks, INDEX_RANKS_FILE),
       PREFIX_LENGTH,
     ));
-    const document = await HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks, counts });
+    const document = await HdtDocument.openSource(source, { ...options, index, ranks, indexRanks, counts }, warn);
     source.release();
     return document;
   }
@@ -926,7 +949,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       cache: this.cache,
       pageSize: this.pageSize,
       residentSize: this.indexSource!.inMemory ? Number.POSITIVE_INFINITY : this.residentSize,
-      directory: rankDirectoryLoader(this.indexRanks),
+      directory: rankDirectoryLoader(this.indexRanks, this.args.warn, INDEX_RANKS_FILE),
     };
   }
 
@@ -1033,6 +1056,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
         this.indexSource.release?.();
         return index;
       } catch (error: unknown) {
+        if (error instanceof HdtFormatError) {
+          this.indexSource.release?.();
+          this.args.warn('The index', error);
+          return;
+        }
         if (!(error instanceof OptionalSourceMissingError)) {
           throw error;
         }
@@ -2755,11 +2783,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
 /**
  * A function that loads a rank directory once it is first needed.
  * @param source The source of the directory, which may not exist.
+ * @param warn Reports that the ranks file is invalid.
+ * @param name The name of the ranks file in warnings.
  */
 function rankDirectoryLoader(
   source: IByteSource | false | undefined,
+  warn: UnusedFileReporter,
+  name: string,
 ): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
-  return async() => source ? (await loadRanksFile(source))?.directories : undefined;
+  return async() => source ? (await loadRanksFile(source, warn, name))?.directories : undefined;
 }
 
 /**
@@ -2784,19 +2816,29 @@ function recordedOpenRanges(ranges: number[], bitmaps: IBitmap[]): IOpenRange[] 
 const ranksFiles = new WeakMap<IByteSource, Promise<IRanksFile | undefined>>();
 
 /**
- * Load a ranks file once, which may not exist.
+ * Load a ranks file once, which may not exist, and of which an invalid one is not used.
+ * @param source The source of the ranks file.
+ * @param warn Reports that the ranks file is invalid.
+ * @param name The name of the ranks file in warnings.
  */
-function loadRanksFile(source: IByteSource): Promise<IRanksFile | undefined> {
+function loadRanksFile(source: IByteSource, warn: UnusedFileReporter, name: string):
+Promise<IRanksFile | undefined> {
   let loading = ranksFiles.get(source);
   if (!loading) {
     loading = (async() => {
+      let bytes: Uint8Array;
       try {
-        return parseRanksFile(await source.read(0, await source.getSize()));
+        bytes = await source.read(0, await source.getSize());
       } catch (error: unknown) {
         if (error instanceof OptionalSourceMissingError) {
           return;
         }
         throw error;
+      }
+      try {
+        return parseRanksFile(bytes);
+      } catch (error: unknown) {
+        warn(name, error);
       }
     })();
     ranksFiles.set(source, loading);
@@ -2805,14 +2847,52 @@ function loadRanksFile(source: IByteSource): Promise<IRanksFile | undefined> {
 }
 
 /**
- * Load a counts file, of which a missing or invalid one is not used.
+ * Load a counts file, of which a missing, unreadable, or invalid one is not used.
+ * @param source The source of the counts file.
+ * @param warn Reports that the counts file can not be read or is invalid.
  */
-async function loadCountsFile(source: IByteSource): Promise<ICountsFile | undefined> {
+async function loadCountsFile(source: IByteSource, warn: UnusedFileReporter):
+Promise<ICountsFile | undefined> {
+  let bytes: Uint8Array;
   try {
-    return parseCountsFile(await source.read(0, await source.getSize()));
-  } catch {
-    return undefined;
+    bytes = await source.read(0, await source.getSize());
+  } catch (error: unknown) {
+    if (!(error instanceof OptionalSourceMissingError)) {
+      warn('The counts file', error, true);
+    }
+    return;
   }
+  try {
+    return parseCountsFile(bytes);
+  } catch (error: unknown) {
+    warn('The counts file', error);
+  }
+}
+
+/**
+ * Reports that an optional file is not used.
+ * @param file The name of the file, such as `The index`.
+ * @param error The error of reading or parsing the file.
+ * @param unreadable If the file could not be read, rather than being invalid.
+ */
+type UnusedFileReporter = (file: string, error: unknown, unreadable?: boolean) => void;
+
+/**
+ * The function that reports optional files that are not used to `onWarning`, or throws without it.
+ * @param options The options of opening a document.
+ * @param location The location of the HDT file, which is prefixed to messages.
+ */
+function unusedFileReporter(options: IHdtDocumentOptions, location?: string): UnusedFileReporter {
+  const prefix = location === undefined ? '' : `${location}: `;
+  return (file, error, unreadable = false) => {
+    const problem = `${prefix}${file} ${unreadable ? 'can not be read' : 'is invalid'}`;
+    const reason = (<Error>error).message;
+    if (!options.onWarning) {
+      const message = `${problem} (${reason}); pass onWarning to continue without it`;
+      throw unreadable ? new Error(message, { cause: error }) : new HdtFormatError(message, { cause: error });
+    }
+    options.onWarning(`${problem}, so it is not used (${reason})`);
+  };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
@@ -7,6 +7,7 @@ import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import { HdtDocument, OptionalByteSource, OptionalSourceMissingError } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
 import type { IByteSource } from '../lib/io/IByteSource';
+import { HdtFormatError } from '../lib/util/HdtFormatError';
 import { ASSETS, createControlInformation, createFetch, readAsset } from './util';
 
 const DF = new DataFactory();
@@ -139,15 +140,181 @@ describe('HdtDocument', () => {
       expect(fetch.requests.some(request => request.url.endsWith('.index.v1-1'))).toBe(false);
     });
 
-    it('throws on invalid explicit indexes', async() => {
-      // Synchronous documents load their index when opened
-      await expect(HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+    it('does not use invalid indexes, and warns about them', async() => {
+      const onWarning = jest.fn();
+      const warning = 'The index is invalid, so it is not used (Invalid HDT index: has 1 triples instead of 12)';
+      // Synchronous documents load their index when opened, and generate one when needed instead
+      const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
         index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
-      })).rejects.toThrow('Invalid HDT index: has 1 triples instead of 12');
-      const document = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), {
+        onWarning,
+      });
+      expect(onWarning).toHaveBeenCalledWith(warning);
+      await expect(collect(document.match(null, null, DF.namedNode(`${EX}s1`))))
+        .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+      const blob = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), {
+        index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
+        generateIndex: false,
+        onWarning,
+      });
+      await expect(blob.getIndex()).resolves.toBeUndefined();
+      expect(onWarning.mock.calls).toEqual([[ warning ], [ warning ]]);
+    });
+
+    it('does not use truncated or corrupt indexes', async() => {
+      const index = readAsset('edge.hdt.index.v1-1');
+      for (const [ bytes, reason ] of <[Uint8Array, RegExp][]> [
+        [ index.subarray(0, -6), /\(Invalid HDT index: the file is truncated\)$/u ],
+        [ index.subarray(0, 40), /\(.+\)$/u ],
+        [ new Uint8Array(0), /\(Unexpected end of data\)$/u ],
+        [ new Uint8Array(10), /\(Invalid HDT control information: missing \$HDT cookie\)$/u ],
+      ]) {
+        const onWarning = jest.fn();
+        const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+          index: new ByteSourceBuffer(bytes),
+          onWarning,
+        });
+        expect(onWarning).toHaveBeenCalledTimes(1);
+        const [ warning ] = <[string]> onWarning.mock.calls[0];
+        expect(warning.startsWith('The index is invalid, so it is not used (')).toBe(true);
+        expect(warning).toMatch(reason);
+        await expect(collect(document.match(null, null, DF.namedNode(`${EX}s1`))))
+          .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+      }
+      // The CRC at the end is not checked
+      const onWarning = jest.fn();
+      const document = await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        index: new ByteSourceBuffer(index.subarray(0, -4)),
+        onWarning,
+      });
+      expect(onWarning).not.toHaveBeenCalled();
+      await expect(document.getIndex()).resolves.toBeDefined();
+    });
+
+    it('throws errors of reading indexes', async() => {
+      const index: IByteSource = {
+        getSize: async() => 100,
+        read: async() => {
+          throw new Error('Read failure');
+        },
+        close: async() => {},
+        inMemory: false,
+      };
+      const document = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), { index });
+      await expect(document.getIndex()).rejects.toThrow('Read failure');
+    });
+
+    it('warns about counts files that are invalid or can not be read', async() => {
+      const onWarning = jest.fn();
+      const counts: IByteSource = {
+        getSize: async() => 100,
+        read: async() => {
+          throw new Error('Read failure');
+        },
+        close: async() => {},
+        inMemory: false,
+      };
+      await HdtDocument.fromBuffer(readAsset('edge.hdt'), { counts, onWarning });
+      await HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        counts: new ByteSourceBuffer(new Uint8Array(4)),
+        onWarning,
+      });
+      expect(onWarning.mock.calls).toEqual([
+        [ 'The counts file can not be read, so it is not used (Read failure)' ],
+        [ 'The counts file is invalid, so it is not used (Invalid counts file)' ],
+      ]);
+    });
+
+    it('throws instead of warning without onWarning', async() => {
+      const reasonOf = async(opening: Promise<unknown>): Promise<[ Error, unknown ]> => {
+        const error = <Error> await opening.then(() => undefined, (caught: unknown) => caught);
+        return [ error, (<Error>error.cause).message ];
+      };
+      // Synchronous documents load their index when opened
+      const [ index, indexReason ] = await reasonOf(HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
+      }));
+      expect(index).toBeInstanceOf(HdtFormatError);
+      expect(index.message).toBe('The index is invalid (Invalid HDT index: has 1 triples instead of 12); ' +
+        'pass onWarning to continue without it');
+      expect(indexReason).toBe('Invalid HDT index: has 1 triples instead of 12');
+      const blob = await HdtDocument.fromBlob(new Blob([ readAsset('edge.hdt') ]), {
         index: new ByteSourceBuffer(readAsset('single.hdt.index.v1-1')),
       });
-      await expect(document.getIndex()).rejects.toThrow('Invalid HDT index: has 1 triples instead of 12');
+      await expect(blob.getIndex()).rejects.toThrow(index.message);
+
+      const [ invalid ] = await reasonOf(HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        counts: new ByteSourceBuffer(new Uint8Array(4)),
+      }));
+      expect(invalid).toBeInstanceOf(HdtFormatError);
+      expect(invalid.message)
+        .toBe('The counts file is invalid (Invalid counts file); pass onWarning to continue without it');
+
+      const [ unreadable, unreadableReason ] = await reasonOf(HdtDocument.fromBuffer(readAsset('edge.hdt'), {
+        counts: {
+          getSize: async() => 100,
+          read: async() => {
+            throw new Error('Read failure');
+          },
+          close: async() => {},
+          inMemory: false,
+        },
+      }));
+      expect(unreadable).not.toBeInstanceOf(HdtFormatError);
+      expect(unreadable.message)
+        .toBe('The counts file can not be read (Read failure); pass onWarning to continue without it');
+      expect(unreadableReason).toBe('Read failure');
+    });
+
+    it('throws errors with the location of the HDT file without onWarning', async() => {
+      const directory = mkdtempSync(join(tmpdir(), 'hdt-'));
+      const path = join(directory, 'edge.hdt');
+      copyFileSync(join(ASSETS, 'edge.hdt'), path);
+      writeFileSync(`${path}.counts`, 'corrupt');
+      await expect(HdtDocument.fromFile(path)).rejects
+        .toThrow(`${path}: The counts file is invalid (Invalid counts file); pass onWarning to continue without it`);
+      rmSync(directory, { recursive: true });
+
+      const url = 'http://example.org/edge.hdt';
+      const fetch = createFetch({ [url]: readAsset('edge.hdt'), [`${url}.counts`]: new Uint8Array(8) });
+      await expect(HdtDocument.fromUrl(url, { fetch })).rejects
+        .toThrow(`${url}: The counts file is invalid (Invalid counts file); pass onWarning to continue without it`);
+    });
+
+    it('prefixes warnings with the location of the HDT file', async() => {
+      const directory = mkdtempSync(join(tmpdir(), 'hdt-'));
+      const path = join(directory, 'edge.hdt');
+      copyFileSync(join(ASSETS, 'edge.hdt'), path);
+      writeFileSync(`${path}.index.v1-1`, readAsset('single.hdt.index.v1-1'));
+      writeFileSync(`${path}.counts`, 'corrupt');
+      const onWarning = jest.fn();
+      const document = await HdtDocument.fromFile(path, { onWarning });
+      await expect(collect(document.match(null, null, DF.namedNode(`${EX}s1`))))
+        .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+      await document.close();
+      expect(onWarning.mock.calls).toEqual([
+        [ `${path}: The counts file is invalid, so it is not used (Invalid counts file)` ],
+        [ `${path}: The index is invalid, so it is not used (Invalid HDT index: has 1 triples instead of 12)` ],
+      ]);
+      // The invalid index is not overwritten
+      expect(readFileSync(`${path}.index.v1-1`)).toEqual(Buffer.from(readAsset('single.hdt.index.v1-1')));
+      rmSync(directory, { recursive: true });
+
+      const url = 'http://example.org/edge.hdt';
+      const fetch = createFetch({
+        [url]: readAsset('edge.hdt'),
+        [`${url}.index.v1-1`]: readAsset('single.hdt.index.v1-1'),
+        [`${url}.ranks`]: new Uint8Array(8),
+        [`${url}.counts`]: new Uint8Array(8),
+      });
+      const remote = await HdtDocument.fromUrl(url, { fetch, onWarning });
+      await expect(collect(remote.match(null, null, DF.namedNode(`${EX}s1`))))
+        .resolves.toEqual([ `b1 ${EX}p1 NamedNode:${EX}s1` ]);
+      expect(onWarning.mock.calls.slice(2).map(([ message ]) => (<string> message).replace(/ \(.*\)$/u, '')).sort())
+        .toEqual([
+          `${url}: The counts file is invalid, so it is not used`,
+          `${url}: The index is invalid, so it is not used`,
+          `${url}: The ranks file is invalid, so it is not used`,
+        ]);
     });
   });
 

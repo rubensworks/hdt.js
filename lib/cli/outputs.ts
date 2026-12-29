@@ -135,6 +135,10 @@ export interface IWriteRanksOptions {
    * The index file, instead of the one next to the HDT file.
    */
   index?: string;
+  /**
+   * Called with a message when an index, ranks file, or counts file is invalid, instead of failing.
+   */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -152,7 +156,7 @@ export async function writeRanks(location: string, options: IWriteRanksOptions =
   }
   const indexOutput = options.indexOutput ?? `${index ?? `${base}.index.v1-1`}.ranks`;
   const output = options.output ?? `${base}.ranks`;
-  const document = await openDocument(location, { index, noIndexGeneration: true });
+  const document = await openDocument(location, { index, noIndexGeneration: true, onWarning: options.onWarning });
   try {
     await writeFileOutput(output, [ await document.serializeRanks() ]);
     if (!await document.getIndex()) {
