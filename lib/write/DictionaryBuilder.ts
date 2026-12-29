@@ -10,6 +10,13 @@ const SHARDS = 16;
 const BYTES_PER_STRING = 128;
 
 /**
+ * Copy a string, so that it does not keep the string it may be a slice of in memory, such as a chunk of a file.
+ */
+export function copyString(value: string): string {
+  return ` ${value}`.slice(1);
+}
+
+/**
  * The dictionary sections of collected terms, and the mapping of temporary ids to final ids.
  */
 export interface IDictionarySections {
@@ -56,7 +63,7 @@ export class DictionaryBuilder {
   public subject(value: string): number {
     if (value !== this.lastSubject) {
       this.lastSubjectId = this.node(value, SUBJECT);
-      this.lastSubject = value;
+      this.lastSubject = this.nodes[this.lastSubjectId];
     }
     return this.lastSubjectId;
   }
@@ -76,12 +83,13 @@ export class DictionaryBuilder {
       let id = this.predicateIds.get(value);
       if (id === undefined) {
         id = this.predicates.length;
-        this.predicateIds.set(value, id);
-        this.predicates.push(value);
+        const copy = copyString(value);
+        this.predicateIds.set(copy, id);
+        this.predicates.push(copy);
         this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
       }
       this.lastPredicateId = id;
-      this.lastPredicate = value;
+      this.lastPredicate = this.predicates[id];
     }
     return this.lastPredicateId;
   }
@@ -91,8 +99,9 @@ export class DictionaryBuilder {
     let id = shard.get(value);
     if (id === undefined) {
       id = this.nodes.length;
-      shard.set(value, id);
-      this.nodes.push(value);
+      const copy = copyString(value);
+      shard.set(copy, id);
+      this.nodes.push(copy);
       this.estimatedBytes += (value.length * 2) + BYTES_PER_STRING;
       if (id === this.roles.length) {
         const roles = new Uint8Array(id * 2);
