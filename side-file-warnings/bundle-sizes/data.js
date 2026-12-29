@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798530585073,
+  "lastUpdate": 1798550115514,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -87,6 +87,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/c3a579cf2e61249d7800d673d227ce31b6eb4c0f"
         },
         "date": 1798530584761,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 212633,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61344,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 215437,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63572,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 212660,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61366,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 215291,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63520,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "8a82cb0a0b32038af4527d7cd518bef9b86340f9",
+          "message": "Shorten the docs of onWarning, as suggested in review\n\nRemoves the README paragraph on invalid side files and a leftover code\ncomment, shortens the onWarning row of the options table, and says\n\"invalid\" instead of \"not used\" in the CLI option docs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-29T13:12:50Z",
+          "tree_id": "4fd0a6adae36422b797466ffadfdfdc4bb751f6a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/8a82cb0a0b32038af4527d7cd518bef9b86340f9"
+        },
+        "date": 1798550115232,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
