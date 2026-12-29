@@ -649,6 +649,7 @@ hdt-js dataset compact my-dataset
 `hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options, as does a command without arguments.
 
 N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
+Standard input is decompressed if it is compressed with gzip, such as with `cat data.nt.gz | hdt-js create - -o data.hdt`.
 Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
 which is not a dependency of this package, and is found if it is installed next to hdt-js or in the current directory,
 such as with `npm install -g rdf-parse`.
@@ -659,6 +660,7 @@ rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 ```
 
 `hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, and can be overridden using `--threads`.
+This includes compressed files and standard input, which the main thread reads, decompresses, and splits into pieces for the other threads.
 Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
 For example, 4 threads write WatDiv with 10.9 million triples about 2.4 times as fast as one,
 with 1.8 times as much memory.
