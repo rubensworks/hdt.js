@@ -41,7 +41,7 @@ export interface IOpenOptions {
    */
   noIndex?: boolean;
   /**
-   * Called with a message when an index, ranks file, or counts file is not used, instead of failing.
+   * Called with a message when an index, ranks file, or counts file is invalid, instead of failing.
    */
   onWarning?: (message: string) => void;
 }

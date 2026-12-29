@@ -168,15 +168,6 @@ This is the same index that [hdt-cpp](https://github.com/rdfhdt/hdt-cpp) creates
 Otherwise, the index is generated in memory on the first query that needs it, which requires reading all triples.
 With `eagerIndex: true`, the index is instead loaded or generated when opening the document.
 
-An index, ranks file, or counts file that is invalid, such as a truncated one,
-or an index with another number of triples than the HDT file, fails opening or the first query that needs it.
-With the `onWarning` option, it is instead not used, as if it did not exist, and `onWarning` is called with a message.
-Since `fromFile` does not overwrite an index that exists, each document that needs the index then generates it,
-until the invalid file is deleted or written again.
-Errors of reading an index or ranks file, such as failed HTTP requests, are always thrown,
-while a counts file that can not be read is handled as an invalid one.
-The command line interface prints these messages as warnings, except for the commands that write files.
-
 Generating an index in memory needs about the size of the index and more, see [Limitations](#limitations-of-this-library).
 If that would take more than `indexMemoryLimit` (default half of the memory available to the process),
 `fromFile` instead generates the index on disk when opening, writes it to `<file>.index.v1-1`,
@@ -431,7 +422,7 @@ All methods to open HDT files accept the following options:
 | `residentSize` | 1 GiB for `fromFile`, 64 MiB otherwise, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
 | `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
 | `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
-| `onWarning` | none | A function that is called with a message when an index, ranks file, or counts file is invalid, which is then not used. Without it, an error is thrown instead. `fromFile` and `fromUrl` prefix the message, or that of the error, with the location of the HDT file. |
+| `onWarning` | none | A function that is called when an index, ranks file, or counts file is invalid. Without it, an error is thrown instead. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |
 | `orderedBindings` | `true` for buffers and files with `syncReads`, `false` otherwise | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. Merge joins over documents that load data asynchronously, such as over HTTP, wait for data each time they skip ahead, which is usually slower. |
 
