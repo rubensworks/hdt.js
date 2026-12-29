@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798523028126,
+  "lastUpdate": 1798530585073,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -63,6 +63,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 63444,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "c3a579cf2e61249d7800d673d227ce31b6eb4c0f",
+          "message": "Throw for invalid side files unless onWarning is passed\n\nPrinting with console.warn by default writes to the console of every\napplication that uses hdt.js, which it can not turn off without passing\nonWarning. So without onWarning, an invalid index, ranks file or counts\nfile, or a counts file that can not be read, now throws, with a message\nthat says to pass onWarning to continue without it, and the error of\nparsing or reading as its cause. Invalid files throw HdtFormatError.\nfromFile and fromUrl prefix the message with the location of the HDT\nfile.\n\nCompared to master, this only changes counts files for callers that do\nnot pass onWarning: an invalid index already failed opening, and an\ninvalid ranks file already failed the first query that needs it, while\nan invalid or unreadable counts file was skipped silently.\n\nThe command line interface passes onWarning, and prints the messages as\nwarnings to standard error. create and cat open their HDT inputs\nwithout the index and counts file, as they only read triples, so these\nfiles no longer matter for them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-29T07:46:53Z",
+          "tree_id": "01aedd1ca0256698c15ce7c231cf66f99a3097bf",
+          "url": "https://github.com/rubensworks/hdt.js/commit/c3a579cf2e61249d7800d673d227ce31b6eb4c0f"
+        },
+        "date": 1798530584761,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 212633,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61344,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 215437,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63572,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 212660,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61366,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 215291,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63520,
             "unit": "bytes"
           }
         ]
