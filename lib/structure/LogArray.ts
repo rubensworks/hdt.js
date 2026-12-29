@@ -5,6 +5,7 @@ import type { WindowReader } from '../io/WindowReader';
 import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import { HdtFormatError } from '../util/HdtFormatError';
 import type { Steps } from '../util/Steps';
 import { loadedSynchronously, runSteps } from '../util/Steps';
 import { decodeVByte, encodeVByte } from '../util/VByte';
@@ -38,18 +39,18 @@ export function parseLogArrayHeader(data: Uint8Array): ILogArrayHeader {
     throw new EndOfWindowError();
   }
   if (data[0] !== 1) {
-    throw new Error(`Unsupported HDT sequence type ${data[0]}`);
+    throw new HdtFormatError(`Unsupported HDT sequence type ${data[0]}`);
   }
   const bits = data[1];
   if (bits > 53) {
-    throw new Error(`Unsupported HDT sequence with ${bits} bits per entry`);
+    throw new HdtFormatError(`Unsupported HDT sequence with ${bits} bits per entry`);
   }
   const { value: length, position } = decodeVByte(data, 2, { value: 0, position: 0 });
   if (data.length <= position) {
     throw new EndOfWindowError();
   }
   if (crc8(data, 0, position) !== data[position]) {
-    throw new Error('Invalid HDT sequence: header CRC mismatch');
+    throw new HdtFormatError('Invalid HDT sequence: header CRC mismatch');
   }
   return { bits, length, headerLength: position + 1, dataLength: Math.ceil((bits * length) / 8) };
 }

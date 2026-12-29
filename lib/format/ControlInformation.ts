@@ -1,5 +1,6 @@
 import { crc16 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import { HdtFormatError } from '../util/HdtFormatError';
 
 /**
  * Types of HDT control information.
@@ -44,7 +45,7 @@ export function parseControlInformation(data: Uint8Array): IControlInformation {
     throw new EndOfWindowError();
   }
   if (data[0] !== 0x24 || data[1] !== 0x48 || data[2] !== 0x44 || data[3] !== 0x54) {
-    throw new Error('Invalid HDT control information: missing $HDT cookie');
+    throw new HdtFormatError('Invalid HDT control information: missing $HDT cookie');
   }
   const type: ControlInformationType = data[4];
   const formatEnd = readNullTerminated(data, 5);
@@ -62,7 +63,7 @@ export function parseControlInformation(data: Uint8Array): IControlInformation {
     throw new EndOfWindowError();
   }
   if (crc16(data, 0, crcPosition) !== (data[crcPosition] | (data[crcPosition + 1] << 8))) {
-    throw new Error('Invalid HDT control information: CRC mismatch');
+    throw new HdtFormatError('Invalid HDT control information: CRC mismatch');
   }
   return { type, format, properties, byteLength: crcPosition + 2 };
 }
