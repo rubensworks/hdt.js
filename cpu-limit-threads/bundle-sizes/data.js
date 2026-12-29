@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798531440326,
+  "lastUpdate": 1798550518993,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -23,6 +23,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/2d8c263a857e678561412b239f996a68f146e768"
         },
         "date": 1798531439946,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 211555,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 60967,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 214393,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63216,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 211582,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 60987,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 214248,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63137,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "6a339d2fb11430d6ce3e7e185f6303bb313c076a",
+          "message": "Merge master with parallel compressed input into cpu-limit-threads\n\nKeeps both changes in the --threads help and the README paragraph on\nthreads: the CPU limit of a container as default, and parallel reading\nof compressed files and standard input.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-29T13:19:05Z",
+          "tree_id": "850775c2f98ddc8527ab6e90344dd2d9c486ffc1",
+          "url": "https://github.com/rubensworks/hdt.js/commit/6a339d2fb11430d6ce3e7e185f6303bb313c076a"
+        },
+        "date": 1798550518713,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
