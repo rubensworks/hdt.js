@@ -1,9 +1,12 @@
 import { lstat, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
+import * as cpuLimit from '../../lib/cli/cpuLimit';
 import { batchQuads, formatToContentType, readInputs, readInputStrings } from '../../lib/cli/inputs';
+import * as parallel from '../../lib/cli/parallel';
 import * as rdfParse from '../../lib/cli/rdfParse';
 import { loadRdfParser } from '../../lib/cli/rdfParse';
 import { asset, lines, makePipe, readPipe, runCli, serve, temporaryDirectory } from './util';
@@ -179,6 +182,22 @@ describe('the command line interface', () => {
         .resolves.toMatchObject({ code: 1, stderr: `hdt-js: ${join(directory, 'bad.nt')}, line 1: Expected the object\n` });
       await expect(readdir(directory).then(names => names.sort())).resolves
         .toEqual([ 'bad.nt', 'out.hdt', 'single.hdt' ]);
+    });
+
+    it('uses at most as many threads as the CPU limit of a container by default', async() => {
+      const serialize = jest.spyOn(parallel, 'serializeInputs');
+      const limit = jest.spyOn(cpuLimit, 'cgroupCpuLimit').mockReturnValue(1);
+      const output = join(directory, 'out.hdt');
+      const args = [ 'create', asset('edge.nt'), '-o', output ];
+      await expect(runCli(args)).resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(serialize).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        threads: 1,
+      }));
+      limit.mockReturnValue(undefined);
+      await expect(runCli(args)).resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(serialize).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        threads: Math.min(availableParallelism(), 8),
+      }));
     });
 
     it('rejects invalid arguments', async() => {

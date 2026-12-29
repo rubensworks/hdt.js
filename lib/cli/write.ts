@@ -5,6 +5,7 @@ import type { IOptionsConfig, IOptionValues } from './args';
 import { parseCount, parseSize } from './args';
 import type { ICommand, ICommandContext } from './command';
 import { expectArguments, requireOption } from './command';
+import { cgroupCpuLimit } from './cpuLimit';
 import { UsageError } from './errors';
 import type { IInputOptions } from './inputs';
 import { readInputs } from './inputs';
@@ -76,10 +77,12 @@ export function inputOptions(command: ICommand, context: ICommandContext, values
 const MAX_THREADS = 8;
 
 /**
- * The default number of threads of create, which is the number of CPU cores, at most `MAX_THREADS`.
+ * The default number of threads of create, which is the number of CPU cores,
+ * or the CPU limit of a container if that is lower, at most `MAX_THREADS`.
  */
 function defaultThreads(): number {
-  return Math.min(availableParallelism(), MAX_THREADS);
+  // Node.js does not count CPU limits, under which more threads are slower and take more memory
+  return Math.min(availableParallelism(), cgroupCpuLimit() ?? MAX_THREADS, MAX_THREADS);
 }
 
 /**
@@ -134,7 +137,8 @@ Graphs are ignored, and blank nodes with the same label in different inputs are 
       value: 'n',
       description: 'The number of threads that read inputs ' +
         '(only for N-Triples/Quads, also compressed or on standard input). ' +
-        `Defaults to the number of CPU cores, at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
+        'Defaults to the number of CPU cores, or the CPU limit of a container if lower, ' +
+        `at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
     },
   },
   async run(context, values, positionals) {
