@@ -18,10 +18,98 @@ export interface IBitmapTriplesParts {
 // Estimated number of bytes per triple, while collecting and converting
 const BYTES_PER_TRIPLE = 72;
 
+// Below this length, insertion sort is faster than a native sort, and most subjects have fewer triples
+const INSERTION_SORT_LENGTH = 16;
+
+/**
+ * Sort numbers in a range of an array.
+ */
+function sortRange(values: Float64Array, start: number, end: number): void {
+  if (end - start > INSERTION_SORT_LENGTH) {
+    values.subarray(start, end).sort();
+    return;
+  }
+  for (let i = start + 1; i < end; i++) {
+    const value = values[i];
+    let j = i - 1;
+    while (j >= start && values[j] > value) {
+      values[j + 1] = values[j];
+      j--;
+    }
+    values[j + 1] = value;
+  }
+}
+
+/**
+ * Writes triples in SPO order as bitmap triples, skipping duplicates.
+ */
+class BitmapTriplesWriter {
+  // Lists of predicates per subject (Y) and of objects per subject and predicate (Z), ending at one-bits
+  private readonly ys: Uint32Array;
+  private readonly zs: Uint32Array;
+  private readonly yEnds: Float64Array;
+  private readonly zEnds: Float64Array;
+  private numY = 0;
+  private numZ = 0;
+  private numYEnds = 0;
+  private numZEnds = 0;
+  private lastS = 0;
+  private lastP = 0;
+  private lastO = 0;
+
+  public constructor(length: number, private readonly numPredicates: number) {
+    this.ys = new Uint32Array(length);
+    this.zs = new Uint32Array(length);
+    this.yEnds = new Float64Array(Math.max(1, length));
+    this.zEnds = new Float64Array(Math.max(1, length));
+  }
+
+  public add(s: number, p: number, o: number): void {
+    if (s === this.lastS && p === this.lastP && o === this.lastO) {
+      // Duplicate
+      return;
+    }
+    if (s !== this.lastS || p !== this.lastP) {
+      if (s !== this.lastS && this.numY > 0) {
+        this.yEnds[this.numYEnds++] = this.numY - 1;
+      }
+      if (this.numZ > 0) {
+        this.zEnds[this.numZEnds++] = this.numZ - 1;
+      }
+      this.ys[this.numY++] = p;
+    }
+    this.zs[this.numZ++] = o;
+    this.lastS = s;
+    this.lastP = p;
+    this.lastO = o;
+  }
+
+  public build(): IBitmapTriplesParts {
+    const { numY, numZ } = this;
+    // Like hdt-cpp, the bitmaps end with a one-bit, even without triples
+    this.yEnds[this.numYEnds++] = Math.max(0, numY - 1);
+    this.zEnds[this.numZEnds++] = Math.max(0, numZ - 1);
+    const cache = new PageCache(Number.POSITIVE_INFINITY);
+    return {
+      numTriples: numZ,
+      bitmapY: Bitmap.fromOnes(Math.max(1, numY), this.yEnds.subarray(0, this.numYEnds)),
+      bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), this.zEnds.subarray(0, this.numZEnds)),
+      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+      arrayY: LogArray.fromValues(this.ys.subarray(0, numY), bitsFor(this.numPredicates), cache),
+      arrayZ: LogArray.fromValues(this.zs.subarray(0, numZ), bitsFor(numZ), cache),
+    };
+  }
+}
+
 /**
  * Collects triples of temporary ids, and converts them into bitmap triples in SPO order.
  */
 export class TriplesBuilder {
+  /**
+   * The largest number up to which pairs of a predicate and an object are sorted as one number,
+   * beyond which it would be inexact.
+   */
+  public static maxExactKey = 2 ** 53;
   /**
    * The number of collected triples, including duplicates.
    */
@@ -62,95 +150,52 @@ export class TriplesBuilder {
    * Convert the collected triples into bitmap triples, given the final ids of the dictionary.
    */
   public build(dictionary: IDictionarySections): IBitmapTriplesParts {
-    const { length } = this;
+    const { length, subjects, predicates, objects } = this;
+    const { subjectIds, predicateIds, objectIds } = dictionary;
     const numShared = dictionary.shared.length;
-    const subjects = new Uint32Array(length);
-    const predicates = new Uint32Array(length);
-    const objects = new Uint32Array(length);
-    for (let i = 0; i < length; i++) {
-      subjects[i] = dictionary.subjectIds[this.subjects[i]];
-      predicates[i] = dictionary.predicateIds[this.predicates[i]];
-      objects[i] = dictionary.objectIds[this.objects[i]];
-    }
+    const numSubjects = numShared + dictionary.subjects.length;
+    const writer = new BitmapTriplesWriter(length, dictionary.predicates.length);
 
-    // Stable counting sorts from the least significant component give SPO order
-    let order = new Uint32Array(length);
+    // Count the triples per subject, which consecutive triples usually share, so that this reads mostly in order
+    const starts = new Uint32Array(numSubjects + 2);
     for (let i = 0; i < length; i++) {
-      order[i] = i;
+      starts[subjectIds[subjects[i]] + 1]++;
     }
-    order = TriplesBuilder.countingSort(order, objects, numShared + dictionary.objects.length);
-    order = TriplesBuilder.countingSort(order, predicates, dictionary.predicates.length);
-    order = TriplesBuilder.countingSort(order, subjects, numShared + dictionary.subjects.length);
-
-    // Lists of predicates per subject (Y) and of objects per subject and predicate (Z), ending at one-bits
-    const ys = new Float64Array(length);
-    const zs = new Float64Array(length);
-    const yEnds = new Float64Array(Math.max(1, length));
-    const zEnds = new Float64Array(Math.max(1, length));
-    let numY = 0;
-    let numZ = 0;
-    let numYEnds = 0;
-    let numZEnds = 0;
-    let lastS = 0;
-    let lastP = 0;
-    let lastO = 0;
-    for (let i = 0; i < length; i++) {
-      const triple = order[i];
-      const s = subjects[triple];
-      const p = predicates[triple];
-      const o = objects[triple];
-      if (s === lastS && p === lastP && o === lastO) {
-        // Duplicate
-        continue;
+    for (let subject = 1; subject < starts.length; subject++) {
+      starts[subject] += starts[subject - 1];
+    }
+    // After the triples are put in place by subject, the triples of a subject end where the next subject starts
+    // A power of two above all object ids, so that dividing by it is exact
+    const objectRange = 2 ** bitsFor(numShared + dictionary.objects.length);
+    if ((dictionary.predicates.length + 1) * objectRange <= TriplesBuilder.maxExactKey) {
+      // The predicate and object of each triple in one number, which orders them like the pair
+      const keys = new Float64Array(length);
+      for (let i = 0; i < length; i++) {
+        keys[starts[subjectIds[subjects[i]]]++] = (predicateIds[predicates[i]] * objectRange) + objectIds[objects[i]];
       }
-      if (s !== lastS || p !== lastP) {
-        if (s !== lastS && numY > 0) {
-          yEnds[numYEnds++] = numY - 1;
+      for (let subject = 1; subject <= numSubjects; subject++) {
+        const end = starts[subject];
+        sortRange(keys, starts[subject - 1], end);
+        for (let i = starts[subject - 1]; i < end; i++) {
+          const predicate = Math.floor(keys[i] / objectRange);
+          writer.add(subject, predicate, keys[i] - (predicate * objectRange));
         }
-        if (numZ > 0) {
-          zEnds[numZEnds++] = numZ - 1;
-        }
-        ys[numY++] = p;
       }
-      zs[numZ++] = o;
-      lastS = s;
-      lastP = p;
-      lastO = o;
+    } else {
+      const order = new Uint32Array(length);
+      for (let i = 0; i < length; i++) {
+        order[starts[subjectIds[subjects[i]]]++] = i;
+      }
+      const predicateOf = (triple: number): number => predicateIds[predicates[triple]];
+      const objectOf = (triple: number): number => objectIds[objects[triple]];
+      for (let subject = 1; subject <= numSubjects; subject++) {
+        const triples = order.subarray(starts[subject - 1], starts[subject])
+          .sort((a, b) => (predicateOf(a) - predicateOf(b)) || (objectOf(a) - objectOf(b)));
+        for (const triple of triples) {
+          writer.add(subject, predicateOf(triple), objectOf(triple));
+        }
+      }
     }
-    // Like hdt-cpp, the bitmaps end with a one-bit, even without triples
-    yEnds[numYEnds++] = Math.max(0, numY - 1);
-    zEnds[numZEnds++] = Math.max(0, numZ - 1);
-
-    const cache = new PageCache(Number.POSITIVE_INFINITY);
-    return {
-      numTriples: numZ,
-      bitmapY: Bitmap.fromOnes(Math.max(1, numY), yEnds.subarray(0, numYEnds)),
-      bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), zEnds.subarray(0, numZEnds)),
-      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
-      arrayY: LogArray.fromValues(ys.subarray(0, numY), bitsFor(dictionary.predicates.length), cache),
-      arrayZ: LogArray.fromValues(zs.subarray(0, numZ), bitsFor(numZ), cache),
-    };
-  }
-
-  /**
-   * Stably sort an order of triples by the given keys.
-   */
-  private static countingSort(
-    order: Uint32Array<ArrayBuffer>,
-    keys: Uint32Array,
-    maxKey: number,
-  ): Uint32Array<ArrayBuffer> {
-    const starts = new Uint32Array(maxKey + 2);
-    for (const triple of order) {
-      starts[keys[triple] + 1]++;
-    }
-    for (let key = 1; key < starts.length; key++) {
-      starts[key] += starts[key - 1];
-    }
-    const sorted = new Uint32Array(order.length);
-    for (const triple of order) {
-      sorted[starts[keys[triple]]++] = triple;
-    }
-    return sorted;
+    return writer.build();
   }
 }
