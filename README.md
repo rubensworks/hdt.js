@@ -658,7 +658,7 @@ Alternatively, other tools can convert them to N-Triples on standard input:
 rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 ```
 
-`hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, and can be overridden using `--threads`.
+`hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, or the CPU limit of a container if that is lower (such as with `docker run --cpus`), and can be overridden using `--threads`.
 Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
 For example, 4 threads write WatDiv with 10.9 million triples about 2.4 times as fast as one,
 with 1.8 times as much memory.
