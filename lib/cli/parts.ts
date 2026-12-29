@@ -1,24 +1,36 @@
 import { createReadStream } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
+import { StringDecoder } from 'node:string_decoder';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
 import { serializeHdtStrings } from '../write/serializeHdt';
 import { CliError } from './errors';
 import type { IInputOptions } from './inputs';
-import { readInputStrings } from './inputs';
+import { inputName, readInputStrings } from './inputs';
 import { parseNTriplesStrings } from './NTriples';
 
 // Number of bytes that are read at once when counting lines
 const READ_SIZE = 1_048_576;
+// Number of bytes of chunks of streams that are decoded at once, as files are read
+const DECODE_SIZE = 65_536;
 const LINE = /^\d+/u;
 
 /**
  * What a worker reads triples of: a byte range of an N-Triples or N-Quads file,
- * which starts and ends at the start of a line, or else a whole input.
+ * which starts and ends at the start of a line, the bytes of such a range of a stream,
+ * or else a whole input.
  */
 export interface IPiece {
   input: string;
   start?: number;
   end?: number;
+  /**
+   * The bytes of a range of a stream, such as standard input or a compressed file.
+   */
+  bytes?: Uint8Array;
+  /**
+   * The number of lines before the bytes in the stream.
+   */
+  line?: number;
 }
 
 /**
@@ -79,9 +91,13 @@ export async function writePieces(task: IPartTask, next: () => Promise<IPiece | 
   const options: IInputOptions = { ...task.inputOptions, stdin: process.stdin };
   async function* triples(): AsyncGenerator<string[]> {
     for (let piece = first; piece; piece = await next()) {
-      yield* piece.start === undefined ?
-        readInputStrings([ piece.input ], options) :
-        readRange(piece.input, piece.start, piece.end!);
+      if (piece.bytes) {
+        yield* readBytes(inputName(piece.input), piece.bytes, piece.line!);
+      } else {
+        yield* piece.start === undefined ?
+          readInputStrings([ piece.input ], options) :
+          readRange(piece.input, piece.start, piece.end!);
+      }
     }
   }
   await writePart(task.output, task.directory, task.memoryBudget, triples());
@@ -103,12 +119,46 @@ export async function* readRange(path: string, start: number, end: number): Asyn
     if (!(error instanceof CliError)) {
       throw new CliError(`${path}: ${(<Error>error).message}`);
     }
-    // Errors of the parser start with the name of the input and the number of the line in the range
-    const prefix = `${path}, line `;
-    const line = LINE.exec(error.message.slice(prefix.length))![0];
-    const rest = error.message.slice(prefix.length + line.length);
-    throw new CliError(`${prefix}${await countLines(path, start) + Number(line)}${rest}`);
+    throw offsetLine(error, path, await countLines(path, start));
   }
+}
+
+/**
+ * Read the triples of the bytes of N-Triples or N-Quads that start and end at the start of a line,
+ * in batches of the HDT strings of their terms, as `readInputStrings` does.
+ * @param name The name of the input in errors.
+ * @param bytes The bytes.
+ * @param lines The number of lines before the bytes, which line numbers in errors count.
+ */
+export async function* readBytes(name: string, bytes: Uint8Array, lines: number): AsyncGenerator<string[]> {
+  try {
+    yield* parseNTriplesStrings(decode(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)), name);
+  } catch (error: unknown) {
+    // The parser only throws errors of lines
+    throw offsetLine(<CliError> error, name, lines);
+  }
+}
+
+/**
+ * Decode UTF-8 bytes in parts.
+ */
+async function* decode(bytes: Buffer): AsyncGenerator<string> {
+  const decoder = new StringDecoder('utf8');
+  for (let start = 0; start < bytes.length; start += DECODE_SIZE) {
+    yield decoder.write(bytes.subarray(start, start + DECODE_SIZE));
+  }
+  yield decoder.end();
+}
+
+/**
+ * Add a number of lines to the number of the line in an error of the parser.
+ */
+function offsetLine(error: CliError, name: string, lines: number): CliError {
+  // Errors of the parser start with the name of the input and the number of the line
+  const prefix = `${name}, line `;
+  const line = LINE.exec(error.message.slice(prefix.length))![0];
+  const rest = error.message.slice(prefix.length + line.length);
+  return new CliError(`${prefix}${lines + Number(line)}${rest}`);
 }
 
 /**

@@ -120,6 +120,7 @@ export const create: ICommand = {
   summary: 'Write an HDT file from RDF files',
   description: `Write an HDT file from RDF files, HDT files, or URLs of HDT files, where - is standard input.
 N-Triples and N-Quads, also compressed with gzip as .gz, are read by hdt-js itself.
+Standard input is decompressed if it is compressed with gzip.
 Other formats are read with rdf-parse, if it is installed next to hdt-js or in the current directory.
 Graphs are ignored, and blank nodes with the same label in different inputs are the same.`,
   options: {
@@ -134,7 +135,8 @@ Graphs are ignored, and blank nodes with the same label in different inputs are 
     threads: {
       type: 'string',
       value: 'n',
-      description: 'The number of threads that read inputs (only for N-Triples/Quads). ' +
+      description: 'The number of threads that read inputs ' +
+        '(only for N-Triples/Quads, also compressed or on standard input). ' +
         'Defaults to the number of CPU cores, or the CPU limit of a container if lower, ' +
         `at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
     },
