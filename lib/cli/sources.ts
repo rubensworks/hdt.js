@@ -40,6 +40,10 @@ export interface IOpenOptions {
    * If no index is read, for commands that read all triples in order.
    */
   noIndex?: boolean;
+  /**
+   * Called with a message when an index, ranks file, or counts file is not used, instead of failing.
+   */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -148,6 +152,7 @@ export async function openDocument(location: string, options: IOpenOptions): Pro
       indexRanks: await file(options.indexRanks),
       counts: options.noCounts ? false : await file(options.counts),
       generateIndex: !options.noIndexGeneration && !options.noIndex,
+      onWarning: options.onWarning,
     };
     return isUrl(location) ?
       await HdtDocument.fromUrl(location, documentOptions) :

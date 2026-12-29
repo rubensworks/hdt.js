@@ -17,12 +17,22 @@ const VARIABLE = /^\?([\w\u00B7\u00C0-\uFFFF-]*)$/u;
 /**
  * Get the options of opening sources.
  */
-export function openOptions(values: IOptionValues): IOpenOptions {
+export function openOptions(context: ICommandContext, values: IOptionValues): IOpenOptions {
   return {
     index: <string | undefined>values.index,
     ranks: <string | undefined>values.ranks,
     indexRanks: <string | undefined>values.indexRanks,
     counts: <string | undefined>values.counts,
+    onWarning: warningsTo(context),
+  };
+}
+
+/**
+ * Writes warnings about files that are not used to standard error, which is flushed after the command.
+ */
+function warningsTo(context: ICommandContext): (message: string) => void {
+  return (message) => {
+    context.stderr.append(`hdt-js: warning: ${message}\n`);
   };
 }
 
@@ -64,7 +74,7 @@ and the files that are used with it, or the generation and segments of a dataset
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const location = positionals[0];
-    await withSource(location, { ...openOptions(values), noIndexGeneration: true }, async(opened) => {
+    await withSource(location, { ...openOptions(context, values), noIndexGeneration: true }, async(opened) => {
       if (opened.dataset) {
         if (values.header) {
           throw new UsageError('--header is only available for HDT files', this.name);
@@ -258,7 +268,7 @@ Quote the terms in the shell, since <, >, and ? have special meanings there.`,
     const pattern = [ 1, 2, 3 ].map(position => parsePatternTerm(this.name, positionals[position]));
     const offset = parseCount(this.name, 'offset', <string | undefined>values.offset);
     const limit = parseCount(this.name, 'limit', <string | undefined>values.limit);
-    await withSource(positionals[0], openOptions(values), async(opened) => {
+    await withSource(positionals[0], openOptions(context, values), async(opened) => {
       if (values.count) {
         const count = Math.max(0, await countMatches(opened.source, pattern) - (offset ?? 0));
         await context.stdout.write(`${Math.min(count, limit ?? count)}\n`);
@@ -277,7 +287,7 @@ export const dump: ICommand = {
   options: OPEN_OPTIONS,
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
-    await withSource(positionals[0], { ...openOptions(values), noIndex: true }, async(opened) => {
+    await withSource(positionals[0], { ...openOptions(context, values), noIndex: true }, async(opened) => {
       await writeMatches(context, opened.source, [], {});
     });
   },
@@ -363,6 +373,7 @@ and to the current directory for URLs, from where they can be passed with --rank
       output: <string | undefined>values.output,
       indexOutput: <string | undefined>values.indexOutput,
       index: <string | undefined>values.index,
+      onWarning: warningsTo(context),
     });
     if (written.length === 1) {
       await context.stderr.write('No index was found, so only the rank directory of the HDT file was written\n');

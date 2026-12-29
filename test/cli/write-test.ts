@@ -224,6 +224,16 @@ describe('the command line interface', () => {
       }
     });
 
+    it('does not read the counts files of HDT files', async() => {
+      const input = join(directory, 'edge.hdt');
+      await writeFile(input, await readFile(asset('edge.hdt')));
+      await writeFile(`${input}.counts`, 'corrupt');
+      const output = join(directory, 'out.hdt');
+      await expect(runCli([ 'create', input, '-o', output ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      await expect(runCli([ 'cat', input, '-o', output ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      await expect(dump(output)).resolves.toEqual(await dump(asset('edge.hdt')));
+    });
+
     it('deletes and inserts triples', async() => {
       await writeFile(join(directory, 'delete.nt'), '<http://ex.org/s1> <http://ex.org/p1> <http://ex.org/o1> .\n');
       const output = join(directory, 'out.hdt');

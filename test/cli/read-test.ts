@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tripleToNTriples } from '../../lib/cli/NTriples';
 import { parsePatternTerm } from '../../lib/cli/read';
@@ -106,6 +106,17 @@ Counts:                      none
         ranks: `${path}.ranks`,
         indexRanks: `${path}.index.v1-1.ranks`,
         counts: `${path}.counts`,
+      });
+    });
+
+    it('warns about files that are invalid, which are not used', async() => {
+      await copyAssets('edge.hdt');
+      const path = join(directory, 'edge.hdt');
+      await writeFile(`${path}.counts`, 'corrupt');
+      await expect(runCli([ 'info', path ])).resolves.toMatchObject({
+        code: 0,
+        stdout: expect.stringContaining('Triples:                     12\n'),
+        stderr: `hdt-js: warning: ${path}: The counts file is invalid, so it is not used (Invalid counts file)\n`,
       });
     });
 

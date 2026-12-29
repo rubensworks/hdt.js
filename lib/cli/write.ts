@@ -171,7 +171,8 @@ Equal terms are merged, including blank nodes with the same label.`,
     const storage = new ChunkStorageFile();
     try {
       for (const location of positionals) {
-        opened.push(await openSource(location, { noIndex: true }));
+        // Only triples are read, so the index and counts file are not
+        opened.push(await openSource(location, { noIndex: true, noCounts: true }));
       }
       await writeHdt(this, context, values, () => catHdt(opened.flatMap(source => source.documents), {
         delete: deleted.length > 0 ? readInputs(deleted, options) : undefined,

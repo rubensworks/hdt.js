@@ -161,8 +161,8 @@ export interface IHdtDocumentOptions {
    */
   indexRanks?: IByteSource | false;
   /**
-   * Called with a message when an index, ranks file, or counts file is invalid,
-   * after which it is not used, as if it did not exist. Defaults to `console.warn`.
+   * Called with a message when an index, ranks file, or counts file is invalid, or a counts file can not be read,
+   * after which it is not used, as if it did not exist. Without it, an error is thrown instead.
    */
   onWarning?: (message: string) => void;
   /**
@@ -289,7 +289,7 @@ interface IHdtDocumentArgs {
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
-  warn: (message: string) => void;
+  warn: UnusedFileReporter;
   /**
    * The distinct subjects and objects of each predicate, from a counts file of this file.
    */
@@ -523,6 +523,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * @param options Options.
    */
   public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.openSource(source, options, unusedFileReporter(options));
+  }
+
+  /**
+   * Open an HDT document from a byte source.
+   * @param source The source.
+   * @param options Options.
+   * @param warn Reports optional files that are not used.
+   */
+  private static async openSource(source: IByteSource, options: IHdtDocumentOptions, warn: UnusedFileReporter):
+  Promise<HdtDocument> {
     const preferredPageSize = source.preferredPageSize ?? 16_384;
     const pageSize = options.pageSize ?? preferredPageSize;
     const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
@@ -536,7 +547,6 @@ export class HdtDocument implements IRdfJsSourceExtended {
       preferredPageSize > LARGE_REGIONS.pageSize ?
       LARGE_REGIONS :
       undefined;
-    const warn = warningOf(options);
     // The counts file is read in parallel with the start of the file
     const countsLoading = options.counts ? loadCountsFile(options.counts, warn) : undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
@@ -732,9 +742,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const writeCounts = writeIndex && !options.storeIndex && (options.writeCounts ?? true);
     let document: HdtDocument;
     try {
-      document = await HdtDocument.fromSource(source, {
+      document = await HdtDocument.openSource(source, {
         ...options,
-        onWarning: warningOf(options, path),
         residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
         index,
         ranks,
@@ -744,7 +753,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
           chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
           undefined),
         storeCounts: options.storeCounts ?? (writeCounts ? bytes => writeAtomically(countsPath, [ bytes ]) : undefined),
-      });
+      }, unusedFileReporter(options, path));
     } catch (error: unknown) {
       await Promise.all(opened.map(opening => opening.close()));
       throw error;
@@ -809,7 +818,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     // after which the ranges that opening reads are fetched in parallel
     const http = new ByteSourceHttp(url, options);
     const residentSize = options.residentSize ?? 67_108_864;
-    const warn = warningOf(options, url);
+    const warn = unusedFileReporter(options, url);
     const openRanges = async(ranksSource: IByteSource | false, name: string): Promise<number[] | undefined> => {
       if (!ranksSource) {
         return;
@@ -828,14 +837,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       openRanges(indexRanks, INDEX_RANKS_FILE),
       PREFIX_LENGTH,
     ));
-    const document = await HdtDocument.fromSource(source, {
-      ...options,
-      onWarning: warn,
-      index,
-      ranks,
-      indexRanks,
-      counts,
-    });
+    const document = await HdtDocument.openSource(source, { ...options, index, ranks, indexRanks, counts }, warn);
     source.release();
     return document;
   }
@@ -1056,7 +1058,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       } catch (error: unknown) {
         if (error instanceof HdtFormatError) {
           this.indexSource.release?.();
-          this.args.warn(invalidMessage('The index', error));
+          this.args.warn('The index', error);
           return;
         }
         if (!(error instanceof OptionalSourceMissingError)) {
@@ -2786,7 +2788,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
  */
 function rankDirectoryLoader(
   source: IByteSource | false | undefined,
-  warn: (message: string) => void,
+  warn: UnusedFileReporter,
   name: string,
 ): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
   return async() => source ? (await loadRanksFile(source, warn, name))?.directories : undefined;
@@ -2819,7 +2821,7 @@ const ranksFiles = new WeakMap<IByteSource, Promise<IRanksFile | undefined>>();
  * @param warn Reports that the ranks file is invalid.
  * @param name The name of the ranks file in warnings.
  */
-function loadRanksFile(source: IByteSource, warn: (message: string) => void, name: string):
+function loadRanksFile(source: IByteSource, warn: UnusedFileReporter, name: string):
 Promise<IRanksFile | undefined> {
   let loading = ranksFiles.get(source);
   if (!loading) {
@@ -2836,7 +2838,7 @@ Promise<IRanksFile | undefined> {
       try {
         return parseRanksFile(bytes);
       } catch (error: unknown) {
-        warn(invalidMessage(name, error));
+        warn(name, error);
       }
     })();
     ranksFiles.set(source, loading);
@@ -2849,42 +2851,48 @@ Promise<IRanksFile | undefined> {
  * @param source The source of the counts file.
  * @param warn Reports that the counts file can not be read or is invalid.
  */
-async function loadCountsFile(source: IByteSource, warn: (message: string) => void):
+async function loadCountsFile(source: IByteSource, warn: UnusedFileReporter):
 Promise<ICountsFile | undefined> {
   let bytes: Uint8Array;
   try {
     bytes = await source.read(0, await source.getSize());
   } catch (error: unknown) {
     if (!(error instanceof OptionalSourceMissingError)) {
-      warn(`The counts file can not be read, so it is not used (${(<Error>error).message})`);
+      warn('The counts file', error, true);
     }
     return;
   }
   try {
     return parseCountsFile(bytes);
   } catch (error: unknown) {
-    warn(invalidMessage('The counts file', error));
+    warn('The counts file', error);
   }
 }
 
 /**
- * The warning that an optional file is invalid.
- * @param name The name of the file, such as `The index`.
- * @param error The error of parsing it.
+ * Reports that an optional file is not used.
+ * @param file The name of the file, such as `The index`.
+ * @param error The error of reading or parsing the file.
+ * @param unreadable If the file could not be read, rather than being invalid.
  */
-function invalidMessage(name: string, error: unknown): string {
-  return `${name} is invalid, so it is not used (${(<Error>error).message})`;
-}
+type UnusedFileReporter = (file: string, error: unknown, unreadable?: boolean) => void;
 
 /**
- * The function that reports the warnings of the given options.
+ * The function that reports optional files that are not used to `onWarning`, or throws without it.
  * @param options The options of opening a document.
- * @param location The location of the HDT file, which is prefixed to warnings.
+ * @param location The location of the HDT file, which is prefixed to messages.
  */
-function warningOf(options: IHdtDocumentOptions, location?: string): (message: string) => void {
-  // eslint-disable-next-line no-console
-  const warn = options.onWarning ?? ((message: string): void => console.warn(message));
-  return location === undefined ? warn : message => warn(`${location}: ${message}`);
+function unusedFileReporter(options: IHdtDocumentOptions, location?: string): UnusedFileReporter {
+  const prefix = location === undefined ? '' : `${location}: `;
+  return (file, error, unreadable = false) => {
+    const problem = `${prefix}${file} ${unreadable ? 'can not be read' : 'is invalid'}`;
+    const reason = (<Error>error).message;
+    if (!options.onWarning) {
+      const message = `${problem} (${reason}); pass onWarning to continue without it`;
+      throw unreadable ? new Error(message, { cause: error }) : new HdtFormatError(message, { cause: error });
+    }
+    options.onWarning(`${problem}, so it is not used (${reason})`);
+  };
 }
 
 /**

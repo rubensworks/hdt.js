@@ -141,6 +141,8 @@ export async function run(args: string[], streams: ICliStreams): Promise<number>
       return 0;
     }
     await command.run(context, values, positionals);
+    // Warnings are only added to the buffer
+    await context.stderr.flush();
     return 0;
   } catch (error: unknown) {
     if (error instanceof UsageError) {

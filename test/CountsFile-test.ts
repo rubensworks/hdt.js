@@ -209,6 +209,8 @@ describe('Counts files', () => {
         index: false,
         generateIndex: false,
         counts: new ByteSourceBuffer(await bytes()),
+        // Without it, corrupt files fail opening
+        onWarning: () => {},
       });
       expect(document.features.indexDistinctObjectCounts).toBe(false);
       await expect(document.serializeCounts()).rejects.toThrow('No index is available, and generating one is disabled');
