@@ -57,7 +57,11 @@ class BitmapTriplesWriter {
   private lastP = 0;
   private lastO = 0;
 
-  public constructor(length: number, private readonly numPredicates: number) {
+  public constructor(
+    length: number,
+    private readonly numPredicates: number,
+    private readonly numObjects: number,
+  ) {
     this.ys = new Uint32Array(length);
     this.zs = new Uint32Array(length);
     this.yEnds = new Float64Array(Math.max(1, length));
@@ -94,9 +98,9 @@ class BitmapTriplesWriter {
       numTriples: numZ,
       bitmapY: Bitmap.fromOnes(Math.max(1, numY), this.yEnds.subarray(0, this.numYEnds)),
       bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), this.zEnds.subarray(0, this.numZEnds)),
-      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+      // Predicates and objects use the bits of the largest id
       arrayY: LogArray.fromValues(this.ys.subarray(0, numY), bitsFor(this.numPredicates), cache),
-      arrayZ: LogArray.fromValues(this.zs.subarray(0, numZ), bitsFor(numZ), cache),
+      arrayZ: LogArray.fromValues(this.zs.subarray(0, numZ), bitsFor(this.numObjects), cache),
     };
   }
 }
@@ -154,7 +158,7 @@ export class TriplesBuilder {
     const { subjectIds, predicateIds, objectIds } = dictionary;
     const numShared = dictionary.shared.length;
     const numSubjects = numShared + dictionary.subjects.length;
-    const writer = new BitmapTriplesWriter(length, dictionary.predicates.length);
+    const writer = new BitmapTriplesWriter(length, dictionary.predicates.length, numShared + dictionary.objects.length);
 
     // Count the triples per subject, which consecutive triples usually share, so that this reads mostly in order
     const starts = new Uint32Array(numSubjects + 2);

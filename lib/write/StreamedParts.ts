@@ -60,49 +60,6 @@ export class LogArrayStream {
     const crc = this.stream.finish(byteLength);
     return filePart(serializeLogArrayHeader(this.bits, this.length), this.file, byteLength, crc);
   }
-
-  /**
-   * Copy the values into a log array with fewer bits per value, of which values are appended to the given file.
-   */
-  public async copy(bits: number, file: ITemporaryFile): Promise<LogArrayStream> {
-    const copy = new LogArrayStream(bits, file);
-    const byteLength = Math.ceil((this.bits * this.length) / 8);
-    this.stream.finish(byteLength);
-    // The bytes of values that continue in the next chunk
-    let carry = new Uint8Array(0);
-    let bit = 0;
-    for await (const chunk of this.file.read()) {
-      const bytes = new Uint8Array(carry.length + chunk.length);
-      bytes.set(carry);
-      bytes.set(chunk, carry.length);
-      const end = bytes.length * 8;
-      while (copy.length < this.length && bit + this.bits <= end) {
-        copy.push(readBits(bytes, bit, this.bits));
-        bit += this.bits;
-      }
-      const first = Math.floor(bit / 8);
-      carry = bytes.slice(first);
-      bit -= first * 8;
-    }
-    return copy;
-  }
-}
-
-/**
- * Read a little-endian value of the given number of bits at the given bit position.
- */
-function readBits(bytes: Uint8Array, bit: number, bits: number): number {
-  let value = 0;
-  let factor = 1;
-  for (let read = 0; read < bits;) {
-    const position = bit + read;
-    const shift = position % 8;
-    const count = Math.min(8 - shift, bits - read);
-    value += ((bytes[(position - shift) / 8] >>> shift) & ((1 << count) - 1)) * factor;
-    factor *= 2 ** count;
-    read += count;
-  }
-  return value;
 }
 
 /**

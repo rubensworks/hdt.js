@@ -329,7 +329,7 @@ describe('HdtDocument as RDF/JS source', () => {
       });
 
       it('count objects of frequent and rare predicates', async() => {
-        // 300 objects take 9 bits, so a bitmap of them is used for predicates of at least 16 triples
+        // 151 objects take 8 bits, so a bitmap of them is used for predicates of at least 8 triples
         const people = Array.from({ length: 300 }, (value, i) => DF.namedNode(`${EX}person${i}`));
         const knows = DF.namedNode(`${EX}knows`);
         const likes = DF.namedNode(`${EX}likes`);
@@ -344,7 +344,7 @@ describe('HdtDocument as RDF/JS source', () => {
           parts.push(chunk);
         }
         const doc = await HdtDocument.fromBuffer(new Uint8Array(Buffer.concat(parts)));
-        expect(doc.searcher.triples.arrayZ.bits).toBe(9);
+        expect(doc.searcher.triples.arrayZ.bits).toBe(8);
         expect(doc.countDistinctTerms!([ 'object' ], [ undefined, knows ])).toBe(150);
         expect(doc.countDistinctTerms!([ 'object' ], [ undefined, likes ])).toBe(2);
         await doc.close();

@@ -3,7 +3,7 @@ import { DataFactory } from 'rdf-data-factory';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { serializeHdt } from '../../lib/write/serializeHdt';
 import { TriplesBuilder } from '../../lib/write/TriplesBuilder';
-import { normalizedSections } from '../normalizeHdt';
+import { normalizedSections, withNarrowObjects } from '../normalizeHdt';
 import { readAsset } from '../util';
 
 const DF = new DataFactory();
@@ -46,12 +46,17 @@ describe('TriplesBuilder', () => {
       TriplesBuilder.maxExactKey = limit;
     });
 
-    it.each([ 'writer', 'lists' ])('writes shuffled triples of %s with duplicates like hdt-cpp', async(name) => {
-      const original = readAsset(`${name}.hdt`);
-      const quads = await (await HdtDocument.fromBuffer(original)).match().toArray();
-      const written = await write(shuffle([ ...quads, ...quads.slice(0, 10) ]));
-      expect(normalizedSections(written)).toEqual(normalizedSections(original));
-    });
+    it.each([ 'writer', 'lists' ])(
+      'writes shuffled triples of %s with duplicates like hdt-cpp, apart from the bits of objects',
+      async(name) => {
+        const original = readAsset(`${name}.hdt`);
+        const document = await HdtDocument.fromBuffer(original);
+        const quads = await document.match().toArray();
+        const written = await write(shuffle([ ...quads, ...quads.slice(0, 10) ]));
+        const numObjects = document.dictionary.shared.numStrings + document.dictionary.objects.numStrings;
+        expect(normalizedSections(written)).toEqual(normalizedSections(await withNarrowObjects(original, numObjects)));
+      },
+    );
 
     it('writes a subject with many triples in order', async() => {
       const quads: RDF.Quad[] = [];
