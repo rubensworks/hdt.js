@@ -5,9 +5,14 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { HdtDocument } from '../HdtDocument';
+import { buildSharedHdt } from '../write/buildSharedHdt';
 import { catHdt } from '../write/catHdt';
+import type { IStoredChunk } from '../write/ChunkStorage';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { defaultMemoryBudget, serializeHdtStrings } from '../write/serializeHdt';
+import { defaultMemoryBudget, mergeChunks, serializeHdtStrings } from '../write/serializeHdt';
+import { SharedTermTable } from '../write/SharedTermTable';
+import type { ILastBlock } from '../write/SharedTriples';
+import { SharedTriples } from '../write/SharedTriples';
 import type { IHdtHeaderOptions } from '../write/writeHdt';
 import type { IStreamChunk } from './chunks';
 import { StreamChunks } from './chunks';
@@ -16,6 +21,14 @@ import type { IInputBytes, IInputOptions } from './inputs';
 import { checkInputs, inputFormat, inputName, openBytes, readInputStrings } from './inputs';
 import type { IPartTask, IPiece, ISerializedError } from './parts';
 import { deserializeError, readBytes, writePart } from './parts';
+import type {
+  IGenerationBlock,
+  ISharedChunkTask,
+  ISharedGeneration,
+  ISharedMessage,
+  ISharedPartTask,
+} from './sharedParts';
+import { BLOCKED, GENERATION } from './sharedParts';
 
 /**
  * Options for serializing inputs in parallel.
@@ -42,6 +55,7 @@ export interface IParallelOptions extends IHdtHeaderOptions {
 interface IWorkerMessage {
   next?: boolean;
   written?: boolean;
+  collected?: IGenerationBlock;
   error?: ISerializedError;
 }
 
@@ -256,7 +270,11 @@ export async function* serializeInputs(
   }
   const directory = await mkdtemp(join(tmpdir(), 'hdt-js-'));
   try {
-    const share = memoryBudget / (plan.workers + (plan.main.length > 0 ? 1 : 0));
+    if (plan.main.length === 0) {
+      yield* serializeShared(plan, directory, memoryBudget, inputOptions, options);
+      return;
+    }
+    const share = memoryBudget / (plan.workers + 1);
     const parts = await writeParts(plan, directory, share, inputOptions);
     yield* mergeParts(parts, directory, memoryBudget, options);
   } finally {
@@ -357,7 +375,7 @@ async function fileSize(path: string): Promise<number | undefined> {
 }
 
 /**
- * Write HDT files of the inputs of a plan, in workers and in the main thread.
+ * Write HDT files of the inputs of a plan, in workers and in the main thread, which reads some of them.
  * @return The written files.
  */
 async function writeParts(
@@ -378,11 +396,9 @@ async function writeParts(
       inputOptions: { command: inputOptions.command, format: inputOptions.format, baseIri: inputOptions.baseIri },
     }, plan.pieces, workers).then(written => written ? output : undefined));
   }
-  if (plan.main.length > 0) {
-    const output = join(directory, 'part-main.hdt');
-    tasks.push(writePart(output, directory, memoryBudget, abortable(readInputStrings(plan.main, inputOptions), aborted))
-      .then(() => output));
-  }
+  const output = join(directory, 'part-main.hdt');
+  tasks.push(writePart(output, directory, memoryBudget, abortable(readInputStrings(plan.main, inputOptions), aborted))
+    .then(() => output));
   try {
     const parts = await Promise.all(tasks);
     return parts.filter(part => part !== undefined);
@@ -392,6 +408,178 @@ async function writeParts(
     await Promise.allSettled(tasks);
     throw error;
   } finally {
+    await plan.pieces.close();
+  }
+}
+
+/**
+ * Serialize the inputs of a plan of which workers read all inputs, which collect them into shared memory,
+ * so that the dictionary and triples are built once instead of merged from a file per worker.
+ * Once a generation of collected triples exceeds half of the memory budget, workers continue with the next one,
+ * while another worker writes it to a chunk, and the chunks are merged at the end.
+ */
+async function* serializeShared(
+  plan: IPlan,
+  directory: string,
+  memoryBudget: number,
+  inputOptions: IInputOptions,
+  header: IHdtHeaderOptions,
+): AsyncGenerator<Uint8Array> {
+  let generations: ISharedGeneration[] | undefined = [ 0, 1 ]
+    .map(() => ({ table: SharedTermTable.allocate(), triples: SharedTriples.allocate() }));
+  const chunks: IStoredChunk[] = [];
+  const workers: Worker[] = [];
+  const writeChunk = chunkWriter(workers);
+  try {
+    const { generation, last } = await collectShared(plan, {
+      generations,
+      state: new SharedArrayBuffer(8),
+      memoryBudget: memoryBudget / 2,
+      inputOptions: { command: inputOptions.command, format: inputOptions.format, baseIri: inputOptions.baseIri },
+    }, async(buffers, blocks) => {
+      // Not in the main thread, which gives pieces to workers meanwhile
+      const output = join(directory, `chunk-${chunks.length}.hdt`);
+      await writeChunk({ generation: buffers, last: blocks, output });
+      chunks.push({
+        open: documentOptions => HdtDocument.fromFile(output, documentOptions),
+        remove: () => rm(output, { force: true }),
+      });
+      new SharedTermTable(buffers.table).clear();
+      new SharedTriples(buffers.triples).clear();
+    });
+    const source: { table?: SharedTermTable } = { table: new SharedTermTable(generations[generation % 2].table) };
+    const triples = new SharedTriples(generations[generation % 2].triples);
+    // Only the buffers of the last generation are still needed, which the worker that writes chunks also holds
+    generations = undefined;
+    await Promise.all(workers.splice(0).map(worker => worker.terminate()));
+    if (chunks.length === 0) {
+      yield* buildSharedHdt(source, triples, last, header, true);
+      return;
+    }
+    const storage = new ChunkStorageFile(directory);
+    try {
+      chunks.push(await storage.store(buildSharedHdt(source, triples, last, {}, true)));
+      yield* mergeChunks(chunks, storage, memoryBudget, header);
+    } finally {
+      await storage.close();
+    }
+  } finally {
+    await Promise.all(workers.map(worker => worker.terminate()));
+  }
+}
+
+/**
+ * A function that writes chunks of generations of triples in shared memory in a worker, one at a time,
+ * which is started once the first is written.
+ */
+function chunkWriter(workers: Worker[]): (task: ISharedChunkTask) => Promise<void> {
+  let worker: Worker | undefined;
+  let fail: (error: Error) => void;
+  return task => new Promise<void>((resolve, reject) => {
+    if (!worker) {
+      worker = new Worker(join(__dirname, 'partWorker.js'), { workerData: { chunks: true }});
+      workers.push(worker);
+      worker.on('error', (error: Error) => fail(error));
+      worker.on('exit', () => fail(new CliError('A worker stopped without a result')));
+    }
+    fail = reject;
+    worker.once('message', (message: IWorkerMessage) =>
+      message.error ? reject(deserializeError(message.error)) : resolve());
+    worker.postMessage(task);
+  });
+}
+
+/**
+ * Collect the triples of the inputs of a plan in workers into generations in shared memory.
+ * @param plan The plan.
+ * @param task The task of each worker.
+ * @param write Writes a generation to a chunk and clears it, given its buffers and the last blocks of triples of
+ *              the workers, once no worker adds to it.
+ * @return The last generation, and the last blocks of triples of the workers in it.
+ */
+async function collectShared(
+  plan: IPlan,
+  task: ISharedPartTask,
+  write: (buffers: ISharedGeneration, last: ILastBlock[]) => Promise<void>,
+): Promise<{ generation: number; last: ILastBlock[] }> {
+  const workers: Worker[] = [];
+  const state = new Int32Array(task.state);
+  try {
+    return await new Promise((resolve, reject) => {
+      // The generation of each worker that is running, and the last blocks of triples of workers per generation
+      const running = new Map<Worker, number>();
+      const blocks: ILastBlock[][] = [[]];
+      let generation = 0;
+      // The last generation that a worker reported to be full
+      let full = -1;
+      // The generation before the current one, which is drained until no worker adds to it, written, or free
+      let before: 'draining' | 'writing' | 'free' = 'free';
+      const update = (): void => {
+        if (before === 'draining' && ![ ...running.values() ].includes(generation - 1)) {
+          before = 'writing';
+          write(task.generations[(generation - 1) % 2], blocks[generation - 1]).then(() => {
+            before = 'free';
+            update();
+          }, reject);
+        }
+        if (before === 'free') {
+          if (running.size === 0) {
+            resolve({ generation, last: blocks[generation] });
+            return;
+          }
+          if (full === generation) {
+            before = 'draining';
+            generation++;
+            blocks.push([]);
+            // Workers that wait are not blocked by the next one
+            Atomics.store(state, BLOCKED, 0);
+            Atomics.store(state, GENERATION, generation);
+            Atomics.notify(state, GENERATION);
+            update();
+            return;
+          }
+        }
+        // Workers wait while the current generation is full
+        Atomics.store(state, BLOCKED, Number(full === generation));
+      };
+      for (let index = 0; index < plan.workers; index++) {
+        const worker = new Worker(join(__dirname, 'partWorker.js'), { workerData: task });
+        workers.push(worker);
+        running.set(worker, 0);
+        const stopped = (): void => reject(new CliError('A worker stopped without a result'));
+        worker.on('message', (message: IWorkerMessage & ISharedMessage) => {
+          if (message.next) {
+            // The bytes of pieces of streams are moved to the worker
+            plan.pieces.next().then(
+              piece => worker.postMessage(piece, piece?.bytes ? [ <ArrayBuffer> piece.bytes.buffer ] : []),
+              reject,
+            );
+          } else if (message.error) {
+            reject(deserializeError(message.error));
+          } else if (message.full !== undefined) {
+            full = Math.max(full, message.full);
+            update();
+          } else if (message.switched) {
+            blocks[message.switched.generation].push(message.switched.last);
+            running.set(worker, message.switched.generation + 1);
+            update();
+          } else {
+            if (message.collected) {
+              blocks[message.collected.generation].push(message.collected.last);
+            }
+            running.delete(worker);
+            // A worker that is done no longer needs its memory
+            worker.off('exit', stopped);
+            worker.terminate().catch(reject);
+            update();
+          }
+        });
+        worker.once('error', reject);
+        worker.once('exit', stopped);
+      }
+    });
+  } finally {
+    await Promise.all(workers.map(worker => worker.terminate()));
     await plan.pieces.close();
   }
 }

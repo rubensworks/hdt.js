@@ -102,6 +102,16 @@ class BitmapTriplesWriter {
 }
 
 /**
+ * Triples as the ids of their terms in arrays, of which the given length is used.
+ */
+export interface ITripleIds {
+  subjects: Uint32Array;
+  predicates: Uint32Array;
+  objects: Uint32Array;
+  length: number;
+}
+
+/**
  * Collects triples of temporary ids, and converts them into bitmap triples in SPO order.
  */
 export class TriplesBuilder {
@@ -114,9 +124,9 @@ export class TriplesBuilder {
    * The number of collected triples, including duplicates.
    */
   public length = 0;
-  private subjects = new Uint32Array(1_024);
-  private predicates = new Uint32Array(1_024);
-  private objects = new Uint32Array(1_024);
+  private subjects: Uint32Array = new Uint32Array(1_024);
+  private predicates: Uint32Array = new Uint32Array(1_024);
+  private objects: Uint32Array = new Uint32Array(1_024);
 
   /**
    * An estimate of the number of bytes of memory that building the triples needs.
@@ -140,7 +150,19 @@ export class TriplesBuilder {
     this.length++;
   }
 
-  private static grow(array: Uint32Array<ArrayBuffer>): Uint32Array<ArrayBuffer> {
+  /**
+   * A builder of the given triples.
+   */
+  public static of(triples: ITripleIds): TriplesBuilder {
+    const builder = new TriplesBuilder();
+    builder.subjects = triples.subjects;
+    builder.predicates = triples.predicates;
+    builder.objects = triples.objects;
+    builder.length = triples.length;
+    return builder;
+  }
+
+  private static grow(array: Uint32Array): Uint32Array {
     const grown = new Uint32Array(array.length * 2);
     grown.set(array);
     return grown;

@@ -10,6 +10,7 @@ import { Pieces, serializeInputs } from '../../lib/cli/parallel';
 import type { IPiece } from '../../lib/cli/parts';
 import { countLines, deserializeError, readBytes, readRange, serializeError, writePieces } from '../../lib/cli/parts';
 import { HdtDocument } from '../../lib/HdtDocument';
+import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
 import { asset, temporaryDirectory } from './util';
 
 const fs = require('node:fs');
@@ -113,8 +114,8 @@ describe('serializeInputs', () => {
     [ '2 threads', { threads: 2 }],
     [ '3 threads', { threads: 3 }],
     [ '6 threads', { threads: 6 }],
-    // Workers that exceed their memory budget merge chunks themselves
-    [ 'workers that exceed their memory budget', { threads: 2, memoryBudget: 20_000 }],
+    // Triples that exceed the memory budget are written in chunks, which are merged
+    [ 'workers that exceed their memory budget', { threads: 2, memoryBudget: 100_000 }],
     // Files of less than 4 pieces are read by a single thread
     [ 'files of less than 4 pieces', { threads: 2, pieceSize: 1_000_000 }],
     [ 'the default piece size', { threads: 2, pieceSize: undefined }],
@@ -253,6 +254,11 @@ describe('serializeInputs', () => {
     await writeFile(data, ntriples(4));
     await expect(serialize([ data ], { threads: 6, pieceSize: 20 })).resolves
       .toEqual(await serialize([ data ], { threads: 1 }));
+    // Also while the main thread reads inputs that can not be split
+    const turtle = join(directory, 'data.ttl');
+    await writeFile(turtle, '<http://ex.org/x> <http://ex.org/p> "t" .\n');
+    await expect(serialize([ data, turtle ], { threads: 6, pieceSize: 20 })).resolves
+      .toEqual(await serialize([ data, turtle ], { threads: 1 }));
   });
 
   it('reports errors with the number of the line in the file', async() => {
@@ -297,6 +303,29 @@ describe('serializeInputs', () => {
       await new Promise(resolve => setTimeout(resolve, 5));
     }
     await expect(message).resolves.toBe(`${join(directory, 'bad.nt')}, line 1: Expected the object`);
+  });
+
+  it('reports errors of writing chunks of workers that exceed their memory budget', async() => {
+    const data = join(directory, 'data.nt');
+    await writeFile(data, ntriples(3_000));
+    jest.spyOn(ChunkStorageFile.prototype, 'store').mockRejectedValue(new Error('disk full'));
+    await expect(messageOf(serialize([ data ], { threads: 2, memoryBudget: 100_000 }))).resolves.toBe('disk full');
+  });
+
+  it('reports errors of workers that write chunks of workers that exceed their memory budget', async() => {
+    const data = join(directory, 'data.nt');
+    await writeFile(data, ntriples(3_000));
+    // Chunks can not be written in a file
+    const file = join(temporary, 'file');
+    await writeFile(file, '');
+    jest.spyOn(fsPromises, 'mkdtemp').mockResolvedValueOnce(file);
+    await expect(messageOf(serialize([ data ], { threads: 2, memoryBudget: 100_000 }))).resolves
+      .toMatch(/ENOTDIR/u);
+    jest.restoreAllMocks();
+    jest.spyOn(os, 'tmpdir').mockReturnValue(temporary);
+    jest.spyOn(threads, 'Worker').mockImplementation((path: any, options: any) =>
+      new Worker(options.workerData.chunks ? join(__dirname, 'missing-worker.js') : path, options));
+    await expect(serialize([ data ], { threads: 2, memoryBudget: 100_000 })).rejects.toThrow(/Cannot find module/u);
   });
 
   it('reports files that can not be split', async() => {

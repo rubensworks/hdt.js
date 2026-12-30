@@ -145,7 +145,7 @@ export function defaultMemoryBudget(): number {
  * until they can all be merged at once into the result.
  * Chunks are removed once merged.
  */
-async function* mergeChunks(
+export async function* mergeChunks(
   chunks: IStoredChunk[],
   storage: IChunkStorage,
   budget: number,
