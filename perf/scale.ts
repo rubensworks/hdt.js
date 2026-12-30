@@ -250,6 +250,20 @@ async function measure(root: string): Promise<IEntry[]> {
       ), 'us');
     }
 
+    // Whole patterns, which mostly take turning ids into terms
+    add('scan ?P?, 375k quads', await time(5, async() => {
+      for await (const batch of document.matchQuadBatches(null, knows, null)) {
+        batch.at(0);
+      }
+    }));
+    add('scan ???, 1M quads', await time(5, async() => {
+      for await (const batch of document.matchQuadBatches(null, null, null)) {
+        batch.at(0);
+      }
+    }));
+    add('bindings ?P?, 375k', await time(5, () => document
+      .matchBindings(bindingsFactory, subjectVariable, knows, objectVariable).toArray()));
+
     // Comunica matches bindings, such as for the bound terms of bind joins, and counts patterns to plan joins
     const people = (length = LOOKUPS): number[] => Array.from({ length }, () => random(PEOPLE));
     add('bindings SP?', await microseconds(people(), i => document
