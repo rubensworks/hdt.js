@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798651300372,
+  "lastUpdate": 1798663830913,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -471,6 +471,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/05939962e0322e7ccac2a167b4808bce531724f4"
         },
         "date": 1798651299931,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 216427,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62549,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 219267,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64741,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 216454,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 62572,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 219121,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64687,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "b27f3f7e6fb6ee74ed938dd9e8626d788bbee09f",
+          "message": "Merge remote-tracking branch 'origin/claude/term-arena-17986253011693' into claude/shared-terms-179862961710791",
+          "timestamp": "2026-12-30T20:48:33Z",
+          "tree_id": "3143f4f53b1b8ed833a94ff90f235cb75ef0583a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/b27f3f7e6fb6ee74ed938dd9e8626d788bbee09f"
+        },
+        "date": 1798663830477,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
