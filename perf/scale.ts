@@ -42,6 +42,8 @@ const LATENCY = 10;
 const SMALL_PAGES = { pageSize: 1_024, dictionaryPageSize: 4_096, readCost: 16_384, residentSize: 16_384 };
 // Units of counts, which do not vary between runs
 const COUNTS = new Set([ 'requests', 'bytes' ]);
+// The unit of peak memory, which varies less than timings
+const MEMORY = 'MiB';
 const type = DF.namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type');
 const person = DF.namedNode('http://xmlns.com/foaf/0.1/Person');
 const name = DF.namedNode('http://xmlns.com/foaf/0.1/name');
@@ -189,7 +191,7 @@ async function measure(root: string): Promise<IEntry[]> {
   const library = <Library> require(resolve(root));
   const entries: IEntry[] = [];
   const add = (entryName: string, value: number, unit = 'ms'): void => {
-    entries.push({ name: entryName, unit, value: Number(value.toFixed(unit === 'ms' ? 1 : 3)) });
+    entries.push({ name: entryName, unit, value: Number(value.toFixed(unit === 'ms' || unit === MEMORY ? 1 : 3)) });
     console.error(`${entryName}: ${COUNTS.has(unit) ? value : value.toFixed(3)} ${unit}`);
   };
   const directory = mkdtempSync(join(tmpdir(), 'hdt-js-scale-'));
@@ -373,10 +375,28 @@ async function measure(root: string): Promise<IEntry[]> {
     if (existsSync(cli)) {
       const ntriples = join(directory, 'people.nt');
       writeNTriples(ntriples, quads());
-      add('hdt-js create from 1M N-Triples', await time(1, () => promisify(execFile)(
-        process.execPath,
-        [ cli, 'create', ntriples, '-o', join(directory, 'created.hdt') ],
-      )));
+      // Reports the peak memory of the process, including its worker threads, when it exits
+      const report = join(directory, 'max-rss');
+      const preload = join(directory, 'max-rss.js');
+      writeFileSync(preload, [
+        `if (require('node:worker_threads').isMainThread) {`,
+        `  process.on('exit', () => require('node:fs')`,
+        `    .writeFileSync(${JSON.stringify(report)}, String(process.resourceUsage().maxRSS)));`,
+        '}\n',
+      ].join('\n'));
+      const output = join(directory, 'created.hdt');
+      for (const [ suffix, args ] of <const> [[ '', []], [ ' with 1 thread', [ '--threads', '1' ]]]) {
+        let kibibytes = 0;
+        add(`hdt-js create from 1M N-Triples${suffix}`, await time(1, async() => {
+          rmSync(output, { force: true });
+          await promisify(execFile)(
+            process.execPath,
+            [ '--require', preload, cli, 'create', ntriples, '-o', output, ...args ],
+          );
+          kibibytes = Number(readFileSync(report, 'utf8'));
+        }));
+        add(`hdt-js create from 1M N-Triples${suffix}: peak memory`, kibibytes / 1024, MEMORY);
+      }
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -411,7 +431,7 @@ function compare(
     }
     const ratio = entry.value / previous.value;
     // Counts do not vary between runs, so any change is flagged
-    const [ worse, better ] = COUNTS.has(entry.unit) ? [ 1, 1 ] : [ 1.2, 0.8 ];
+    const [ worse, better ] = COUNTS.has(entry.unit) ? [ 1, 1 ] : (entry.unit === MEMORY ? [ 1.1, 0.9 ] : [ 1.2, 0.8 ]);
     const change = ratio > worse ? 'worse' : (ratio < better ? 'better' : undefined);
     const flag = change === 'worse' ? ' :warning:' : (change === 'better' ? ' :rocket:' : '');
     return {
@@ -420,8 +440,9 @@ function compare(
       row: `| ${entry.name} | ${format(entry)} | ${format(previous)} | ${ratio.toFixed(2)}${flag} |`,
     };
   });
-  const summary = (counts: boolean, worse: string, better: string): string => {
-    const compared = rows.filter(({ entry }) => COUNTS.has(entry.unit) === counts &&
+  const kind = (unit: string): string => COUNTS.has(unit) ? 'counts' : (unit === MEMORY ? 'memory' : 'timings');
+  const summary = (of: string, worse: string, better: string): string => {
+    const compared = rows.filter(({ entry }) => kind(entry.unit) === of &&
       base.some(other => other.name === entry.name));
     const number = (change?: string): number => compared.filter(row => row.change === change).length;
     return `${number('worse')} ${worse}, ${number('better')} ${better}, ${number()} unchanged`;
@@ -430,8 +451,9 @@ function compare(
   const changed = rows.filter(({ change }) => change);
   return [
     '<!-- performance-comparison -->\n\n# Performance\n\n',
-    `Timings: ${summary(false, 'more than 20% slower', 'more than 20% faster')}.\n`,
-    `Requests and bytes over HTTP: ${summary(true, 'more', 'fewer')}.\n\n`,
+    `Timings: ${summary('timings', 'more than 20% slower', 'more than 20% faster')}.\n`,
+    `Peak memory: ${summary('memory', 'more than 10% higher', 'more than 10% lower')}.\n`,
+    `Requests and bytes over HTTP: ${summary('counts', 'more', 'fewer')}.\n\n`,
     changed.length > 0 ? `${header}${changed.map(({ row }) => row).join('\n')}\n\n` : '',
     `<details><summary>All ${rows.length} benchmarks</summary>\n\n${header}`,
     rows.map(({ row }) => row).join('\n'),
