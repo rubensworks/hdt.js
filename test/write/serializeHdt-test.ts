@@ -8,7 +8,7 @@ import { HdtDocument } from '../../lib/HdtDocument';
 import type { QuadSource } from '../../lib/write/buildHdt';
 import { serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
 import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
-import { normalizedSections } from '../normalizeHdt';
+import { normalizedSections, withNarrowObjects } from '../normalizeHdt';
 import { readAsset, tripleStrings } from '../util';
 
 const DF = new DataFactory();
@@ -40,12 +40,16 @@ function key(quad: RDF.Quad): string {
 }
 
 describe('serializeHdt', () => {
-  it.each([ 'writer', 'single', 'lists', 'empty' ])('writes the same sections as hdt-cpp for %s', async(name) => {
-    const original = readAsset(`${name}.hdt`);
-    const document = await HdtDocument.fromBuffer(original);
-    const written = await write(document.match());
-    expect(normalizedSections(written)).toEqual(normalizedSections(original));
-  });
+  it.each([ 'writer', 'single', 'lists', 'empty' ])(
+    'writes the same sections as hdt-cpp for %s, apart from the bits of objects',
+    async(name) => {
+      const original = readAsset(`${name}.hdt`);
+      const document = await HdtDocument.fromBuffer(original);
+      const written = await write(document.match());
+      const numObjects = document.dictionary.shared.numStrings + document.dictionary.objects.numStrings;
+      expect(normalizedSections(written)).toEqual(normalizedSections(await withNarrowObjects(original, numObjects)));
+    },
+  );
 
   it.each([ 'edge', 'synthetic' ])('writes the same quads for %s, of which equal literals are merged', async(name) => {
     const document = await HdtDocument.fromBuffer(readAsset(`${name}.hdt`));

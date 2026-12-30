@@ -1,7 +1,10 @@
 import { parsePfcHeader } from '../lib/dictionary/PfcSection';
 import { parseControlInformation } from '../lib/format/ControlInformation';
+import { PageCache } from '../lib/io/PageCache';
+import { PagedRegion } from '../lib/io/PagedRegion';
 import { parseBitmapHeader } from '../lib/structure/Bitmap';
-import { parseLogArrayHeader } from '../lib/structure/LogArray';
+import { LogArray, parseLogArrayHeader } from '../lib/structure/LogArray';
+import { bitsFor } from '../lib/util/Bits';
 import { crc32c } from '../lib/util/Crc';
 
 /**
@@ -41,6 +44,29 @@ export function normalizedSections(hdt: Uint8Array): Uint8Array {
     position += parsed.headerLength + parsed.dataLength + 4;
   }
   logArray();
+  zStart = position;
   logArray();
   return bytes.subarray(start, position);
+}
+
+let zStart = 0;
+
+/**
+ * Get an HDT file of which the objects of triples have the bits of the largest object id,
+ * instead of the bits of the number of triples as in files of hdt-cpp.
+ * @param hdt The bytes of the file.
+ * @param numObjects The number of objects, including shared subjects and objects.
+ */
+export async function withNarrowObjects(hdt: Uint8Array, numObjects: number): Promise<Uint8Array> {
+  normalizedSections(hdt);
+  const start = zStart;
+  const header = parseLogArrayHeader(hdt.subarray(start));
+  const array = new LogArray(header.bits, header.length, PagedRegion.fromBytes(
+    hdt.slice(start + header.headerLength, start + header.headerLength + header.dataLength),
+    new PageCache(Number.POSITIVE_INFINITY),
+  ));
+  const values = Array.from({ length: header.length }, (value, i) => array.get(i));
+  const narrow = await LogArray.fromValues(values, bitsFor(numObjects), new PageCache(Number.POSITIVE_INFINITY))
+    .serialize();
+  return new Uint8Array(Buffer.concat([ hdt.subarray(0, start), ...narrow ]));
 }
