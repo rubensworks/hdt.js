@@ -152,9 +152,9 @@ export class TriplesBuilder {
   public build(dictionary: IDictionarySections): IBitmapTriplesParts {
     const { length, subjects, predicates, objects } = this;
     const { subjectIds, predicateIds, objectIds } = dictionary;
-    const numShared = dictionary.shared.length;
-    const numSubjects = numShared + dictionary.subjects.length;
-    const writer = new BitmapTriplesWriter(length, dictionary.predicates.length);
+    const numShared = dictionary.shared.numStrings;
+    const numSubjects = numShared + dictionary.subjects.numStrings;
+    const writer = new BitmapTriplesWriter(length, dictionary.predicates.numStrings);
 
     // Count the triples per subject, which consecutive triples usually share, so that this reads mostly in order
     const starts = new Uint32Array(numSubjects + 2);
@@ -166,8 +166,8 @@ export class TriplesBuilder {
     }
     // After the triples are put in place by subject, the triples of a subject end where the next subject starts
     // A power of two above all object ids, so that dividing by it is exact
-    const objectRange = 2 ** bitsFor(numShared + dictionary.objects.length);
-    if ((dictionary.predicates.length + 1) * objectRange <= TriplesBuilder.maxExactKey) {
+    const objectRange = 2 ** bitsFor(numShared + dictionary.objects.numStrings);
+    if ((dictionary.predicates.numStrings + 1) * objectRange <= TriplesBuilder.maxExactKey) {
       // The predicate and object of each triple in one number, which orders them like the pair
       const keys = new Float64Array(length);
       for (let i = 0; i < length; i++) {

@@ -40,9 +40,24 @@ describe('DictionaryBuilder', () => {
 
     expect(heapUsed() - before).toBeLessThan(size / 2);
     expect(dictionary.build()).toMatchObject({
-      subjects: expect.arrayContaining([ '<http://example.org/0>' ]),
-      predicates: expect.arrayContaining([ '<http://example.org/1>' ]),
-      objects: expect.arrayContaining([ '<http://example.org/2>' ]),
+      shared: { numStrings: 0 },
+      subjects: { numStrings: 1_000 },
+      predicates: { numStrings: 1_000 },
+      objects: { numStrings: 1_000 },
     });
+  });
+
+  it('returns the memory of the terms once built', () => {
+    const dictionary = new DictionaryBuilder();
+    addSlicedTerms(dictionary, 32 * 2 ** 20);
+    gc();
+    const before = process.memoryUsage().arrayBuffers;
+    dictionary.build();
+    // The memory of buffers is returned while sweeping, which the next collection finishes
+    gc();
+    gc();
+    // The terms took a chunk of 8 MiB
+    expect(process.memoryUsage().arrayBuffers).toBeLessThan(before - 4_000_000);
+    expect(dictionary.estimatedBytes).toBe(0);
   });
 });
