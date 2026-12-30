@@ -1,0 +1,192 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1798656266045,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Performance": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "c7a011d6fdae96032169052807e6be6cab6f95b6",
+          "message": "Share one page cache between documents of local files\n\nDocuments of local files without a cacheSize now share one page cache of\na quarter of the memory that the process may use, by the memory of the\nsystem and the limit of its cgroup, and at least 512 MiB. Before, each\ndocument had its own cache of 512 MiB, so files of more than 512 MiB\nread the same pages again in long query sequences, while documents of\nseveral files or dataset segments could together cache more than the\nmemory of the system.\n\nThe pages of a document are evicted from the shared cache once it is\nclosed or garbage collected, or if it can not be opened, so superseded\ndataset segments still close their files. Searches for blank nodes when\nopening a document and patterns of distinct term counts no longer keep\ntheir pages pinned, which kept them in the cache forever.\n\nCommands of the CLI that read files once, index writes of datasets, and\nmerges keep caches of 512 MiB of their own, as they have memory limits.\nDocuments of other sources, such as over HTTP, are unchanged.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T18:39:06Z",
+          "tree_id": "5b0c3c8f90c3384236e358da2322d5dbdc156549",
+          "url": "https://github.com/rubensworks/hdt.js/commit/c7a011d6fdae96032169052807e6be6cab6f95b6"
+        },
+        "date": 1798656265578,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 1354.9,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1742.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 388.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 125.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 122,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 7.54,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 3.466,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 49.086,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 45.603,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 20.667,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 11.023,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 64.202,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 25.675,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 2176.938,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 8.62,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 3.576,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 2.872,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 2.063,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 146.6,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate",
+            "value": 28.5,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate, with a counts file",
+            "value": 0.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 9,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6678664,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 326.1,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 130,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 976,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.6,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 1635.8,
+            "unit": "ms"
+          }
+        ]
+      }
+    ]
+  }
+}
