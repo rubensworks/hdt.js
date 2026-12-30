@@ -126,9 +126,9 @@ export class TriplesBuilder {
       numTriples: numZ,
       bitmapY: Bitmap.fromOnes(Math.max(1, numY), yEnds.subarray(0, numYEnds)),
       bitmapZ: Bitmap.fromOnes(Math.max(1, numZ), zEnds.subarray(0, numZEnds)),
-      // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+      // Predicates and objects use the bits of the largest id
       arrayY: LogArray.fromValues(ys.subarray(0, numY), bitsFor(dictionary.predicates.length), cache),
-      arrayZ: LogArray.fromValues(zs.subarray(0, numZ), bitsFor(numZ), cache),
+      arrayZ: LogArray.fromValues(zs.subarray(0, numZ), bitsFor(numShared + dictionary.objects.length), cache),
     };
   }
 
