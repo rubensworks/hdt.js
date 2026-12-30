@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798644725507,
+  "lastUpdate": 1798651141967,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -191,6 +191,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 64699,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "152c6fa36f9c1e1e6ba0aa00f145a32ce264bf4c",
+          "message": "Hash and compare terms 4 bytes at a time\n\nTerms were hashed and compared one UTF-16 code unit at a time with\ncodePointAt, which made adding terms to the table about twice as slow\nas finding them in the maps of master. One-thread creation was slower\nthan on master, by about 9% on WatDiv 10.\n\nStrings are now encoded into a buffer with encodeInto, and hashed and\ncompared as 32-bit words, for which strings start at multiples of 4\nbytes in chunks and are followed by zeros. Hashes are stored next to\nids in the slots, so that a probe reads one cache line.\n\nThe first chunk is 64 KiB instead of 8 MiB, and later chunks double up\nto 8 MiB, so that small tables, such as for an update of a dataset, no\nlonger allocate 8 MiB. That made the update of one quad 3 times as slow\nin the CI benchmark.\n\nOne thread with an index, medians of rotated runs, against master:\nWatDiv 10 1.62 instead of 1.69 s, WatDiv 100 16.9 instead of 20.6 s,\nwith the same peak memory as before this change (152 and 563 MiB).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T16:14:41Z",
+          "tree_id": "27502a5e9826f2fe2f3a0f7df1d3e7da24bf604a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/152c6fa36f9c1e1e6ba0aa00f145a32ce264bf4c"
+        },
+        "date": 1798651141008,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 216224,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62505,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 219060,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64685,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 216251,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 62526,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 218914,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64631,
             "unit": "bytes"
           }
         ]
