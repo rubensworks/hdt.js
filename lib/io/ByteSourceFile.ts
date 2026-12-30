@@ -19,7 +19,7 @@ export function fileCacheSize(total = totalmem(), constrained = process.constrai
   return Math.max(536_870_912, Math.floor(Math.min(total, constrained || Number.POSITIVE_INFINITY) / 4));
 }
 
-// Other HDT libraries keep whole files in memory, while pages that are read again cost a read and a copy each
+// Pages that are read again cost a read and a copy each, so documents of files share one large cache
 const FILE_CACHE = new PageCache(fileCacheSize());
 
 /**
