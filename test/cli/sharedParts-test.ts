@@ -100,6 +100,18 @@ describe('sharedParts', () => {
     expect(counted + count(shared, generation, [ last ])).toBe(30_000);
   });
 
+  it('reports to have left the first generation if it starts in a later one', async() => {
+    const shared = task(1_000_000_000);
+    const state = new Int32Array(shared.state);
+    state[GENERATION] = 1;
+    const send = jest.fn();
+    const { generation, last } = (await collectPieces(shared, async() => pieces.shift(), send))!;
+    expect(send.mock.calls).toEqual([[{ switched: { generation: 0, last: { block: -1, used: 4_096 }}}]]);
+    expect(generation).toBe(1);
+    expect(new SharedTriples(shared.generations[0].triples).capacity).toBe(0);
+    expect(count(shared, 1, [ last ])).toBe(30_000);
+  });
+
   it('waits while the current generation is full', async() => {
     const shared = task(1_000_000_000);
     const state = new Int32Array(shared.state);

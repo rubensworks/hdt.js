@@ -85,9 +85,11 @@ export async function collectPieces(
   const tables = task.generations.map(generation => new SharedTermTable(generation.table));
   const allTriples = task.generations.map(generation => new SharedTriples(generation.triples));
   const predicates = new Map<string, number>();
-  let generation = Atomics.load(state, GENERATION);
-  let table = tables[generation % 2];
-  let triples = allTriples[generation % 2];
+  // The main thread counts this thread in the first generation until it reports to have left it,
+  // also if it starts in a later one
+  let generation = 0;
+  let table = tables[0];
+  let triples = allTriples[0];
   // The last generation that this thread reported to be full
   let full = -1;
   let lastSubject: string | undefined;
