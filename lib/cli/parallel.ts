@@ -270,8 +270,9 @@ export async function* serializeInputs(
   }
   const directory = await mkdtemp(join(tmpdir(), 'hdt-js-'));
   try {
-    if (plan.main.length === 0) {
-      yield* serializeShared(plan, directory, memoryBudget, inputOptions, options);
+    const generations = allocateGenerations(plan);
+    if (generations) {
+      yield* serializeShared(plan, directory, generations, memoryBudget, inputOptions, options);
       return;
     }
     const share = memoryBudget / (plan.workers + 1);
@@ -421,12 +422,11 @@ async function writeParts(
 async function* serializeShared(
   plan: IPlan,
   directory: string,
+  generations: ISharedGeneration[],
   memoryBudget: number,
   inputOptions: IInputOptions,
   header: IHdtHeaderOptions,
 ): AsyncGenerator<Uint8Array> {
-  let generations: ISharedGeneration[] | undefined = [ 0, 1 ]
-    .map(() => ({ table: SharedTermTable.allocate(), triples: SharedTriples.allocate() }));
   const chunks: IStoredChunk[] = [];
   const workers: Worker[] = [];
   const writeChunk = chunkWriter(workers);
@@ -450,7 +450,7 @@ async function* serializeShared(
     const source: { table?: SharedTermTable } = { table: new SharedTermTable(generations[generation % 2].table) };
     const triples = new SharedTriples(generations[generation % 2].triples);
     // Only the buffers of the last generation are still needed, which the worker that writes chunks also holds
-    generations = undefined;
+    generations.length = 0;
     await Promise.all(workers.splice(0).map(worker => worker.terminate()));
     if (chunks.length === 0) {
       yield* buildSharedHdt(source, triples, last, header, true);
@@ -465,6 +465,20 @@ async function* serializeShared(
     }
   } finally {
     await Promise.all(workers.map(worker => worker.terminate()));
+  }
+}
+
+/**
+ * Two generations of buffers in shared memory, if workers read all inputs of a plan,
+ * and if their address space can be reserved, which fails under a low limit such as with `ulimit -v`.
+ */
+function allocateGenerations(plan: IPlan): ISharedGeneration[] | undefined {
+  if (plan.main.length === 0) {
+    try {
+      return [ 0, 1 ].map(() => ({ table: SharedTermTable.allocate(), triples: SharedTriples.allocate() }));
+    } catch {
+      // Each thread writes an HDT file instead
+    }
   }
 }
 

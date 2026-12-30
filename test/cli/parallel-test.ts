@@ -11,6 +11,7 @@ import type { IPiece } from '../../lib/cli/parts';
 import { countLines, deserializeError, readBytes, readRange, serializeError, writePieces } from '../../lib/cli/parts';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
+import { SharedTermTable } from '../../lib/write/SharedTermTable';
 import { asset, temporaryDirectory } from './util';
 
 const fs = require('node:fs');
@@ -303,6 +304,17 @@ describe('serializeInputs', () => {
       await new Promise(resolve => setTimeout(resolve, 5));
     }
     await expect(message).resolves.toBe(`${join(directory, 'bad.nt')}, line 1: Expected the object`);
+  });
+
+  it('writes a file per thread if shared memory cannot be reserved', async() => {
+    const data = join(directory, 'data.nt');
+    await writeFile(data, ntriples(3_000));
+    const expected = await serialize([ data ], { threads: 1 });
+    const allocate = jest.spyOn(SharedTermTable, 'allocate').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    await expect(serialize([ data ], { threads: 2 })).resolves.toEqual(expected);
+    expect(allocate).toHaveBeenCalledTimes(1);
   });
 
   it('reports errors of writing chunks of workers that exceed their memory budget', async() => {

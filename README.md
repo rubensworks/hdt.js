@@ -666,6 +666,7 @@ The threads add the terms and triples of their pieces to one table in shared mem
 Once the table exceeds half of the memory budget, another thread writes it to an HDT file while the threads continue with a second table,
 and these files are merged afterwards.
 If some inputs are in other formats, which the main thread reads, each thread writes an HDT file instead, and these are merged afterwards.
+This also happens if the address space of the shared memory, about 450 GiB, cannot be reserved, such as under a lower `ulimit -v`.
 For example, 4 threads write WatDiv with 10.9 million triples about 2 times as fast as one,
 with 1.1 times as much memory.
 
