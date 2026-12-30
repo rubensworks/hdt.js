@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798651141967,
+  "lastUpdate": 1798651232669,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -255,6 +255,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 64631,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "0b2383e57da273aed12fdbf1fda45fb1da2a8e82",
+          "message": "Keep the hashes of terms per id instead of in the slots\n\nSlots of a hash and an id took 8 bytes, so a rehash at about 2 million\nterms freed a 32 MiB array. glibc then raises its mmap threshold to\n32 MiB, keeps buffers below it on its heap and does not return them to\nthe system. Creating WatDiv 300 with one thread peaked at 1,430-1,443\nMiB instead of 1,305-1,376 MiB before the word-wise table. With 4-byte\nslots and hashes per id it peaks at 1,356-1,360 MiB, in the same time\n(42.4 s), and writes the same file. Adding terms is about 3% slower in\nisolation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T16:57:05Z",
+          "tree_id": "f7df97e8acf59124c7f51c9c14785ab08f2ef788",
+          "url": "https://github.com/rubensworks/hdt.js/commit/0b2383e57da273aed12fdbf1fda45fb1da2a8e82"
+        },
+        "date": 1798651232223,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 216287,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62510,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 219131,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 64698,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 216314,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 62532,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 218985,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64643,
             "unit": "bytes"
           }
         ]
