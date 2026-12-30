@@ -1,0 +1,192 @@
+window.BENCHMARK_DATA = {
+  "lastUpdate": 1798636148177,
+  "repoUrl": "https://github.com/rubensworks/hdt.js",
+  "entries": {
+    "Performance": [
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "782bb644504d771d28373b896d676ddd60130533",
+          "message": "Collect terms and triples of worker threads in shared memory\n\nWhen all inputs are N-Triples or N-Quads that workers read, the workers\nadd their terms and triples to one hash table and triple arrays in\nSharedArrayBuffers, so the dictionary and triples are built once\ninstead of from an HDT file per worker that is merged afterwards.\nOnce a generation of collected triples exceeds half of the memory\nbudget, another worker writes it to a chunk while the workers continue\nwith a second generation, and the chunks are merged at the end.\nInputs in other formats still use an HDT file per thread.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T13:05:32Z",
+          "tree_id": "c9d3765039c7f4302affaee7be771334624ba542",
+          "url": "https://github.com/rubensworks/hdt.js/commit/782bb644504d771d28373b896d676ddd60130533"
+        },
+        "date": 1798636147459,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 771.1,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 946,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 194.3,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 68.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 79.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.7,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 5.573,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.865,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 29.951,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 26.642,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 14.338,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 6.858,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 51.594,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 26.11,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 1389.074,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 9.069,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 2.278,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 1.966,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.316,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 118.4,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate",
+            "value": 26,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate, with a counts file",
+            "value": 0.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 9,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 52,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6820056,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 331.2,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 130,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 965.8,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 9.5,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 884.6,
+            "unit": "ms"
+          }
+        ]
+      }
+    ]
+  }
+}
