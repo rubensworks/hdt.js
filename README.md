@@ -670,7 +670,7 @@ Once the table exceeds half of the memory budget, another thread writes it to an
 and these files are merged afterwards.
 If some inputs are in other formats, which the main thread reads, each thread writes an HDT file instead, and these are merged afterwards.
 This also happens if the address space of the shared memory, about 450 GiB, cannot be reserved, such as under a lower `ulimit -v`.
-For example, 4 threads write WatDiv with 10.9 million triples about 2 times as fast as one,
+For example, 4 threads write WatDiv with 10.9 million triples about 1.9 times as fast as one,
 with about as much memory.
 
 Commands only write the files they are asked for.
