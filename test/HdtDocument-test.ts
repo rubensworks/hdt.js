@@ -458,6 +458,22 @@ describe('HdtDocument', () => {
     await expect(collect(batches.flat())).resolves.toEqual(await collect(memory.match()));
     await paged.close();
   });
+
+  it('decodes the terms of data that loads synchronously in one pass', async() => {
+    const memory = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    const paged = await HdtDocument.fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 64, cacheSize: 2_048 });
+    const collectCached = jest.spyOn(<any> paged, 'collectCachedTerms');
+    const quads: RDF.Quad[] = [];
+    for await (const batch of paged.matchQuadBatches()) {
+      quads.push(...batch);
+    }
+    await expect(collect(quads)).resolves.toEqual(await collect(memory.match()));
+    expect(collectCached).not.toHaveBeenCalled();
+    // Consecutive triples of a subject share its term
+    const index = quads.findIndex((quad, i) => i > 0 && quad.subject.equals(quads[i - 1].subject));
+    expect(quads[index].subject).toBe(quads[index - 1].subject);
+    await paged.close();
+  });
 });
 
 describe('OptionalByteSource', () => {

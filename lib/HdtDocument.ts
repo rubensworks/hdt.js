@@ -1863,12 +1863,35 @@ export class HdtDocument implements IRdfJsSourceExtended {
     role: TripleComponentRole,
     pins: PinSet,
   ): Steps<RDF.Term[]> {
+    if (this.dictionary.loadsSynchronously(role)) {
+      return this.resolveTermsSynchronously(ids, length, role);
+    }
     const terms: RDF.Term[] = [];
     const missing: number[] = [];
     this.collectCachedTerms(ids, length, role, terms, missing);
     if (missing.length > 0) {
       yield* loadSteps(this.dictionary.ensureIds(missing.map(i => ids[i]), missing.length, role, pins));
       this.fillTerms(ids, role, terms, missing);
+    }
+    return terms;
+  }
+
+  /**
+   * Get the terms of ids like `resolveTerms`, of which the dictionary data loads synchronously.
+   * Terms are decoded in the same pass as the cache is checked.
+   */
+  protected resolveTermsSynchronously(ids: ArrayLike<number>, length: number, role: TripleComponentRole): RDF.Term[] {
+    const terms: RDF.Term[] = [];
+    // Consecutive ids are often equal, such as the subject of the triples of a subject
+    let previousId = -1;
+    let previous: RDF.Term | undefined;
+    for (let i = 0; i < length; i++) {
+      const id = ids[i];
+      if (id !== previousId) {
+        previous = this.cachedTerm(id, role) ?? this.term(id, role);
+        previousId = id;
+      }
+      terms.push(previous!);
     }
     return terms;
   }

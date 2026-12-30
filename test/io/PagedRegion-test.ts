@@ -86,6 +86,15 @@ describe('PagedRegion', () => {
     expect([ ...region.bytes(14, 30) ]).toEqual([ ...DATA.subarray(14, 30) ]);
   });
 
+  it('gives the page of a range within one page', async() => {
+    const region = new PagedRegion(createSource(), new PageCache(1_000), 0, 100, 16);
+    await region.ensure(0, 100);
+    expect([ ...region.pageBytes(18, 30)!.subarray(2, 14) ]).toEqual([ ...DATA.subarray(18, 30) ]);
+    // Pages overlap the next one by 8 bytes
+    expect([ ...region.pageBytes(18, 40)!.subarray(2, 24) ]).toEqual([ ...DATA.subarray(18, 40) ]);
+    expect(region.pageBytes(18, 41)).toBeUndefined();
+  });
+
   it('pins and evicts pages', async() => {
     const cache = new PageCache(64);
     const region = new PagedRegion(createSource(), cache, 0, 100, 16);

@@ -417,6 +417,17 @@ export class PagedRegion {
   }
 
   /**
+   * Get the bytes of the page that holds a loaded range, if the range is within one page.
+   * The page starts at the multiple of `pageSize` at or before `from`.
+   * @param from Start byte (inclusive).
+   * @param to End byte (exclusive).
+   */
+  public pageBytes(from: number, to: number): Uint8Array | undefined {
+    const pageIndex = Math.floor(from / this.pageSize);
+    return to - (pageIndex * this.pageSize) <= this.pageSize + PAGE_OVERLAP ? this.pages[pageIndex]!.bytes : undefined;
+  }
+
+  /**
    * Get bytes of a loaded range. Returns a view if the range is within one page, or a copy otherwise.
    * @param from Start byte (inclusive).
    * @param to End byte (exclusive).

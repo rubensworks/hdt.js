@@ -120,7 +120,7 @@ export class FourSectionDictionary {
     pins?: PinSet,
   ): Promise<void> | undefined {
     // Strings are extracted directly if data loads synchronously
-    if (this.isResident(role) || this.shared.synchronous) {
+    if (this.loadsSynchronously(role)) {
       return undefined;
     }
     const blocks = new Map<PfcSection, Set<number>>();
@@ -156,6 +156,14 @@ export class FourSectionDictionary {
   }
 
   /**
+   * If strings of the given role can be extracted without `ensureIds`,
+   * as all data of the role is resident or missing data loads synchronously.
+   */
+  public loadsSynchronously(role: TripleComponentRole): boolean {
+    return this.isResident(role) || this.shared.synchronous;
+  }
+
+  /**
    * If all sections for the given role are fully loaded and can not be evicted.
    */
   public isResident(role: TripleComponentRole): boolean {
@@ -170,8 +178,14 @@ export class FourSectionDictionary {
    * Get the string for the given id, which must be loaded via `ensureIds`, unless data loads synchronously.
    */
   public idToString(id: number, role: TripleComponentRole): string {
-    const [ section, localId ] = this.section(id, role);
-    return section.extract(localId);
+    // Without the pair of `section`, which costs an allocation per string
+    if (role === TripleComponentRole.predicate) {
+      return this.predicates.extract(id);
+    }
+    if (id <= this.numShared) {
+      return this.shared.extract(id);
+    }
+    return (role === TripleComponentRole.subject ? this.subjects : this.objects).extract(id - this.numShared);
   }
 
   /**
