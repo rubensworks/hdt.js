@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798644727708,
+  "lastUpdate": 1798651144231,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -551,6 +551,190 @@ window.BENCHMARK_DATA = {
           {
             "name": "hdt-js create from 1M N-Triples",
             "value": 1117,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "152c6fa36f9c1e1e6ba0aa00f145a32ce264bf4c",
+          "message": "Hash and compare terms 4 bytes at a time\n\nTerms were hashed and compared one UTF-16 code unit at a time with\ncodePointAt, which made adding terms to the table about twice as slow\nas finding them in the maps of master. One-thread creation was slower\nthan on master, by about 9% on WatDiv 10.\n\nStrings are now encoded into a buffer with encodeInto, and hashed and\ncompared as 32-bit words, for which strings start at multiples of 4\nbytes in chunks and are followed by zeros. Hashes are stored next to\nids in the slots, so that a probe reads one cache line.\n\nThe first chunk is 64 KiB instead of 8 MiB, and later chunks double up\nto 8 MiB, so that small tables, such as for an update of a dataset, no\nlonger allocate 8 MiB. That made the update of one quad 3 times as slow\nin the CI benchmark.\n\nOne thread with an index, medians of rotated runs, against master:\nWatDiv 10 1.62 instead of 1.69 s, WatDiv 100 16.9 instead of 20.6 s,\nwith the same peak memory as before this change (152 and 563 MiB).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T16:14:41Z",
+          "tree_id": "27502a5e9826f2fe2f3a0f7df1d3e7da24bf604a",
+          "url": "https://github.com/rubensworks/hdt.js/commit/152c6fa36f9c1e1e6ba0aa00f145a32ce264bf4c"
+        },
+        "date": 1798651143616,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 961.2,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 1294.1,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 355.2,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 112.1,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 131.8,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 2.8,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 7.905,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 4.046,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 47.467,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 45.449,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 20.724,
+            "unit": "us"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 10.143,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 84.353,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 36.131,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 2091.246,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 11.826,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 3.49,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 3.338,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.963,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 133.5,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate",
+            "value": 26.3,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate, with a counts file",
+            "value": 0.2,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 9,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6678664,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 326.7,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 130,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 967.4,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 4.9,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 1536.1,
             "unit": "ms"
           }
         ]
