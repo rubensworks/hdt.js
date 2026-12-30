@@ -1,6 +1,6 @@
 import { HdtDataset } from '../dataset/HdtDataset';
 import type { IHdtDocumentOptions } from '../HdtDocument';
-import { HdtDocument } from '../HdtDocument';
+import { DEFAULT_CACHE_SIZE, HdtDocument } from '../HdtDocument';
 import type { HdtUnion } from '../HdtUnion';
 import { ByteSourceFile, fileExists } from '../io/ByteSourceFile';
 import { appendToUrlPath, ByteSourceHttp } from '../io/ByteSourceHttp';
@@ -40,6 +40,10 @@ export interface IOpenOptions {
    * If no index is read, for commands that read all triples in order.
    */
   noIndex?: boolean;
+  /**
+   * If the document is read once from start to end, which needs no more than the default page cache.
+   */
+  scan?: boolean;
   /**
    * Called with a message when an index, ranks file, or counts file is invalid, instead of failing.
    */
@@ -153,6 +157,7 @@ export async function openDocument(location: string, options: IOpenOptions): Pro
       counts: options.noCounts ? false : await file(options.counts),
       generateIndex: !options.noIndexGeneration && !options.noIndex,
       onWarning: options.onWarning,
+      ...options.scan ? { cacheSize: DEFAULT_CACHE_SIZE } : {},
     };
     return isUrl(location) ?
       await HdtDocument.fromUrl(location, documentOptions) :

@@ -13,7 +13,7 @@ import type * as RDF from '@rdfjs/types';
 import { BigMap, BigSet } from 'big-collections';
 import { TermConverter } from '../dictionary/TermConverter';
 import type { IHdtDocumentOptions } from '../HdtDocument';
-import { HdtDocument } from '../HdtDocument';
+import { DEFAULT_CACHE_SIZE, HdtDocument } from '../HdtDocument';
 import { HdtUnion } from '../HdtUnion';
 import { TripleDeletions } from '../triples/TripleDeletions';
 import type { QuadSource } from '../write/buildHdt';
@@ -941,7 +941,8 @@ export class HdtDataset {
       this.written.set(file, concatenate(parts));
       return { file, triples: known, deletions: [], deleted: 0 };
     }
-    const document = await HdtDocument.fromFile(path, { index: false });
+    // Writing the index has a memory limit
+    const document = await HdtDocument.fromFile(path, { index: false, cacheSize: DEFAULT_CACHE_SIZE });
     try {
       const triples = document.triples.numTriples;
       if (triples === 0) {

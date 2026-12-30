@@ -1,3 +1,5 @@
+import type { PageCache } from './PageCache';
+
 /**
  * Random-access source of bytes, such as a buffer, file, blob, or HTTP resource.
  */
@@ -26,6 +28,10 @@ export interface IByteSource {
    * The page size that works best for this source, if any.
    */
   readonly preferredPageSize?: number;
+  /**
+   * A cache that documents of this source share with other sources, which is used if no cache size is given.
+   */
+  readonly sharedCache?: PageCache;
   /**
    * The fixed cost of a read, as the number of bytes that could be read in the same time,
    * for sources of which reads have a latency, such as HTTP.
