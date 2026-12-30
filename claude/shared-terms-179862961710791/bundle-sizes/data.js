@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798637151541,
+  "lastUpdate": 1798638000097,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -151,6 +151,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/d6a6e2c84ebf4b8eecada90c4580cf360e55857c"
         },
         "date": 1798637151263,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 217398,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62832,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 220204,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 65045,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 217425,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 62853,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 220058,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 64992,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "43e7cd3f854c3fb0b44cd7d0ea86486242ec8818",
+          "message": "Fix lost writes to shared arrays that other threads were growing\n\nA thread that refreshed its views while another one grew the arrays of\nids, or of triples, one after another could get views of different\nlengths. It then checked only one of them before it wrote to all, and\ntyped arrays drop writes beyond their length, so a string lost its\noffset or hash and was added again, and a triple could lose a term.\nViews of the arrays now cover the length that all of them have.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-30T13:36:20Z",
+          "tree_id": "af5a3251f929d2181218aaa0f2546d94b33eff8c",
+          "url": "https://github.com/rubensworks/hdt.js/commit/43e7cd3f854c3fb0b44cd7d0ea86486242ec8818"
+        },
+        "date": 1798637999745,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
