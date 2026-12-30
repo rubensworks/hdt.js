@@ -25,12 +25,14 @@ export class TermTable {
   // The current chunk as words of 4 bytes, and the number of them that are used
   private words = new Int32Array(0);
   private used = 0;
-  // Per id: chunk, offset in it, and number of bytes
+  // Per id: chunk, offset in it, number of bytes and hash
   private chunkOf = new Uint32Array(1_024);
   private offsets = new Uint32Array(1_024);
   private lengths = new Uint32Array(1_024);
-  // Open addressing of pairs of a hash and an id plus one, where 0 is free
-  private slots = new Int32Array(4_096);
+  private hashes = new Uint32Array(1_024);
+  // Open addressing of ids plus one, where 0 is free.
+  // Hashes are per id, not in the slots: slots of twice the size made glibc keep more memory after rehashes.
+  private slots = new Uint32Array(2_048);
   private mask = 2_047;
   // The bytes of the string that is added, followed by zeros up to a multiple of 4 bytes
   private scratch = new Uint8Array(1_024);
@@ -57,14 +59,14 @@ export class TermTable {
       hash = Math.imul(hash ^ scratchWords[i], 16_777_619);
     }
     hash = TermTable.mix(hash);
-    const { slots, mask, lengths } = this;
+    const { slots, mask, lengths, hashes } = this;
     for (let slot = hash & mask; ; slot = (slot + 1) & mask) {
-      const entry = slots[(2 * slot) + 1];
+      const entry = slots[slot];
       if (entry === 0) {
         return this.insert(length, count, hash, slot);
       }
       const id = entry - 1;
-      if (slots[2 * slot] === hash && lengths[id] === length && this.equals(id, count)) {
+      if (hashes[id] === hash && lengths[id] === length && this.equals(id, count)) {
         return id;
       }
     }
@@ -132,7 +134,8 @@ export class TermTable {
     this.chunkOf = new Uint32Array(1_024);
     this.offsets = new Uint32Array(1_024);
     this.lengths = new Uint32Array(1_024);
-    this.slots = new Int32Array(4_096);
+    this.hashes = new Uint32Array(1_024);
+    this.slots = new Uint32Array(2_048);
     this.mask = 2_047;
     this.scratch = new Uint8Array(1_024);
     this.scratchWords = new Int32Array(this.scratch.buffer);
@@ -143,7 +146,7 @@ export class TermTable {
     hash = Math.imul(hash, -2_048_144_789);
     hash ^= hash >>> 13;
     hash = Math.imul(hash, -1_028_477_387);
-    return hash ^ (hash >>> 16);
+    return (hash ^ (hash >>> 16)) >>> 0;
   }
 
   /**
@@ -207,6 +210,7 @@ export class TermTable {
       this.chunkOf = TermTable.grow(this.chunkOf);
       this.offsets = TermTable.grow(this.offsets);
       this.lengths = TermTable.grow(this.lengths);
+      this.hashes = TermTable.grow(this.hashes);
     }
     if (this.chunks.length === 0 || this.used + count > this.words.length) {
       const size = Math.min(FIRST_CHUNK_SIZE * (2 ** this.chunks.length), CHUNK_SIZE);
@@ -225,8 +229,8 @@ export class TermTable {
     this.lengths[id] = length;
     this.used += count;
     this.byteLength += length;
-    this.slots[2 * slot] = hash;
-    this.slots[(2 * slot) + 1] = id + 1;
+    this.hashes[id] = hash;
+    this.slots[slot] = id + 1;
     // At most half of the slots are used
     if (this.size * 2 > this.mask + 1) {
       this.rehash();
@@ -235,21 +239,15 @@ export class TermTable {
   }
 
   private rehash(): void {
-    const previous = this.slots;
-    // Twice as many pairs
-    const slots = new Int32Array(previous.length * 2);
-    const mask = previous.length - 1;
-    for (let i = 0; i < previous.length; i += 2) {
-      const entry = previous[i + 1];
-      if (entry !== 0) {
-        const hash = previous[i];
-        let slot = hash & mask;
-        while (slots[(2 * slot) + 1] !== 0) {
-          slot = (slot + 1) & mask;
-        }
-        slots[2 * slot] = hash;
-        slots[(2 * slot) + 1] = entry;
+    const slots = new Uint32Array(this.slots.length * 2);
+    const mask = slots.length - 1;
+    const { hashes } = this;
+    for (let id = 0; id < this.size; id++) {
+      let slot = hashes[id] & mask;
+      while (slots[slot] !== 0) {
+        slot = (slot + 1) & mask;
       }
+      slots[slot] = id + 1;
     }
     this.slots = slots;
     this.mask = mask;
