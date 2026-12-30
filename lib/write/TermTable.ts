@@ -1,4 +1,6 @@
-// Bytes per chunk of the UTF-8 bytes of strings, of which longer strings get their own chunk
+// Bytes of the first chunk of the UTF-8 bytes of strings, after which each chunk is twice as large up to the
+// largest size, so that small tables take little memory. Longer strings get their own chunk.
+const FIRST_CHUNK_SIZE = 65_536;
 const CHUNK_SIZE = 8_388_608;
 // Below this number of strings, a range is sorted by insertion sort
 const INSERTION_SORT_LENGTH = 12;
@@ -6,6 +8,8 @@ const INSERTION_SORT_LENGTH = 12;
 /**
  * Strings with ids in order of insertion, which are stored as UTF-8 bytes in buffers instead of as strings,
  * so that they take less memory, which is returned to the system once the table is released.
+ * Strings are hashed and compared 4 bytes at a time, for which each starts at a multiple of 4 bytes
+ * and is followed by zeros up to the next one.
  */
 export class TermTable {
   /**
@@ -17,41 +21,50 @@ export class TermTable {
    */
   public byteLength = 0;
   private chunks: Uint8Array[] = [];
-  private chunk = new Uint8Array(0);
+  private chunkWords: Int32Array[] = [];
+  // The current chunk as words of 4 bytes, and the number of them that are used
+  private words = new Int32Array(0);
   private used = 0;
-  // Per id: chunk, offset in it, number of bytes, and hash
+  // Per id: chunk, offset in it, and number of bytes
   private chunkOf = new Uint32Array(1_024);
   private offsets = new Uint32Array(1_024);
   private lengths = new Uint32Array(1_024);
-  private hashes = new Uint32Array(1_024);
-  // Open addressing of ids plus one, where 0 is free
-  private slots = new Uint32Array(2_048);
+  // Open addressing of pairs of a hash and an id plus one, where 0 is free
+  private slots = new Int32Array(4_096);
   private mask = 2_047;
+  // The bytes of the string that is added, followed by zeros up to a multiple of 4 bytes
   private scratch = new Uint8Array(1_024);
+  private scratchWords = new Int32Array(this.scratch.buffer);
   private readonly encoder = new TextEncoder();
 
   /**
    * Get the id of a string, which is added if it is new.
    */
   public add(value: string): number {
-    const length = value.length;
-    let hash = -2_128_831_035;
-    for (let i = 0; i < length; i++) {
-      const code = value.codePointAt(i)!;
-      if (code >= 128) {
-        return this.addBytes(this.encode(value));
-      }
-      hash = Math.imul(hash ^ code, 16_777_619);
+    // At most 3 bytes per UTF-16 code unit, and 3 bytes of zeros
+    if ((value.length * 3) + 3 > this.scratch.length) {
+      this.scratch = new Uint8Array(4 * Math.ceil(((value.length * 3) + 3) / 4));
+      this.scratchWords = new Int32Array(this.scratch.buffer);
+    }
+    const { scratch, scratchWords } = this;
+    const length = this.encoder.encodeInto(value, scratch).written;
+    scratch[length] = 0;
+    scratch[length + 1] = 0;
+    scratch[length + 2] = 0;
+    const count = (length + 3) >>> 2;
+    let hash = length;
+    for (let i = 0; i < count; i++) {
+      hash = Math.imul(hash ^ scratchWords[i], 16_777_619);
     }
     hash = TermTable.mix(hash);
-    const { slots, mask, hashes, lengths } = this;
+    const { slots, mask, lengths } = this;
     for (let slot = hash & mask; ; slot = (slot + 1) & mask) {
-      const entry = slots[slot];
+      const entry = slots[(2 * slot) + 1];
       if (entry === 0) {
-        return this.insertAscii(value, hash, slot);
+        return this.insert(length, count, hash, slot);
       }
       const id = entry - 1;
-      if (hashes[id] === hash && lengths[id] === length && this.equalsAscii(id, value)) {
+      if (slots[2 * slot] === hash && lengths[id] === length && this.equals(id, count)) {
         return id;
       }
     }
@@ -111,16 +124,18 @@ export class TermTable {
    */
   public release(): void {
     this.chunks = [];
-    this.chunk = new Uint8Array(0);
+    this.chunkWords = [];
+    this.words = new Int32Array(0);
     this.used = 0;
     this.size = 0;
     this.byteLength = 0;
     this.chunkOf = new Uint32Array(1_024);
     this.offsets = new Uint32Array(1_024);
     this.lengths = new Uint32Array(1_024);
-    this.hashes = new Uint32Array(1_024);
-    this.slots = new Uint32Array(2_048);
+    this.slots = new Int32Array(4_096);
     this.mask = 2_047;
+    this.scratch = new Uint8Array(1_024);
+    this.scratchWords = new Int32Array(this.scratch.buffer);
   }
 
   private static mix(hash: number): number {
@@ -128,7 +143,7 @@ export class TermTable {
     hash = Math.imul(hash, -2_048_144_789);
     hash ^= hash >>> 13;
     hash = Math.imul(hash, -1_028_477_387);
-    return (hash ^ (hash >>> 16)) >>> 0;
+    return hash ^ (hash >>> 16);
   }
 
   /**
@@ -168,22 +183,15 @@ export class TermTable {
     return this.lengths[left] - this.lengths[right];
   }
 
-  private equalsAscii(id: number, value: string): boolean {
-    const chunk = this.chunks[this.chunkOf[id]];
-    const offset = this.offsets[id];
-    for (let i = 0; i < value.length; i++) {
-      if (chunk[offset + i] !== value.codePointAt(i)!) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private equalsBytes(id: number, bytes: Uint8Array): boolean {
-    const chunk = this.chunks[this.chunkOf[id]];
-    const offset = this.offsets[id];
-    for (const [ i, byte ] of bytes.entries()) {
-      if (chunk[offset + i] !== byte) {
+  /**
+   * If the string with the given id has the words of the string that is added, of which the lengths are equal.
+   */
+  private equals(id: number, count: number): boolean {
+    const words = this.chunkWords[this.chunkOf[id]];
+    const start = this.offsets[id] >>> 2;
+    const { scratchWords } = this;
+    for (let i = 0; i < count; i++) {
+      if (words[start + i] !== scratchWords[i]) {
         return false;
       }
     }
@@ -191,86 +199,57 @@ export class TermTable {
   }
 
   /**
-   * The UTF-8 bytes of a string, in a buffer that is reused.
+   * Give the string that is added an id, and copy its words into the current chunk.
    */
-  private encode(value: string): Uint8Array {
-    // At most 3 bytes per UTF-16 code unit
-    if (value.length * 3 > this.scratch.length) {
-      this.scratch = new Uint8Array(value.length * 3);
-    }
-    return this.scratch.subarray(0, this.encoder.encodeInto(value, this.scratch).written);
-  }
-
-  private addBytes(bytes: Uint8Array): number {
-    let hash = -2_128_831_035;
-    for (const byte of bytes) {
-      hash = Math.imul(hash ^ byte, 16_777_619);
-    }
-    hash = TermTable.mix(hash);
-    const { slots, mask, hashes, lengths } = this;
-    for (let slot = hash & mask; ; slot = (slot + 1) & mask) {
-      const entry = slots[slot];
-      if (entry === 0) {
-        const id = this.allocate(bytes.length, hash, slot);
-        this.chunk.set(bytes, this.offsets[id]);
-        return id;
-      }
-      const id = entry - 1;
-      if (hashes[id] === hash && lengths[id] === bytes.length && this.equalsBytes(id, bytes)) {
-        return id;
-      }
-    }
-  }
-
-  private insertAscii(value: string, hash: number, slot: number): number {
-    const id = this.allocate(value.length, hash, slot);
-    const { chunk } = this;
-    const offset = this.offsets[id];
-    for (let i = 0; i < value.length; i++) {
-      chunk[offset + i] = value.codePointAt(i)!;
-    }
-    return id;
-  }
-
-  /**
-   * Give a new string of the given number of bytes an id and room in the current chunk.
-   */
-  private allocate(length: number, hash: number, slot: number): number {
+  private insert(length: number, count: number, hash: number, slot: number): number {
     const id = this.size++;
     if (id === this.lengths.length) {
       this.chunkOf = TermTable.grow(this.chunkOf);
       this.offsets = TermTable.grow(this.offsets);
       this.lengths = TermTable.grow(this.lengths);
-      this.hashes = TermTable.grow(this.hashes);
     }
-    if (this.chunks.length === 0 || this.used + length > this.chunk.length) {
-      this.chunk = new Uint8Array(Math.max(CHUNK_SIZE, length));
-      this.chunks.push(this.chunk);
+    if (this.chunks.length === 0 || this.used + count > this.words.length) {
+      const size = Math.min(FIRST_CHUNK_SIZE * (2 ** this.chunks.length), CHUNK_SIZE);
+      const chunk = new Uint8Array(Math.max(size, 4 * count));
+      this.words = new Int32Array(chunk.buffer);
+      this.chunks.push(chunk);
+      this.chunkWords.push(this.words);
       this.used = 0;
     }
+    const { words, scratchWords, used } = this;
+    for (let i = 0; i < count; i++) {
+      words[used + i] = scratchWords[i];
+    }
     this.chunkOf[id] = this.chunks.length - 1;
-    this.offsets[id] = this.used;
+    this.offsets[id] = 4 * used;
     this.lengths[id] = length;
-    this.hashes[id] = hash;
-    this.used += length;
+    this.used += count;
     this.byteLength += length;
-    this.slots[slot] = id + 1;
+    this.slots[2 * slot] = hash;
+    this.slots[(2 * slot) + 1] = id + 1;
     // At most half of the slots are used
-    if (this.size * 2 > this.slots.length) {
+    if (this.size * 2 > this.mask + 1) {
       this.rehash();
     }
     return id;
   }
 
   private rehash(): void {
-    const slots = new Uint32Array(this.slots.length * 2);
-    const mask = slots.length - 1;
-    for (let id = 0; id < this.size; id++) {
-      let slot = this.hashes[id] & mask;
-      while (slots[slot] !== 0) {
-        slot = (slot + 1) & mask;
+    const previous = this.slots;
+    // Twice as many pairs
+    const slots = new Int32Array(previous.length * 2);
+    const mask = previous.length - 1;
+    for (let i = 0; i < previous.length; i += 2) {
+      const entry = previous[i + 1];
+      if (entry !== 0) {
+        const hash = previous[i];
+        let slot = hash & mask;
+        while (slots[(2 * slot) + 1] !== 0) {
+          slot = (slot + 1) & mask;
+        }
+        slots[2 * slot] = hash;
+        slots[(2 * slot) + 1] = entry;
       }
-      slots[slot] = id + 1;
     }
     this.slots = slots;
     this.mask = mask;
