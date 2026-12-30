@@ -191,6 +191,10 @@ describe('serializeInputs', () => {
     // Larger ones are read by workers
     await expect(serialize([ join(directory, 'data.nt.gz') ])).resolves.toEqual(expected);
     expect(workers).toHaveBeenCalledTimes(4);
+    // With a small young generation, which they would otherwise each fill with garbage
+    expect(workers).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      resourceLimits: { maxYoungGenerationSizeMb: 16 },
+    }));
   });
 
   it('writes the same HDT file as a single thread of compressed N-Quads, and of empty standard input', async() => {

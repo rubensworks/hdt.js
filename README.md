@@ -362,7 +362,10 @@ const quads = await engine.queryQuads('CONSTRUCT WHERE { ?s ?p ?o }', { sources:
 await pipeline(Readable.from(serializeHdt(quads)), createWriteStream('data.hdt'));
 ```
 
-The dictionary and triples are the same as hdt-cpp produces from the same N-Triples.
+The dictionary and triples are the same as hdt-cpp produces from the same N-Triples,
+except that object ids take the bits of the largest object id instead of those of the number of triples,
+as the Rust hdt crate and the disk-based creation of qEndpoint do, which makes files about 5% smaller.
+hdt-cpp, hdt-java and the Rust crate read them.
 Graphs are ignored, duplicate triples are removed,
 and literals of type `xsd:string` are written without datatype, as RDF/JS does not distinguish them from plain literals.
 The header can be configured via the `baseIri` and `issued` options.

@@ -42,7 +42,8 @@ export type TripleStringBatches = AsyncIterable<string[]> | Iterable<string[]>;
 type AddTriple = (subject: string, predicate: string, object: string) => Promise<void> | undefined | void;
 
 /**
- * Serialize quads into an HDT file, with the same dictionary and triples as hdt-cpp would produce.
+ * Serialize quads into an HDT file, with the same dictionary and triples as hdt-cpp would produce,
+ * apart from the bits of object ids.
  * Graphs of quads are ignored, and duplicate triples are removed.
  * Quads are collected in memory, and if they exceed the memory budget, they are written in chunks that are merged.
  * The result is the same either way.

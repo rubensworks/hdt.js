@@ -180,10 +180,16 @@ export class PagedRegion {
     }
     const missing: number[] = [];
     const needed: number[] = [];
+    let previous = -1;
     for (let r = 0; r < ranges.length; r += 2) {
       const first = Math.floor(ranges[r] / this.pageSize);
       const last = Math.min(this.pages.length - 1, Math.floor((ranges[r + 1] - 1) / this.pageSize));
       for (let i = first; i <= last; i++) {
+        // Consecutive ranges mostly share pages, which are only needed once
+        if (i === previous) {
+          continue;
+        }
+        previous = i;
         needed.push(i);
         const page = this.pages[i];
         if (page) {

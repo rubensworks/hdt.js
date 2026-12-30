@@ -64,6 +64,9 @@ const PIECE_SIZE = 8_388_608;
 const MINIMUM_PIECES = 4;
 // Number of bytes that are read at once when finding the start of a line
 const READ_SIZE = 65_536;
+// The maximum size in MiB of the young generation of the V8 heap of each worker, which parsing fills with garbage.
+// By default it can grow to more than 100 MiB, which each thread would take beside its share of the memory budget.
+const WORKER_YOUNG_GENERATION_MB = 16;
 
 /**
  * An input of which workers take pieces.
@@ -491,7 +494,10 @@ function chunkWriter(workers: Worker[]): (task: ISharedChunkTask) => Promise<voi
   let fail: (error: Error) => void;
   return task => new Promise<void>((resolve, reject) => {
     if (!worker) {
-      worker = new Worker(join(__dirname, 'partWorker.js'), { workerData: { chunks: true }});
+      worker = new Worker(join(__dirname, 'partWorker.js'), {
+        workerData: { chunks: true },
+        resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_GENERATION_MB },
+      });
       workers.push(worker);
       worker.on('error', (error: Error) => fail(error));
       worker.on('exit', () => fail(new CliError('A worker stopped without a result')));
@@ -557,7 +563,10 @@ async function collectShared(
         Atomics.store(state, BLOCKED, Number(full === generation));
       };
       for (let index = 0; index < plan.workers; index++) {
-        const worker = new Worker(join(__dirname, 'partWorker.js'), { workerData: task });
+        const worker = new Worker(join(__dirname, 'partWorker.js'), {
+          workerData: task,
+          resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_GENERATION_MB },
+        });
         workers.push(worker);
         running.set(worker, 0);
         const stopped = (): void => reject(new CliError('A worker stopped without a result'));
@@ -618,7 +627,10 @@ async function* abortable<T>(batches: AsyncIterable<T>, aborted: { error?: Error
  * @return If the worker wrote the file, which it does not if no pieces were left.
  */
 async function runWorker(task: IPartTask, pieces: Pieces, workers: Worker[]): Promise<boolean> {
-  const worker = new Worker(join(__dirname, 'partWorker.js'), { workerData: task });
+  const worker = new Worker(join(__dirname, 'partWorker.js'), {
+    workerData: task,
+    resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_GENERATION_MB },
+  });
   workers.push(worker);
   try {
     return await new Promise<boolean>((resolve, reject) => {
