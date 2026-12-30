@@ -21,19 +21,17 @@ async function bytesOf(part: IHdtPart): Promise<Buffer> {
 }
 
 describe('LogArrayStream', () => {
-  it('writes values like a log array, and copies them with fewer bits across chunks', async() => {
+  it('writes values like a log array across chunks', async() => {
     const storage = new ChunkStorageMemory();
     const values = Array.from({ length: 600_000 }, (_, i) => (i * 7_919) % 1_000_003);
     const array = new LogArrayStream(33, await storage.createFile());
     for (const value of values) {
       array.push(value);
     }
-    const copy = await array.copy(20, await storage.createFile());
     const cache = new PageCache(Number.POSITIVE_INFINITY);
     const expected = async(bits: number): Promise<Buffer> =>
       Buffer.concat(await LogArray.fromValues(values, bits, cache).serialize());
     expect((await bytesOf(array.part())).equals(await expected(33))).toBe(true);
-    expect((await bytesOf(copy.part())).equals(await expected(20))).toBe(true);
   });
 });
 

@@ -555,13 +555,11 @@ export async function mergeTriples(
     }
   }
 
-  const maxTriples = documents.reduce((sum, document) => sum + document.triples.numTriples, 0);
   const output = new TriplesOutput(
     dictionary.numPredicates,
     numShared + dictionary.numObjects,
-    maxTriples,
     create ?
-        { ys: await create(), zs: await create(), yEnds: await create(), zEnds: await create(), create } :
+        { ys: await create(), zs: await create(), yEnds: await create(), zEnds: await create() } :
       undefined,
   );
   const group: ISubjectCursor[] = [];
@@ -651,7 +649,6 @@ export interface ITriplesFiles {
   zs: ITemporaryFile;
   yEnds: ITemporaryFile;
   zEnds: ITemporaryFile;
-  create: () => Promise<ITemporaryFile>;
 }
 
 /**
@@ -676,21 +673,20 @@ export class TriplesOutput {
   /**
    * @param numPredicates The number of predicates.
    * @param numObjects The number of objects.
-   * @param maxTriples The maximum number of triples.
    * @param files Temporary files for the parts, or undefined to keep them in memory.
    */
-  public constructor(numPredicates: number, numObjects: number, maxTriples: number, files?: ITriplesFiles) {
+  public constructor(numPredicates: number, numObjects: number, files?: ITriplesFiles) {
     this.predicateBits = bitsFor(numPredicates);
     this.files = files;
-    // Like hdt-cpp, predicates use the bits of the largest predicate, and objects the bits of the number of triples
+    // Predicates and objects use the bits of the largest id
     if (files) {
       this.ys = new LogArrayStream(this.predicateBits, files.ys);
-      this.zs = new LogArrayStream(bitsFor(maxTriples), files.zs);
+      this.zs = new LogArrayStream(bitsFor(numObjects), files.zs);
       this.yEnds = new BitmapStream(files.yEnds);
       this.zEnds = new BitmapStream(files.zEnds);
     } else {
       this.ys = new LogArrayWriter(this.predicateBits);
-      this.zs = new LogArrayWriter(bitsFor(maxTriples));
+      this.zs = new LogArrayWriter(bitsFor(numObjects));
       this.yEnds = new BitmapWriter();
       this.zEnds = new BitmapWriter();
     }
@@ -823,37 +819,23 @@ export class TriplesOutput {
       this.zEnds.set(0);
     }
     if (this.files) {
-      let zs = <LogArrayStream> this.zs;
-      if (zs.bits !== bitsFor(numZ)) {
-        // Fewer triples remained than at most, after removing duplicates
-        zs = await zs.copy(bitsFor(numZ), await this.files.create());
-      }
       return {
         numTriples: numZ,
         parts: [
           (<BitmapStream> this.yEnds).part(Math.max(1, numY)),
           (<BitmapStream> this.zEnds).part(Math.max(1, numZ)),
           (<LogArrayStream> this.ys).part(),
-          zs.part(),
+          (<LogArrayStream> this.zs).part(),
         ],
       };
     }
     const cache = new PageCache(Number.POSITIVE_INFINITY);
-    let arrayZ = (<LogArrayWriter> this.zs).build(cache);
-    if (arrayZ.bits !== bitsFor(numZ)) {
-      // Fewer triples remained than at most, after removing duplicates
-      const zs = new LogArrayWriter(bitsFor(numZ));
-      for (let z = 0; z < numZ; z++) {
-        zs.push(arrayZ.get(z));
-      }
-      arrayZ = zs.build(cache);
-    }
     return {
       numTriples: numZ,
       bitmapY: (<BitmapWriter> this.yEnds).build(Math.max(1, numY)),
       bitmapZ: (<BitmapWriter> this.zEnds).build(Math.max(1, numZ)),
       arrayY: (<LogArrayWriter> this.ys).build(cache),
-      arrayZ,
+      arrayZ: (<LogArrayWriter> this.zs).build(cache),
     };
   }
 }
