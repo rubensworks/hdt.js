@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798551151775,
+  "lastUpdate": 1798637348336,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -2903,6 +2903,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/18b05d132bcb90d75ec057ff2bb6b8dbc3c62aa2"
         },
         "date": 1798551151358,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 212745,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61387,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 215560,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63623,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 212772,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61409,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 215414,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63571,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "79cfb89e750a682944d95bfe3e7e4ffed8f37a2b",
+          "message": "Cap the young generation of create workers (#32)\n\nThis reduces memory usage when multiple threads are enabled.",
+          "timestamp": "2026-12-30T14:27:44+01:00",
+          "tree_id": "a427441de1c8820fbb64768312b49bd715f10510",
+          "url": "https://github.com/rubensworks/hdt.js/commit/79cfb89e750a682944d95bfe3e7e4ffed8f37a2b"
+        },
+        "date": 1798637347829,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
