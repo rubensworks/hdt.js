@@ -133,9 +133,9 @@ describe('SharedTermTable', () => {
     expect(table.add('<a>')).toBe(0);
     expect(table.add('"é"')).toBe(1);
     // Strings are found without locks before they are added
-    jest.spyOn(<any> table, 'findAscii').mockReturnValueOnce(-1);
-    jest.spyOn(<any> table, 'findBytes').mockReturnValueOnce(-1);
+    const find = jest.spyOn(<any> table, 'find').mockReturnValueOnce(-1);
     expect(table.add('<a>')).toBe(0);
+    find.mockReturnValueOnce(-1);
     expect(table.add('"é"')).toBe(1);
     expect(table.size).toBe(2);
   });

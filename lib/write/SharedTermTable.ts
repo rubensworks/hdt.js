@@ -43,6 +43,8 @@ export interface ISharedTermTableBuffers {
 /**
  * Strings with ids, as UTF-8 bytes in shared memory, which threads can add to at the same time.
  * Ids are given in order of insertion over all threads, and finding existing strings needs no lock.
+ * Strings are hashed and compared 4 bytes at a time, for which each starts at a multiple of 4 bytes
+ * and is followed by zeros up to the next one.
  */
 export class SharedTermTable {
   public readonly buffers: ISharedTermTableBuffers;
@@ -50,6 +52,7 @@ export class SharedTermTable {
   // Views of a fixed length, as views that track the length of a growable buffer are much slower to access,
   // which are replaced once they are too short
   private bytesView: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  private wordsView: Int32Array<ArrayBufferLike> = new Int32Array(0);
   private offsets: Float64Array<ArrayBufferLike> = new Float64Array(0);
   private lengths: Uint32Array<ArrayBufferLike> = new Uint32Array(0);
   private hashes: Uint32Array<ArrayBufferLike> = new Uint32Array(0);
@@ -63,7 +66,9 @@ export class SharedTermTable {
   private used = BLOCK_SIZE;
   // The bytes of strings that this thread added and did not count yet
   private uncounted = 0;
+  // The bytes of the string that is added, followed by zeros up to a multiple of 4 bytes
   private scratch = new Uint8Array(1_024);
+  private scratchWords = new Int32Array(this.scratch.buffer);
   private readonly encoder = new TextEncoder();
 
   public constructor(buffers: ISharedTermTableBuffers = SharedTermTable.allocate()) {
@@ -78,7 +83,13 @@ export class SharedTermTable {
    */
   public refresh(): void {
     this.refreshIds();
-    this.bytesView = new Uint8Array(this.buffers.bytes, 0, this.buffers.bytes.byteLength);
+    this.refreshBytes();
+  }
+
+  private refreshBytes(): void {
+    const { bytes } = this.buffers;
+    this.bytesView = new Uint8Array(bytes, 0, bytes.byteLength);
+    this.wordsView = new Int32Array(bytes, 0, bytes.byteLength / 4);
   }
 
   private refreshIds(): void {
@@ -171,17 +182,23 @@ export class SharedTermTable {
    * Get the id of a string, which is added if it is new.
    */
   public add(value: string): number {
-    const length = value.length;
-    let hash = -2_128_831_035;
-    for (let i = 0; i < length; i++) {
-      const code = value.codePointAt(i)!;
-      if (code >= 128) {
-        return this.addBytes(this.encode(value));
-      }
-      hash = Math.imul(hash ^ code, 16_777_619);
+    // At most 3 bytes per UTF-16 code unit, and 3 bytes of zeros
+    if ((value.length * 3) + 3 > this.scratch.length) {
+      this.scratch = new Uint8Array(4 * Math.ceil(((value.length * 3) + 3) / 4));
+      this.scratchWords = new Int32Array(this.scratch.buffer);
+    }
+    const { scratch, scratchWords } = this;
+    const length = this.encoder.encodeInto(value, scratch).written;
+    scratch[length] = 0;
+    scratch[length + 1] = 0;
+    scratch[length + 2] = 0;
+    const count = (length + 3) >>> 2;
+    let hash = length;
+    for (let i = 0; i < count; i++) {
+      hash = Math.imul(hash ^ scratchWords[i], 16_777_619);
     }
     hash = SharedTermTable.mix(hash);
-    const found = this.findAscii(value, hash);
+    const found = this.find(length, count, hash);
     if (found >= 0) {
       return found;
     }
@@ -189,15 +206,15 @@ export class SharedTermTable {
     this.lock(segment);
     try {
       // Another thread may have added it meanwhile
-      const again = this.findAscii(value, hash);
+      const again = this.find(length, count, hash);
       if (again >= 0) {
         return again;
       }
       const id = this.allocate(length, hash);
-      const { bytesView } = this;
-      const offset = this.offsets[id];
-      for (let i = 0; i < length; i++) {
-        bytesView[offset + i] = value.codePointAt(i)!;
+      const { wordsView } = this;
+      const start = this.offsets[id] / 4;
+      for (let i = 0; i < count; i++) {
+        wordsView[start + i] = scratchWords[i];
       }
       this.insert(segment, id, hash);
       return id;
@@ -273,9 +290,9 @@ export class SharedTermTable {
   }
 
   /**
-   * The id of a string that has no other characters than ASCII, or -1 if it may not have been added.
+   * The id of the string that is added, or -1 if it may not have been added.
    */
-  private findAscii(value: string, hash: number): number {
+  private find(length: number, count: number, hash: number): number {
     const segment = hash >>> (32 - SEGMENT_BITS);
     const mask = (INITIAL_SLOTS << Atomics.load(this.control, 2 + (segment * SEGMENT_STRIDE) + DOUBLINGS)) - 1;
     const slots = this.slotsOf(segment, mask);
@@ -289,93 +306,29 @@ export class SharedTermTable {
       if (id >= this.hashes.length) {
         this.refreshIds();
       }
-      if (this.hashes[id] === hash && this.lengths[id] === value.length && this.equalsAscii(id, value)) {
+      if (this.hashes[id] === hash && this.lengths[id] === length && this.equals(id, count)) {
         return id;
       }
     }
     return -1;
   }
 
-  private findBytes(bytes: Uint8Array, hash: number): number {
-    const segment = hash >>> (32 - SEGMENT_BITS);
-    const mask = (INITIAL_SLOTS << Atomics.load(this.control, 2 + (segment * SEGMENT_STRIDE) + DOUBLINGS)) - 1;
-    const slots = this.slotsOf(segment, mask);
-    // Slots are at most half used, but threads that grow the segment meanwhile can fill the ones that are probed
-    for (let slot = hash & mask, probes = 0; probes <= mask; slot = (slot + 1) & mask, probes++) {
-      const entry = Atomics.load(slots, slot);
-      if (entry === 0) {
-        break;
-      }
-      const id = entry - 1;
-      if (id >= this.hashes.length) {
-        this.refreshIds();
-      }
-      if (this.hashes[id] === hash && this.lengths[id] === bytes.length && this.equalsBytes(id, bytes)) {
-        return id;
-      }
-    }
-    return -1;
-  }
-
-  private addBytes(bytes: Uint8Array): number {
-    let hash = -2_128_831_035;
-    for (const byte of bytes) {
-      hash = Math.imul(hash ^ byte, 16_777_619);
-    }
-    hash = SharedTermTable.mix(hash);
-    const found = this.findBytes(bytes, hash);
-    if (found >= 0) {
-      return found;
-    }
-    const segment = hash >>> (32 - SEGMENT_BITS);
-    this.lock(segment);
-    try {
-      const again = this.findBytes(bytes, hash);
-      if (again >= 0) {
-        return again;
-      }
-      const id = this.allocate(bytes.length, hash);
-      this.bytesView.set(bytes, this.offsets[id]);
-      this.insert(segment, id, hash);
-      return id;
-    } finally {
-      this.unlock(segment);
-    }
-  }
-
-  private equalsAscii(id: number, value: string): boolean {
+  /**
+   * If the string with the given id has the words of the string that is added, of which the lengths are equal.
+   */
+  private equals(id: number, count: number): boolean {
     const offset = this.offsets[id];
     if (offset + this.lengths[id] > this.bytesView.length) {
       this.refresh();
     }
-    const { bytesView } = this;
-    for (let i = 0; i < value.length; i++) {
-      if (bytesView[offset + i] !== value.codePointAt(i)!) {
+    const { wordsView, scratchWords } = this;
+    const start = offset / 4;
+    for (let i = 0; i < count; i++) {
+      if (wordsView[start + i] !== scratchWords[i]) {
         return false;
       }
     }
     return true;
-  }
-
-  private equalsBytes(id: number, bytes: Uint8Array): boolean {
-    const offset = this.offsets[id];
-    if (offset + this.lengths[id] > this.bytesView.length) {
-      this.refresh();
-    }
-    const { bytesView } = this;
-    for (const [ i, byte ] of bytes.entries()) {
-      if (bytesView[offset + i] !== byte) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private encode(value: string): Uint8Array {
-    if (value.length * 3 > this.scratch.length) {
-      this.scratch = new Uint8Array(value.length * 3);
-    }
-    return this.scratch.subarray(0, this.encoder.encodeInto(value, this.scratch).written);
   }
 
   /**
@@ -387,13 +340,15 @@ export class SharedTermTable {
     if (id < 0) {
       throw new Error(TOO_MANY);
     }
-    if (this.used + length > BLOCK_SIZE) {
-      const blocks = Math.max(1, Math.ceil(length / BLOCK_SIZE));
+    // Up to the next multiple of 4 bytes
+    const size = 4 * Math.ceil(length / 4);
+    if (this.used + size > BLOCK_SIZE) {
+      const blocks = Math.max(1, Math.ceil(size / BLOCK_SIZE));
       this.block = Atomics.add(this.control, NEXT_BLOCK, blocks);
       this.used = 0;
       if ((this.block + blocks) * BLOCK_SIZE > this.bytesView.length) {
         ensure(this.buffers.bytes, (this.block + blocks) * BLOCK_SIZE, TOO_MANY);
-        this.bytesView = new Uint8Array(this.buffers.bytes, 0, this.buffers.bytes.byteLength);
+        this.refreshBytes();
       }
     }
     if (this.lengths.length <= id) {
@@ -408,7 +363,7 @@ export class SharedTermTable {
     this.offsets[id] = (this.block * BLOCK_SIZE) + this.used;
     this.lengths[id] = length;
     this.hashes[id] = hash;
-    this.used += length;
+    this.used += size;
     this.uncounted += length;
     return id;
   }
