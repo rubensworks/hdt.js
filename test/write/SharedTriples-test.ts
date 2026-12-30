@@ -1,3 +1,4 @@
+import { ensure } from '../../lib/write/growable';
 import { SharedTriples } from '../../lib/write/SharedTriples';
 
 function triplesOf(compacted: ReturnType<SharedTriples['compact']>): string[] {
@@ -41,6 +42,20 @@ describe('SharedTriples', () => {
     expect(last.map(({ used }) => used)).toEqual([ 3_000, 30, block, 100, block ]);
     expect(threads[0].count(last)).toBe(expected.length);
     expect(triplesOf(threads[0].compact(last))).toEqual(expected.sort());
+  });
+
+  it('keeps the triples of blocks of which another thread grew some of the arrays', () => {
+    const block = 4_096;
+    const triples = new SharedTriples();
+    // Another thread is growing the arrays
+    ensure(triples.buffers.subjects, 4 * block * 4, '');
+    const expected: string[] = [];
+    for (let i = 0; i < 2 * block; i++) {
+      triples.add(i, i + 1, i + 2);
+      expected.push(`${i} ${i + 1} ${i + 2}`);
+    }
+    const last = [ triples.last ];
+    expect(triplesOf(triples.compact(last))).toEqual(expected.sort());
   });
 
   it('removes all triples once cleared', () => {

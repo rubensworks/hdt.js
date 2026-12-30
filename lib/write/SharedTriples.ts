@@ -105,9 +105,15 @@ export class SharedTriples {
         ensure(buffers.subjects, bytes, TOO_MANY);
         ensure(buffers.predicates, bytes, TOO_MANY);
         ensure(buffers.objects, bytes, TOO_MANY);
-        this.subjects = new Uint32Array(buffers.subjects, 0, buffers.subjects.byteLength / 4);
-        this.predicates = new Uint32Array(buffers.predicates, 0, buffers.predicates.byteLength / 4);
-        this.objects = new Uint32Array(buffers.objects, 0, buffers.objects.byteLength / 4);
+        // Other threads may have grown some of the arrays but not yet the others, so the views have the same length
+        const length = Math.min(
+          buffers.subjects.byteLength,
+          buffers.predicates.byteLength,
+          buffers.objects.byteLength,
+        ) / 4;
+        this.subjects = new Uint32Array(buffers.subjects, 0, length);
+        this.predicates = new Uint32Array(buffers.predicates, 0, length);
+        this.objects = new Uint32Array(buffers.objects, 0, length);
       }
     }
     this.subjects[this.next] = subject;

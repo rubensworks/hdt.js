@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { sortUtf8 } from '../../lib/write/compareUtf8';
+import { ensure } from '../../lib/write/growable';
 import { SharedTermTable } from '../../lib/write/SharedTermTable';
 
 const decoder = new TextDecoder();
@@ -146,6 +147,20 @@ describe('SharedTermTable', () => {
     await releaseLater(table, 2, () => expect(table.add('"é"')).toBe(1));
     expect(table.add('<a>')).toBe(0);
     expect(table.add('"é"')).toBe(1);
+  });
+
+  it('finds strings of which another thread grew some of the arrays of ids', () => {
+    const buffers = SharedTermTable.allocate();
+    // Another thread is growing the arrays
+    ensure(buffers.offsets, 1_024 * 8, '');
+    ensure(buffers.lengths, 1_024 * 4, '');
+    const table = new SharedTermTable(buffers);
+    expect(table.add('<a>')).toBe(0);
+    expect(table.add('"é"')).toBe(1);
+    expect(table.add('<a>')).toBe(0);
+    expect(table.add('"é"')).toBe(1);
+    expect(table.size).toBe(2);
+    expect(decoder.decode(table.bytes(0))).toBe('<a>');
   });
 
   it('removes all strings once cleared', () => {

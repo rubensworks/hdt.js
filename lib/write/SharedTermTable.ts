@@ -83,10 +83,17 @@ export class SharedTermTable {
 
   private refreshIds(): void {
     const { buffers } = this;
-    this.offsets = new Float64Array(buffers.offsets, 0, buffers.offsets.byteLength / 8);
-    this.lengths = new Uint32Array(buffers.lengths, 0, buffers.lengths.byteLength / 4);
-    this.hashes = new Uint32Array(buffers.hashes, 0, buffers.hashes.byteLength / 4);
-    this.roles = new Uint8Array(buffers.roles, 0, buffers.roles.byteLength);
+    // Other threads may have grown some of the arrays but not yet the others, so the views cover the same ids
+    const ids = Math.min(
+      buffers.offsets.byteLength / 8,
+      buffers.lengths.byteLength / 4,
+      buffers.hashes.byteLength / 4,
+      buffers.roles.byteLength,
+    );
+    this.offsets = new Float64Array(buffers.offsets, 0, ids);
+    this.lengths = new Uint32Array(buffers.lengths, 0, ids);
+    this.hashes = new Uint32Array(buffers.hashes, 0, ids);
+    this.roles = new Uint8Array(buffers.roles, 0, ids);
   }
 
   private slotsOf(segment: number, mask: number): Uint32Array {
