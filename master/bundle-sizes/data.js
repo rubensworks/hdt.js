@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798643466312,
+  "lastUpdate": 1798698845145,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -3159,6 +3159,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/4758922074a0d4033e226071eea1b540f5bd4af4"
         },
         "date": 1798643465867,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 212808,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61385,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 215642,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63593,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 212835,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61406,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 215496,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63540,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "967c96ed17ba548d8ee525c88b3613c8da357841",
+          "message": "Skip synchronizing dataset directories on Windows (#40)\n\nWindows refuses to flush a directory with EPERM, so creating or updating\na dataset failed there.",
+          "timestamp": "2026-12-31T07:32:44+01:00",
+          "tree_id": "1de231cd39fb30bc48a1f0b5d4d814b6086d61b1",
+          "url": "https://github.com/rubensworks/hdt.js/commit/967c96ed17ba548d8ee525c88b3613c8da357841"
+        },
+        "date": 1798698844640,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
