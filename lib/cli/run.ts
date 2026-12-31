@@ -5,7 +5,7 @@ import type { ICommand, ICommandContext } from './command';
 import { datasetClear, datasetCompact, datasetCreate, datasetImport, datasetUpdate } from './dataset';
 import { CliError, UsageError } from './errors';
 import { Output } from './Output';
-import { dump, index, info, ranks, search } from './read';
+import { counts, dump, index, info, ranks, search } from './read';
 import { cat, create } from './write';
 
 /**
@@ -16,6 +16,7 @@ export const COMMANDS: ICommand[] = [
   search,
   dump,
   index,
+  counts,
   ranks,
   create,
   cat,
@@ -140,6 +141,8 @@ export async function run(args: string[], streams: ICliStreams): Promise<number>
       return 0;
     }
     await command.run(context, values, positionals);
+    // Warnings are only added to the buffer
+    await context.stderr.flush();
     return 0;
   } catch (error: unknown) {
     if (error instanceof UsageError) {

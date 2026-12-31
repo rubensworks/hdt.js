@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { writeAtomically } from '../dataset/files';
 import type { ICommandContext } from './command';
+import { CliError } from './errors';
 import { findIndexFile, isUrl, openDocument } from './sources';
 
 /**
@@ -68,24 +69,51 @@ export async function writeOutput(
  * @param location The HDT file or URL.
  * @param output The index file.
  * @param memoryBudget The approximate maximum number of bytes for sorting.
+ * @param countsOutput The counts file, which is counted while writing the index, if it is written.
  */
-export async function writeIndex(location: string, output: string, memoryBudget?: number): Promise<void> {
+export async function writeIndex(
+  location: string,
+  output: string,
+  memoryBudget?: number,
+  countsOutput?: string,
+): Promise<void> {
   const file = await outputFile(output);
-  const document = await openDocument(location, { noIndex: true });
+  const document = await openDocument(location, { noIndex: true, noCounts: true });
   try {
     if (file.regular) {
       await document.generateIndexFile(file.path, { memoryBudget });
-      return;
+    } else {
+      // The index is written at positions, so via a temporary file
+      const directory = await mkdtemp(join(tmpdir(), 'hdt-js-'));
+      try {
+        const temporary = join(directory, 'index');
+        await document.generateIndexFile(temporary, { memoryBudget });
+        await writeFile(file.path, createReadStream(temporary));
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     }
-    // The index is written at positions, so via a temporary file
-    const directory = await mkdtemp(join(tmpdir(), 'hdt-js-'));
-    try {
-      const temporary = join(directory, 'index');
-      await document.generateIndexFile(temporary, { memoryBudget });
-      await writeFile(file.path, createReadStream(temporary));
-    } finally {
-      await rm(directory, { recursive: true, force: true });
+    if (countsOutput !== undefined) {
+      await writeFileOutput(countsOutput, [ await document.serializeCounts() ]);
     }
+  } finally {
+    await document.close();
+  }
+}
+
+/**
+ * Write the counts file of an HDT file or a URL of one, counted from its index.
+ * @param location The HDT file or URL.
+ * @param output The counts file.
+ * @param index The index file, instead of the one next to the HDT file.
+ */
+export async function writeCounts(location: string, output: string, index?: string): Promise<void> {
+  const document = await openDocument(location, { index, noIndexGeneration: true, noCounts: true });
+  try {
+    if (!await document.getIndex()) {
+      throw new CliError(`${location} has no index, which can be written with the index command`);
+    }
+    await writeFileOutput(output, [ await document.serializeCounts() ]);
   } finally {
     await document.close();
   }
@@ -107,6 +135,10 @@ export interface IWriteRanksOptions {
    * The index file, instead of the one next to the HDT file.
    */
   index?: string;
+  /**
+   * Called with a message when an index, ranks file, or counts file is invalid, instead of failing.
+   */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -124,7 +156,7 @@ export async function writeRanks(location: string, options: IWriteRanksOptions =
   }
   const indexOutput = options.indexOutput ?? `${index ?? `${base}.index.v1-1`}.ranks`;
   const output = options.output ?? `${base}.ranks`;
-  const document = await openDocument(location, { index, noIndexGeneration: true });
+  const document = await openDocument(location, { index, noIndexGeneration: true, onWarning: options.onWarning });
   try {
     await writeFileOutput(output, [ await document.serializeRanks() ]);
     if (!await document.getIndex()) {

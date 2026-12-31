@@ -426,6 +426,22 @@ export class PfcSection {
   }
 
   /**
+   * Find the id of the first string that is not smaller than the given encoded string, like `lowerBoundSteps`.
+   */
+  public* lowerBoundNearStartSteps(key: Uint8Array, pins: PinSet): Steps<number> {
+    if (this.numBlocks > 0) {
+      const loading = this.ensureBlocks([ 0 ], pins);
+      if (loading) {
+        yield loading;
+      }
+      if (this.compareBlock(0, key) >= 0) {
+        return 1;
+      }
+    }
+    return yield* this.lowerBoundSteps(key, pins);
+  }
+
+  /**
    * Find the last block of which the first string is not larger than the key,
    * as steps which only yield if data must be loaded.
    * The block stays pinned.

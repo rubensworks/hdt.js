@@ -8,20 +8,31 @@ import type { ICommand, ICommandContext } from './command';
 import { expectArguments } from './command';
 import { UsageError } from './errors';
 import { NTriplesParser, tripleToNTriples } from './NTriples';
-import { writeIndex, writeRanks } from './outputs';
+import { writeCounts, writeIndex, writeRanks } from './outputs';
 import type { IOpenedSource, IOpenOptions } from './sources';
-import { findIndexFile, isUrl, locationExists, OPEN_OPTIONS, openSource } from './sources';
+import { findIndexFile, isUrl, locationExists, locationNextTo, OPEN_OPTIONS, openSource } from './sources';
 
 const VARIABLE = /^\?([\w\u00B7\u00C0-\uFFFF-]*)$/u;
 
 /**
  * Get the options of opening sources.
  */
-export function openOptions(values: IOptionValues): IOpenOptions {
+export function openOptions(context: ICommandContext, values: IOptionValues): IOpenOptions {
   return {
     index: <string | undefined>values.index,
     ranks: <string | undefined>values.ranks,
     indexRanks: <string | undefined>values.indexRanks,
+    counts: <string | undefined>values.counts,
+    onWarning: warningsTo(context),
+  };
+}
+
+/**
+ * Writes warnings about files that are not used to standard error, which is flushed after the command.
+ */
+function warningsTo(context: ICommandContext): (message: string) => void {
+  return (message) => {
+    context.stderr.append(`hdt-js: warning: ${message}\n`);
   };
 }
 
@@ -63,7 +74,7 @@ and the files that are used with it, or the generation and segments of a dataset
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
     const location = positionals[0];
-    await withSource(location, { ...openOptions(values), noIndexGeneration: true }, async(opened) => {
+    await withSource(location, { ...openOptions(context, values), noIndexGeneration: true }, async(opened) => {
       if (opened.dataset) {
         if (values.header) {
           throw new UsageError('--header is only available for HDT files', this.name);
@@ -97,7 +108,7 @@ and the files that are used with it, or the generation and segments of a dataset
         return;
       }
       const index = <string | undefined>values.index ?? (isUrl(location) ?
-        await existing(`${location}.index.v1-1`) :
+        await existing(locationNextTo(location, '.index.v1-1')) :
         await findIndexFile(location));
       const statistics = {
         file: location,
@@ -108,9 +119,10 @@ and the files that are used with it, or the generation and segments of a dataset
         objects: document.dictionary.numObjects,
         shared: document.dictionary.numShared,
         index: index ?? null,
-        ranks: <string | undefined>values.ranks ?? await existing(`${location}.ranks`) ?? null,
+        ranks: <string | undefined>values.ranks ?? await existing(locationNextTo(location, '.ranks')) ?? null,
         indexRanks: <string | undefined>values.indexRanks ??
-          (index === undefined ? undefined : await existing(`${index}.ranks`)) ?? null,
+          (index === undefined ? undefined : await existing(locationNextTo(index, '.ranks'))) ?? null,
+        counts: <string | undefined>values.counts ?? await existing(locationNextTo(location, '.counts')) ?? null,
         header: document.header,
       };
       await context.stdout.write(values.json ?
@@ -125,6 +137,7 @@ and the files that are used with it, or the generation and segments of a dataset
           [ 'Index', statistics.index ?? 'none' ],
           [ 'Rank directory', statistics.ranks ?? 'none' ],
           [ 'Rank directory of the index', statistics.indexRanks ?? 'none' ],
+          [ 'Counts', statistics.counts ?? 'none' ],
         ]));
     });
   },
@@ -255,7 +268,7 @@ Quote the terms in the shell, since <, >, and ? have special meanings there.`,
     const pattern = [ 1, 2, 3 ].map(position => parsePatternTerm(this.name, positionals[position]));
     const offset = parseCount(this.name, 'offset', <string | undefined>values.offset);
     const limit = parseCount(this.name, 'limit', <string | undefined>values.limit);
-    await withSource(positionals[0], openOptions(values), async(opened) => {
+    await withSource(positionals[0], openOptions(context, values), async(opened) => {
       if (values.count) {
         const count = Math.max(0, await countMatches(opened.source, pattern) - (offset ?? 0));
         await context.stdout.write(`${Math.min(count, limit ?? count)}\n`);
@@ -274,7 +287,7 @@ export const dump: ICommand = {
   options: OPEN_OPTIONS,
   async run(context, values, positionals) {
     expectArguments(this, positionals, 1);
-    await withSource(positionals[0], { ...openOptions(values), noIndex: true }, async(opened) => {
+    await withSource(positionals[0], { ...openOptions(context, values), noIndex: true }, async(opened) => {
       await writeMatches(context, opened.source, [], {});
     });
   },
@@ -286,9 +299,15 @@ export const index: ICommand = {
   summary: 'Write the index of an HDT file',
   description: `Write the index of an HDT file or a URL of one, which speeds up searches of which the subject is a wildcard,
 to <file>.index.v1-1 next to the HDT file, where hdt-cpp also finds it.
-Commands only use an index, and do not generate one, if it is needed and none exists.`,
+Commands only use an index, and do not generate one, if it is needed and none exists.
+The counts file of the HDT file is also written, as the counts command does, to <file>.counts for local files.`,
   options: {
     output: { type: 'string', short: 'o', value: 'file', description: 'The index file, which is required for URLs' },
+    countsOutput: {
+      type: 'string',
+      value: 'file',
+      description: 'The counts file, by default <file>.counts for local files, and none for URLs',
+    },
     memoryBudget: {
       type: 'string',
       value: 'size',
@@ -306,7 +325,32 @@ Commands only use an index, and do not generate one, if it is needed and none ex
       }
       output = `${location}.index.v1-1`;
     }
-    await writeIndex(location, output, memoryBudget);
+    const countsOutput = <string | undefined>values.countsOutput ?? (isUrl(location) ? undefined : `${location}.counts`);
+    await writeIndex(location, output, memoryBudget, countsOutput);
+  },
+};
+
+export const counts: ICommand = {
+  name: 'counts',
+  arguments: '<file> [options]',
+  summary: 'Write the distinct subjects and objects of each predicate of an HDT file',
+  description: `Write the number of distinct subjects and objects of each predicate of an HDT file,
+to <file>.counts next to the HDT file.`,
+  options: {
+    output: { type: 'string', short: 'o', value: 'file', description: 'The counts file, which is required for URLs' },
+    index: OPEN_OPTIONS.index,
+  },
+  async run(context, values, positionals) {
+    expectArguments(this, positionals, 1);
+    const location = positionals[0];
+    let output = <string | undefined>values.output;
+    if (output === undefined) {
+      if (isUrl(location)) {
+        throw new UsageError('--output is required for URLs', this.name);
+      }
+      output = `${location}.counts`;
+    }
+    await writeCounts(location, output, <string | undefined>values.index);
   },
 };
 
@@ -329,6 +373,7 @@ and to the current directory for URLs, from where they can be passed with --rank
       output: <string | undefined>values.output,
       indexOutput: <string | undefined>values.indexOutput,
       index: <string | undefined>values.index,
+      onWarning: warningsTo(context),
     });
     if (written.length === 1) {
       await context.stderr.write('No index was found, so only the rank directory of the HDT file was written\n');

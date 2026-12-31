@@ -1,16 +1,18 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
+import { StreamChunks } from '../../lib/cli/chunks';
 import { CliError } from '../../lib/cli/errors';
 import type { IInputOptions } from '../../lib/cli/inputs';
 import type { IParallelOptions } from '../../lib/cli/parallel';
 import { Pieces, serializeInputs } from '../../lib/cli/parallel';
 import type { IPiece } from '../../lib/cli/parts';
-import { countLines, deserializeError, readRange, serializeError, writePieces } from '../../lib/cli/parts';
+import { countLines, deserializeError, readBytes, readRange, serializeError, writePieces } from '../../lib/cli/parts';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { asset, temporaryDirectory } from './util';
 
+const fs = require('node:fs');
 const fsPromises = require('node:fs/promises');
 const os = require('node:os');
 const threads = require('node:worker_threads');
@@ -69,12 +71,16 @@ describe('serializeInputs', () => {
   let temporary: string;
   let remove: () => Promise<void>;
 
-  function inputOptions(stdin: string | NodeJS.ReadableStream = ''): IInputOptions {
-    const stream = typeof stdin === 'string' ? new PassThrough().end(stdin) : stdin;
+  function inputOptions(stdin: string | Buffer | NodeJS.ReadableStream = ''): IInputOptions {
+    const stream = typeof stdin === 'string' || Buffer.isBuffer(stdin) ? new PassThrough().end(stdin) : stdin;
     return { command: 'create', stdin: stream };
   }
 
-  function serialize(inputs: string[], options: Partial<IParallelOptions> = {}, stdin = ''): Promise<Buffer> {
+  function serialize(
+    inputs: string[],
+    options: Partial<IParallelOptions> = {},
+    stdin: string | Buffer | NodeJS.ReadableStream = '',
+  ): Promise<Buffer> {
     return collect(serializeInputs(inputs, inputOptions(stdin), { threads: 4, issued, pieceSize: 512, ...options }));
   }
 
@@ -142,6 +148,107 @@ describe('serializeInputs', () => {
     // With a single input of workers next to the main thread
     await expect(serialize([ '-', asset('edge.hdt') ], {}, stdin)).resolves
       .toEqual(await serialize([ '-', asset('edge.hdt') ], { threads: 1 }, stdin));
+  });
+
+  it.each(<[string, Partial<IParallelOptions>][]> [
+    [ '2 threads', { threads: 2 }],
+    [ '6 threads', { threads: 6 }],
+    [ 'the default piece size', { threads: 2, pieceSize: undefined }],
+  ])('writes the same HDT file of standard input and compressed files as one thread with %s', async(_, options) => {
+    // Blank nodes with the same label in different pieces are the same
+    const text = `_:x <http://ex.org/p> "first" .\n${ntriples(3_000)}_:x <http://ex.org/p> "last" .`;
+    await writeFile(join(directory, 'data.nt'), text);
+    await writeFile(join(directory, 'data.nt.gz'), gzipSync(text));
+    const expected = await serialize([ join(directory, 'data.nt') ], { threads: 1 });
+    const chunks = jest.spyOn(StreamChunks.prototype, 'next');
+    await expect(serialize([ join(directory, 'data.nt.gz') ], options)).resolves.toEqual(expected);
+    // Split into pieces, unless they are larger than the input
+    expect(chunks.mock.calls.length).toBeGreaterThan('pieceSize' in options ? 1 : 100);
+    await expect(serialize([ '-' ], options, text)).resolves.toEqual(expected);
+    // Standard input that is compressed, in parts that are smaller than the bytes that tell it
+    await expect(serialize([ '-' ], options, gzipSync(text))).resolves.toEqual(expected);
+    const gzip = gzipSync(text);
+    await expect(serialize([ '-' ], options, Readable.from([ gzip.subarray(0, 1), gzip.subarray(1) ]))).resolves
+      .toEqual(expected);
+    // Standard input with an encoding
+    await expect(serialize([ '-' ], options, Readable.from([ text ]))).resolves.toEqual(expected);
+  });
+
+  it('reads small compressed files and standard input in the main thread if they are the only input', async() => {
+    const text = ntriples(100);
+    await writeFile(join(directory, 'data.nt.gz'), gzipSync(text));
+    const workers = jest.spyOn(threads, 'Worker')
+      .mockImplementation((path: any, options: any) => new Worker(path, options));
+    const expected = await serialize([ '-' ], { threads: 1 }, text);
+    await expect(serialize([ join(directory, 'data.nt.gz') ], { pieceSize: 1_000_000 })).resolves.toEqual(expected);
+    await expect(serialize([ '-' ], { pieceSize: 1_000_000 }, text)).resolves.toEqual(expected);
+    // With the numbers of lines in errors, of which the bytes are read in pieces
+    await expect(messageOf(serialize([ '-' ], { pieceSize: 1_000 }, `${ntriples(20)}<a> <b> .\n`))).resolves
+      .toBe('standard input, line 21: Expected the object');
+    expect(workers).not.toHaveBeenCalled();
+    // Larger ones are read by workers
+    await expect(serialize([ join(directory, 'data.nt.gz') ])).resolves.toEqual(expected);
+    expect(workers).toHaveBeenCalledTimes(4);
+    // With a small young generation, which they would otherwise each fill with garbage
+    expect(workers).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      resourceLimits: { maxYoungGenerationSizeMb: 16 },
+    }));
+  });
+
+  it('writes the same HDT file as a single thread of compressed N-Quads, and of empty standard input', async() => {
+    const text = '<http://ex.org/x> <http://ex.org/p> "q" <http://ex.org/g> .\n<http://ex.org/y> <http://ex.org/p> "q" .\n';
+    await writeFile(join(directory, 'graphs.nq.gz'), gzipSync(text.repeat(100)));
+    const inputs = [ join(directory, 'graphs.nq.gz'), '-' ];
+    await expect(serialize(inputs, { pieceSize: 100 })).resolves.toEqual(await serialize(inputs, { threads: 1 }));
+    await expect(serialize([ '-' ])).resolves.toEqual(await serialize([ '-' ], { threads: 1 }));
+  });
+
+  it('reports errors of compressed files and standard input as a single thread does', async() => {
+    const bad = `${ntriples(1_000)}<a> <b> .\n${ntriples(1_000)}`;
+    await writeFile(join(directory, 'bad.nt.gz'), gzipSync(bad));
+    await writeFile(join(directory, 'corrupt.nt.gz'), 'not gzip');
+    const cases: [string, string | Buffer][] = [
+      [ join(directory, 'bad.nt.gz'), '' ],
+      [ join(directory, 'corrupt.nt.gz'), '' ],
+      [ join(directory, 'missing.nt.gz'), '' ],
+      [ '-', bad ],
+      [ '-', gzipSync(bad) ],
+      [ '-', Buffer.from([ 0x1F, 0x8B, 1, 2, 3 ]) ],
+    ];
+    const messages: string[] = [];
+    for (const [ input, stdin ] of cases) {
+      const expected = await messageOf(serialize([ input ], { threads: 1 }, stdin));
+      await expect(messageOf(serialize([ input ], {}, stdin))).resolves.toBe(expected);
+      messages.push(expected);
+    }
+    expect(messages).toEqual([
+      `${join(directory, 'bad.nt.gz')}, line 1001: Expected the object`,
+      `${join(directory, 'corrupt.nt.gz')}: incorrect header check`,
+      expect.stringMatching(/^.*missing\.nt\.gz: ENOENT/u),
+      'standard input, line 1001: Expected the object',
+      'standard input, line 1001: Expected the object',
+      expect.stringMatching(/^standard input: /u),
+    ]);
+  });
+
+  it('stops reading inputs of the main thread once a worker fails', async() => {
+    await writeFile(join(directory, 'bad.nt'), '<a> <b> .\n');
+    const data = join(directory, 'data.ttl');
+    const turtle = new PassThrough();
+    const createReadStream = fs.createReadStream;
+    jest.spyOn(fs, 'createReadStream').mockImplementation((path: any, ...args: any[]) =>
+      path === data ? turtle : createReadStream(path, ...args));
+    const result = collect(serializeInputs([ join(directory, 'bad.nt'), data ], inputOptions(), { threads: 2 }));
+    const state = { settled: false };
+    const message = messageOf(result).finally(() => {
+      state.settled = true;
+    });
+    // The main thread continues until its next batch of quads is read after the failure
+    for (let i = 0; !state.settled; i++) {
+      turtle.write(`<http://ex.org/s${i}> <http://ex.org/p> <http://ex.org/o> .\n`.repeat(100));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    await expect(message).resolves.toBe(`${join(directory, 'bad.nt')}, line 1: Expected the object`);
   });
 
   it('leaves workers without pieces if other workers took them', async() => {
@@ -274,6 +381,29 @@ describe('Pieces', () => {
     ]);
   });
 
+  it('splits streams into pieces of their bytes', async() => {
+    const stdin = Readable.from([ 'a\n', 'b\nc' ]);
+    const pieces = new Pieces([{ input: '-', stream: true }, { input: 'a.hdt' }], 1, { command: 'create', stdin }, 2);
+    await expect(take(pieces)).resolves.toEqual([
+      { input: '-', bytes: Buffer.from('a\n'), line: 0 },
+      { input: '-', bytes: Buffer.from('b\n'), line: 1 },
+      { input: '-', bytes: Buffer.from('c'), line: 2 },
+      { input: 'a.hdt' },
+    ]);
+  });
+
+  it('stops reading streams once they are closed', async() => {
+    const stdin = new PassThrough();
+    const pieces = new Pieces([{ input: '-', stream: true }], 1, { command: 'create', stdin });
+    const piece = pieces.next();
+    stdin.write('a');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await pieces.close();
+    await expect(piece).rejects.toThrow(/^standard input: /u);
+    expect(stdin.destroyed).toBe(true);
+    await expect(pieces.next()).resolves.toBeUndefined();
+  });
+
   it('closes files that are split once they are closed', async() => {
     const text = `${'a'.repeat(99)}\n`.repeat(10);
     const data = join(directory, 'data.nt');
@@ -339,6 +469,43 @@ describe('parts', () => {
     await expect(strings(data, 14, 38)).rejects.toThrow(new CliError(`${data}, line 3: Expected the object`));
     await expect(strings(join(directory, 'missing.nt'), 0, 10)).rejects
       .toThrow(`${join(directory, 'missing.nt')}: ENOENT`);
+  });
+
+  it('write HDT files of the bytes of pieces of streams', async() => {
+    const text = ntriples(30);
+    const task = { output: join(directory, 'part.hdt'), directory, memoryBudget: 1_000_000, inputOptions: {
+      command: 'create',
+    }};
+    const middle = text.indexOf('\n', 100) + 1;
+    const pieces: IPiece[] = [
+      { input: '-', bytes: Buffer.from(text.slice(0, middle)), line: 0 },
+      { input: '-', bytes: Buffer.from(text.slice(middle)), line: 3 },
+    ];
+    await expect(writePieces(task, async() => pieces.shift())).resolves.toBe(true);
+    const document = await HdtDocument.fromFile(task.output);
+    const expected = await HdtDocument.fromBuffer(new Uint8Array(await collect(serializeInputs(
+      [ '-' ],
+      { command: 'create', stdin: new PassThrough().end(text) },
+      { threads: 1 },
+    ))));
+    expect(document.triples.numTriples).toBe(expected.triples.numTriples);
+    await document.close();
+  });
+
+  it('read the bytes of N-Triples', async() => {
+    async function read(bytes: Buffer, lines: number): Promise<string[]> {
+      const all: string[] = [];
+      for await (const batch of readBytes('standard input', bytes, lines)) {
+        all.push(...batch);
+      }
+      return all;
+    }
+    await expect(read(Buffer.from('<a> <b> <c> .\n'), 0)).resolves.toEqual([ 'a', 'b', 'c' ]);
+    // Characters of which the bytes are decoded in different parts
+    const literal = `"${'x'.repeat(65_536 - 10)}\u00E9\u{1F600}"`;
+    await expect(read(Buffer.from(`<a> <b> ${literal} .\n`), 0)).resolves.toEqual([ 'a', 'b', literal ]);
+    await expect(read(Buffer.from('<a> <b> <c> .\n<a> <b> .\n'), 10)).rejects
+      .toThrow(new CliError('standard input, line 12: Expected the object'));
   });
 
   it('count lines', async() => {

@@ -3,7 +3,7 @@ import type { IHdtDocumentOptions } from '../HdtDocument';
 import { HdtDocument } from '../HdtDocument';
 import type { HdtUnion } from '../HdtUnion';
 import { ByteSourceFile, fileExists } from '../io/ByteSourceFile';
-import { ByteSourceHttp } from '../io/ByteSourceHttp';
+import { appendToUrlPath, ByteSourceHttp } from '../io/ByteSourceHttp';
 import type { IByteSource } from '../io/IByteSource';
 import type { IOptionsConfig } from './args';
 import { CliError } from './errors';
@@ -25,6 +25,14 @@ export interface IOpenOptions {
    */
   indexRanks?: string;
   /**
+   * The counts file, instead of the one next to the HDT file.
+   */
+  counts?: string;
+  /**
+   * If no counts file is read.
+   */
+  noCounts?: boolean;
+  /**
    * If no index is generated in memory when one is needed but not available.
    */
   noIndexGeneration?: boolean;
@@ -32,6 +40,10 @@ export interface IOpenOptions {
    * If no index is read, for commands that read all triples in order.
    */
   noIndex?: boolean;
+  /**
+   * Called with a message when an index, ranks file, or counts file is invalid, instead of failing.
+   */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -70,6 +82,11 @@ export const OPEN_OPTIONS: IOptionsConfig = {
     value: 'file',
     description: 'The rank directory of the index, instead of the one next to it',
   },
+  counts: {
+    type: 'string',
+    value: 'file',
+    description: 'The counts file, instead of the one next to the HDT file',
+  },
 };
 
 /**
@@ -77,6 +94,15 @@ export const OPEN_OPTIONS: IOptionsConfig = {
  */
 export function isUrl(location: string): boolean {
   return /^https?:\/\//iu.test(location);
+}
+
+/**
+ * The location of a file next to a file or URL, as `fromFile` and `fromUrl` look for it.
+ * @param location A path or URL.
+ * @param suffix The suffix, such as `.ranks`.
+ */
+export function locationNextTo(location: string, suffix: string): string {
+  return isUrl(location) ? appendToUrlPath(location, suffix) : `${location}${suffix}`;
 }
 
 /**
@@ -124,7 +150,9 @@ export async function openDocument(location: string, options: IOpenOptions): Pro
       index: options.noIndex ? false : await file(options.index),
       ranks: await file(options.ranks),
       indexRanks: await file(options.indexRanks),
+      counts: options.noCounts ? false : await file(options.counts),
       generateIndex: !options.noIndexGeneration && !options.noIndex,
+      onWarning: options.onWarning,
     };
     return isUrl(location) ?
       await HdtDocument.fromUrl(location, documentOptions) :

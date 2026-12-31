@@ -7,12 +7,13 @@ import type { PfcSection } from './dictionary/PfcSection';
 import { matchesDefaultGraph, TermConverter } from './dictionary/TermConverter';
 import { DistinctTerms } from './DistinctTerms';
 import type { QuadTermName } from './DistinctTerms';
+import { EncodedTerm } from './EncodedTerm';
 import { ControlInformationType, parseControlInformation } from './format/ControlInformation';
 import { ByteSourceBlob } from './io/ByteSourceBlob';
 import { ByteSourceBuffer } from './io/ByteSourceBuffer';
 import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFile';
 import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
-import { ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
+import { appendToUrlPath, ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
 import type { IByteSource } from './io/IByteSource';
 import { PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
@@ -21,11 +22,16 @@ import { WindowReader } from './io/WindowReader';
 import type { IRdfJsSourceExtended } from './IRdfJsSourceExtended';
 import { StepsIterator } from './StepsIterator';
 import type { IBitmap } from './structure/Bitmap';
+import type { ICountsFile, IPredicateCounts } from './structure/CountsFile';
+import { parseCountsFile, serializeCountsFile } from './structure/CountsFile';
 import type { IReadBitmapOptions } from './structure/PagedBitmap';
 import { readCrc } from './structure/PagedBitmap';
-import type { IOpenRange, IRankDirectoryEntry, IRanksFile, IRanksFileTarget } from './structure/RankDirectory';
+import type { IOpenRange, IRankDirectoryEntry, IRanksFile } from './structure/RankDirectory';
 import { parseRanksFile, serializeRanksFile } from './structure/RankDirectory';
+import type { IFileTarget } from './structure/SectionFile';
+import { sameTarget } from './structure/SectionFile';
 import type {
+  IIdOrder,
   IKeyedBatch,
   IOrderedBindingsSteps,
   ISubjectGroup,
@@ -37,6 +43,7 @@ import {
   createKeyedBatch,
   HIGH_CODE_UNIT,
   KeyedStepsIterator,
+  SubjectIdOrderedSearch,
   SubjectOrderedSearch,
   termOrderSteps,
 } from './SubjectOrderedSearch';
@@ -50,6 +57,7 @@ import { TriplesIndex } from './triples/TriplesIndex';
 import type { ISearchOptions } from './triples/TriplesSearcher';
 import { TriplesSearcher } from './triples/TriplesSearcher';
 import { crc32c } from './util/Crc';
+import { HdtFormatError } from './util/HdtFormatError';
 import type { ItemSteps, Steps } from './util/Steps';
 import {
   allSteps,
@@ -75,8 +83,13 @@ const CACHE_SIZE = 536_870_912;
 // all bitmaps, which only larger files exceed, for which memory would otherwise not be bounded
 const FILE_RESIDENT_SIZE = 1_073_741_824;
 const ENCODER = new TextEncoder();
+// The names of ranks files in warnings
+const RANKS_FILE = 'The ranks file';
+const INDEX_RANKS_FILE = 'The ranks file of the index';
 // Size of the first batch of ordered bindings, which grows up to the batch size
 const INITIAL_BATCH_SIZE = 16;
+// How many terms a document decodes rather than waiting for the ranges of term types
+const DECODES_WITHOUT_RANGES = 64;
 
 /**
  * Options for opening an HDT document.
@@ -101,6 +114,16 @@ export interface IHdtDocumentOptions {
    * `fromFile` uses this to write the index next to the HDT file, unless `writeIndex` is false.
    */
   storeIndex?: (chunks: AsyncIterable<Uint8Array>) => Promise<void>;
+  /**
+   * Source of the counts file of the HDT file, as written by `serializeCounts`, or false to never read one.
+   */
+  counts?: IByteSource | false;
+  /**
+   * Stores the counts file of an index once it is generated, such as in a file.
+   * Failures are ignored.
+   * `fromFile` uses this to write the counts file next to the HDT file together with the index.
+   */
+  storeCounts?: (bytes: Uint8Array) => Promise<void>;
   /**
    * If the index is loaded or generated when opening, instead of when it is first needed.
    * Defaults to false.
@@ -138,6 +161,11 @@ export interface IHdtDocumentOptions {
    */
   indexRanks?: IByteSource | false;
   /**
+   * Called with a message when an index, ranks file, or counts file is invalid, or a counts file can not be read,
+   * after which it is not used, as if it did not exist. Without it, an error is thrown instead.
+   */
+  onWarning?: (message: string) => void;
+  /**
    * Number of triples produced per batch. Defaults to 4096.
    */
   batchSize?: number;
@@ -167,6 +195,11 @@ export interface IHdtFileOptions extends IHdtDocumentOptions {
    * Defaults to true.
    */
   writeIndex?: boolean;
+  /**
+   * If a counts file is written to `<path>.counts` together with an index that is written next to the HDT file.
+   * Defaults to true.
+   */
+  writeCounts?: boolean;
   /**
    * If generating an index in memory would take more than this many bytes, it is generated on disk instead,
    * when opening, if it can be written. Defaults to half of the memory available to the process,
@@ -202,6 +235,10 @@ export interface IMatchBindingsOptions {
    * which are matched as wildcards without binding them, so that their terms are not decoded.
    */
   unusedVariables?: RDF.Variable[];
+  /**
+   * If terms are produced as encoded terms.
+   */
+  encodedTerms?: boolean;
   /**
    * Number of matching bindings to skip, such as for the OFFSET of a query of a single pattern.
    * Bindings with an offset or limit are not ordered.
@@ -243,7 +280,7 @@ interface IHdtDocumentArgs {
   /**
    * The size of the file and the CRC of its start up to the end of the header, which identify it.
    */
-  target: IRanksFileTarget;
+  target: IFileTarget;
   dictionary: FourSectionDictionary;
   triples: BitmapTriples;
   dataFactory: RDF.DataFactory;
@@ -252,6 +289,16 @@ interface IHdtDocumentArgs {
   indexRanks: IByteSource | undefined;
   generateIndex: boolean;
   storeIndex: ((chunks: AsyncIterable<Uint8Array>) => Promise<void>) | undefined;
+  warn: UnusedFileReporter;
+  /**
+   * The distinct subjects and objects of each predicate, from a counts file of this file.
+   */
+  counts: IPredicateCounts | undefined;
+  /**
+   * The ids of the predicates by their strings, for counts of documents that are not synchronous.
+   */
+  predicateIds: Map<string, number> | undefined;
+  storeCounts: ((bytes: Uint8Array) => Promise<void>) | undefined;
   residentCache: PageCache;
   cache: PageCache;
   pageSize: number;
@@ -287,6 +334,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     indexDistinctObjectCounts: boolean;
     unusedVariables: boolean;
     offsetLimit: boolean;
+    encodedTerms: boolean;
+    lazyTerms: boolean;
   };
 
   /**
@@ -337,6 +386,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
   private indexPromise: Promise<TriplesIndex | undefined> | undefined;
   // Storing an index that was generated, which resolves to whether it succeeded
   private indexStoring: Promise<boolean> | undefined;
+  // The distinct subjects and objects of each predicate, as counted when writing the index with generateIndexFile
+  private writtenCounts: IPredicateCounts | undefined;
   // The index, once it is loaded or generated
   private indexResult: { index: TriplesIndex | undefined } | undefined;
   // The index of the index source, which synchronous documents read upfront
@@ -353,6 +404,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
   private readonly subjectTerms: RDF.Term[];
   private readonly objectTermKeys: Float64Array;
   private readonly objectTerms: RDF.Term[];
+  // Encoded terms per role, so that joins can compare the same objects
+  // Allocated on first use, as most documents are not queried with encoded terms
+  private readonly encodedTermCache: IEncodedTermCache;
+  // Local ids per dictionary section of its first and after its last literal,
+  // and of its first and after its last blank node
+  private termTypeRangesValue: Map<PfcSection, number[]> | undefined;
+  private termTypeRangesLoading: Promise<void> | undefined;
+  // How many more terms are decoded rather than waiting for the ranges of term types
+  private decodesWithoutRanges = DECODES_WITHOUT_RANGES;
   private readonly defaultGraph: RDF.DefaultGraph;
   /**
    * The triples that are deleted from this view of a document, if any.
@@ -375,6 +435,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.subjectTerms = base ? base.subjectTerms : Array.from({ length: subjectSlots });
     this.objectTermKeys = base ? base.objectTermKeys : new Float64Array(objectSlots).fill(-1);
     this.objectTerms = base ? base.objectTerms : Array.from({ length: objectSlots });
+    this.encodedTermCache = base ?
+      base.encodedTermCache :
+        { slots: [ subjectSlots, cacheSlots(args.dictionary.numPredicates), objectSlots ]};
     this.hasBlankNodes = base?.hasBlankNodes;
     this.source = args.source;
     this.header = args.header;
@@ -392,33 +455,66 @@ export class HdtDocument implements IRdfJsSourceExtended {
     this.residentSize = args.residentSize;
     this.batchSize = args.batchSize;
     this.orderedBindings = args.orderedBindings;
-    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions);
+    this.searcher = new TriplesSearcher(this.triples, () => this.indexSteps(), this.deletions, args.counts);
     this.defaultGraph = this.dataFactory.defaultGraph();
     this.synchronous = args.synchronous;
-    const indexedCounts = this.synchronous && !this.deletions &&
-      (this.generateIndex || Boolean(base?.sourceIndex?.index));
+    const { counts, predicateIds } = args;
+    const indexedCounts = !this.deletions && (this.synchronous ?
+      this.generateIndex || Boolean(base?.sourceIndex?.index) || Boolean(counts) :
+      Boolean(predicateIds));
     this.features = {
       quotedTripleFiltering: true,
       // Nodes are read from the dictionary, which also contains terms of deleted triples
       indexNodes: !this.deletions,
       indexDistinctTerms: this.synchronous,
-      // Distinct subjects and objects of a predicate are counted from the index, which deletions would make inexact.
-      // Objects are counted for all predicates at once, in one pass over the index.
+      // Distinct subjects and objects of a predicate are read from the counts file or counted from the index,
+      // which deletions would make inexact.
+      // Without counts file, objects are counted per predicate when first needed, from the triples of the predicate.
       indexDistinctSubjectCounts: indexedCounts,
       indexDistinctObjectCounts: indexedCounts,
       unusedVariables: true,
       offsetLimit: true,
+      encodedTerms: true,
+      lazyTerms: this.synchronous,
     };
     if (this.synchronous) {
       this.getBindings = (bindingsFactory, subject, predicate, object, graph, options) =>
         (sliced(options) ?
           undefined :
-          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options?.unusedVariables)) ??
+          this.knownBindings(bindingsFactory, subject, predicate, object, graph, options)) ??
         runItemStepsSynchronously(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
       const distinctTerms = new DistinctTerms(this);
       this.countDistinctTerms = (termNames, filters) => distinctTerms.count(termNames, filters);
       this.matchDistinctTerms = (termNames, filters) => distinctTerms.match(termNames, filters);
+    } else if (indexedCounts) {
+      this.countDistinctTerms = (termNames, filters) =>
+        this.countPredicateTerms(counts!, predicateIds!, termNames, filters);
     }
+  }
+
+  /**
+   * Count the distinct subjects or objects of a predicate from the counts file.
+   */
+  protected countPredicateTerms(
+    counts: IPredicateCounts,
+    predicateIds: Map<string, number>,
+    termNames: QuadTermName[],
+    filters: (RDF.Term | undefined)[] = [],
+  ): number {
+    const [ subject, predicate, object, graph ] = filters;
+    const bound = (term: RDF.Term | undefined): boolean => Boolean(term) && term!.termType !== 'Variable';
+    // The predicate and the graph are bound, so they do not change the count
+    const names = new Set(termNames.filter(name => name !== 'predicate' && name !== 'graph'));
+    if (names.size !== 1 || !bound(predicate) || bound(subject) || bound(object)) {
+      throw new Error(
+        'Documents that are not synchronous can only count the distinct subjects or objects of a predicate',
+      );
+    }
+    if (!matchesDefaultGraph(graph)) {
+      return 0;
+    }
+    const id = (this.converter.termToStrings(predicate) ?? []).map(value => predicateIds.get(value) ?? 0).find(Boolean);
+    return id ? (names.has('subject') ? counts.subjects : counts.objects)[id - 1] : 0;
   }
 
   /**
@@ -427,6 +523,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * @param options Options.
    */
   public static async fromSource(source: IByteSource, options: IHdtDocumentOptions = {}): Promise<HdtDocument> {
+    return HdtDocument.openSource(source, options, unusedFileReporter(options));
+  }
+
+  /**
+   * Open an HDT document from a byte source.
+   * @param source The source.
+   * @param options Options.
+   * @param warn Reports optional files that are not used.
+   */
+  private static async openSource(source: IByteSource, options: IHdtDocumentOptions, warn: UnusedFileReporter):
+  Promise<HdtDocument> {
     const preferredPageSize = source.preferredPageSize ?? 16_384;
     const pageSize = options.pageSize ?? preferredPageSize;
     const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
@@ -440,6 +547,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
       preferredPageSize > LARGE_REGIONS.pageSize ?
       LARGE_REGIONS :
       undefined;
+    // The counts file is read in parallel with the start of the file
+    const countsLoading = options.counts ? loadCountsFile(options.counts, warn) : undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
@@ -484,19 +593,32 @@ export class HdtDocument implements IRdfJsSourceExtended {
     position += byteLength;
     if (options.ranks && !source.inMemory && !source.readInto) {
       // Sampled keys make remote lookups read fewer blocks, if they were made for this file.
-      // An invalid ranks file only fails opening if its rank directories are needed.
-      const file = await loadRanksFile(options.ranks).catch((): IRanksFile | undefined => void 0);
+      // A ranks file that can not be read only fails opening if its rank directories are needed.
+      const file = await loadRanksFile(options.ranks, warn, RANKS_FILE).catch((): IRanksFile | undefined => void 0);
       const samples = file?.target && sameTarget(file.target, target) ? file.samples : [];
       for (const section of [ dictionary.shared, dictionary.subjects, dictionary.predicates, dictionary.objects ]) {
         samples.some(sample => section.useSamples(sample));
       }
     }
+    const indexSource = options.index === false ? undefined : options.index;
+    const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
+    const synchronous = isSynchronous(source) && (!indexSource || isSynchronous(indexSource));
+    // Counts files are only used for the file that they were made for
+    const countsFile = await countsLoading;
+    const matchingCounts = countsFile && sameTarget(countsFile.target, target) &&
+      countsFile.counts.subjects.length === dictionary.numPredicates ?
+      countsFile :
+      undefined;
+    // Documents that are not synchronous look up the predicates of counts without waiting, if they are not too many
+    const predicateIdsLoading = matchingCounts && !synchronous && dictionary.predicates.text.length <= residentSize ?
+      readStringIds(dictionary.predicates) :
+      undefined;
     const triples = await BitmapTriples.read(reader, position, {
       residentCache,
       cache,
       pageSize,
       residentSize,
-      directory: rankDirectoryLoader(options.ranks),
+      directory: rankDirectoryLoader(options.ranks, warn, RANKS_FILE),
     }, cache, regionPageSize);
 
     // Load everything upfront if the source is in memory anyway
@@ -509,9 +631,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
       ].map(region => region.ensure(0, region.length)));
     }
 
-    const indexSource = options.index === false ? undefined : options.index;
-    const isSynchronous = (byteSource: IByteSource): boolean => byteSource.inMemory || Boolean(byteSource.readInto);
-    const synchronous = isSynchronous(source) && (!indexSource || isSynchronous(indexSource));
+    const predicateIds = await predicateIdsLoading;
+    const counts = matchingCounts?.numTriples === triples.numTriples ? matchingCounts.counts : undefined;
     const document = new HdtDocument({
       source,
       header,
@@ -524,6 +645,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
       indexRanks: options.indexRanks === false ? undefined : options.indexRanks,
       generateIndex: options.generateIndex ?? true,
       storeIndex: options.storeIndex,
+      warn,
+      counts,
+      predicateIds: counts && predicateIds,
+      storeCounts: options.storeCounts,
       residentCache,
       cache,
       pageSize: regionPageSize,
@@ -609,19 +734,26 @@ export class HdtDocument implements IRdfJsSourceExtended {
         opened.push(ranks);
       }
     }
+    const countsPath = `${path}.counts`;
+    // Counts files are small and only read when opening
+    const counts = options.counts ??
+      (await fileExists(countsPath) ? new ByteSourceBuffer(await readFileToBuffer(countsPath)) : undefined);
     const writeIndex = index === undefined && (options.writeIndex ?? true);
+    const writeCounts = writeIndex && !options.storeIndex && (options.writeCounts ?? true);
     let document: HdtDocument;
     try {
-      document = await HdtDocument.fromSource(source, {
+      document = await HdtDocument.openSource(source, {
         ...options,
         residentSize: options.residentSize ?? FILE_RESIDENT_SIZE,
         index,
         ranks,
         indexRanks,
+        counts,
         storeIndex: options.storeIndex ?? (writeIndex ?
           chunks => writeAtomically(`${path}.index.v1-1`, chunks) :
           undefined),
-      });
+        storeCounts: options.storeCounts ?? (writeCounts ? bytes => writeAtomically(countsPath, [ bytes ]) : undefined),
+      }, unusedFileReporter(options, path));
     } catch (error: unknown) {
       await Promise.all(opened.map(opening => opening.close()));
       throw error;
@@ -635,6 +767,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
         // The index is generated in memory once it is needed instead
         return document;
       }
+      if (writeCounts) {
+        // Without counts file, they are counted when needed
+        await writeAtomically(countsPath, [ await document.serializeCounts() ]).catch(() => {});
+      }
       await document.close();
       return HdtDocument.fromFile(path, options);
     }
@@ -646,35 +782,48 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * in the format of hdt-cpp's `.hdt.index.v1-1` files, without keeping it in memory.
    * The triples are read in chunks, and sorted in ranges within a memory budget.
    * The file is written via a temporary file, so that it only exists once it is complete.
+   * The distinct subjects and objects of each predicate are counted along the way, for `serializeCounts`.
    * @param path The path of the index file.
    * @param options Options.
    */
   public async generateIndexFile(path: string, options: IWriteIndexOptions = {}): Promise<void> {
+    let counts: IPredicateCounts | undefined;
     await writeAtomicallyAt(path, async(write) => {
-      await runSteps(writeIndexSteps(this.triples, write, options));
+      ({ counts } = await runSteps(writeIndexSteps(this.triples, write, options)));
     });
+    // Predicates that no triples use are not counted
+    const numPredicates = this.dictionary.numPredicates;
+    const written = { subjects: new Float64Array(numPredicates), objects: new Float64Array(numPredicates) };
+    written.subjects.set(counts!.subjects);
+    written.objects.set(counts!.objects);
+    (this.base ?? this).writtenCounts = written;
   }
 
   /**
    * Open an HDT document over HTTP(S), only fetching the parts that are needed via Range requests.
    * Unless an index is passed in the options, an index at `<url>.index.v1-1` is used if it exists.
+   * Likewise for the ranks files at `<url>.ranks` and `<url>.index.v1-1.ranks`, and the counts file at `<url>.counts`.
+   * These suffixes are added to the path of the URL, before its query string.
    * @param url The HDT file URL.
    * @param options Options.
    */
   public static async fromUrl(url: string, options: IHdtDocumentOptions & IByteSourceHttpOptions = {}):
   Promise<HdtDocument> {
-    const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(`${url}.ranks`, options));
+    const ranks = options.ranks ?? new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.ranks'), options));
     const indexRanks = options.indexRanks ??
-      new OptionalByteSource(new ByteSourceHttp(`${url}.index.v1-1.ranks`, options));
+      new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.index.v1-1.ranks'), options));
+    const counts = options.counts ??
+      new OptionalByteSource(new ByteSourceHttp(appendToUrlPath(url, '.counts'), options));
     // The ranks files are fetched in parallel with the start of the file,
     // after which the ranges that opening reads are fetched in parallel
     const http = new ByteSourceHttp(url, options);
     const residentSize = options.residentSize ?? 67_108_864;
-    const openRanges = async(ranksSource: IByteSource | false): Promise<number[] | undefined> => {
+    const warn = unusedFileReporter(options, url);
+    const openRanges = async(ranksSource: IByteSource | false, name: string): Promise<number[] | undefined> => {
       if (!ranksSource) {
         return;
       }
-      const file = await loadRanksFile(ranksSource);
+      const file = await loadRanksFile(ranksSource, warn, name);
       // Data of bitmaps that are loaded in pages is not read when opening,
       // which are those with a rank directory if reads have a cost
       return file?.openRanges?.filter(({ bitmap }) => bitmap === undefined ||
@@ -682,13 +831,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
           Math.ceil((file.directories.get(bitmap)?.bits ?? 0) / 8) <= residentSize))
         .flatMap(({ start, end }) => [ start, end ]);
     };
-    const source = new PrefetchingByteSource(http, openRanges(ranks), PREFIX_LENGTH);
+    const source = new PrefetchingByteSource(http, openRanges(ranks, RANKS_FILE), PREFIX_LENGTH);
     const index = options.index ?? new OptionalByteSource(new PrefetchingByteSource(
-      new ByteSourceHttp(`${url}.index.v1-1`, options),
-      openRanges(indexRanks),
+      new ByteSourceHttp(appendToUrlPath(url, '.index.v1-1'), options),
+      openRanges(indexRanks, INDEX_RANKS_FILE),
       PREFIX_LENGTH,
     ));
-    const document = await HdtDocument.fromSource(source, { ...options, index, ranks, indexRanks });
+    const document = await HdtDocument.openSource(source, { ...options, index, ranks, indexRanks, counts }, warn);
     source.release();
     return document;
   }
@@ -767,15 +916,21 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * Store an index that was generated, if a way to store it was given.
    */
   protected generated(index: TriplesIndex): TriplesIndex {
-    if (this.args.storeIndex) {
-      this.indexStoring = this.args.storeIndex(index.serialize(this.triples.numTriples)).then(() => true, () => false);
+    const { storeIndex, storeCounts } = this.args;
+    if (storeIndex ?? storeCounts) {
+      const indexStoring = storeIndex ?
+        storeIndex(index.serialize(this.triples.numTriples)).then(() => true, () => false) :
+        Promise.resolve(false);
+      const countsStoring = storeCounts?.(this.countsFile(index.generatedCounts(this.dictionary.numPredicates)))
+        .catch(() => {});
+      this.indexStoring = Promise.all([ indexStoring, countsStoring ]).then(([ stored ]) => stored);
     }
     return index;
   }
 
   /**
    * Wait until an index that was generated is stored, via the `storeIndex` option,
-   * such as the index file that `fromFile` writes.
+   * such as the index file that `fromFile` writes, and its counts file via the `storeCounts` option.
    * @return If an index was generated and stored.
    */
   public indexStored(): Promise<boolean> {
@@ -794,7 +949,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
       cache: this.cache,
       pageSize: this.pageSize,
       residentSize: this.indexSource!.inMemory ? Number.POSITIVE_INFINITY : this.residentSize,
-      directory: rankDirectoryLoader(this.indexRanks),
+      directory: rankDirectoryLoader(this.indexRanks, this.args.warn, INDEX_RANKS_FILE),
     };
   }
 
@@ -810,9 +965,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
   public async serializeRanks(options: { sampleSpan?: number } = {}): Promise<Uint8Array<ArrayBuffer>> {
     const bitmaps = [ this.triples.bitmapY, this.triples.bitmapZ ];
     const directories = await Promise.all(bitmaps.map(bitmap => rankDirectoryEntry(this.source, bitmap)));
-    // The reads of opening remotely with default options
+    // The reads of opening remotely with default options, which include the predicates if there is a counts file
     const recorder = new RecordingByteSource(this.source);
-    await HdtDocument.fromSource(recorder, { index: false });
+    const counts = this.args.counts ? new ByteSourceBuffer(this.countsFile(this.args.counts)) : false;
+    await HdtDocument.fromSource(recorder, { index: false, counts });
     const openRanges = recordedOpenRanges(recorder.ranges, bitmaps);
     const { shared, subjects, predicates, objects } = this.dictionary;
     const samples = [];
@@ -845,6 +1001,25 @@ export class HdtDocument implements IRdfJsSourceExtended {
       residentSize: 67_108_864,
     }, new PageCache(134_217_728), 16_384);
     return serializeRanksFile({ directories, openRanges: recordedOpenRanges(recorder.ranges, bitmaps), samples: []});
+  }
+
+  /**
+   * Serialize the counts file of the HDT file.
+   */
+  public async serializeCounts(): Promise<Uint8Array<ArrayBuffer>> {
+    const counts = (this.base ?? this).writtenCounts ?? this.args.counts ??
+      await runSteps(this.searcher.predicateCountsSteps(this.dictionary.numPredicates));
+    if (!counts) {
+      throw new Error('No index is available, and generating one is disabled');
+    }
+    return this.countsFile(counts);
+  }
+
+  /**
+   * The counts file of this HDT file with the given counts.
+   */
+  protected countsFile(counts: IPredicateCounts): Uint8Array<ArrayBuffer> {
+    return serializeCountsFile({ target: this.args.target, numTriples: this.triples.numTriples, counts });
   }
 
   /**
@@ -881,6 +1056,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
         this.indexSource.release?.();
         return index;
       } catch (error: unknown) {
+        if (error instanceof HdtFormatError) {
+          this.indexSource.release?.();
+          this.args.warn('The index', error);
+          return;
+        }
         if (!(error instanceof OptionalSourceMissingError)) {
           throw error;
         }
@@ -913,6 +1093,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     role: TripleComponentRole,
     pins: PinSet,
   ): Steps<number[] | undefined> {
+    if (term instanceof EncodedTerm) {
+      const id = this.encodedId(term, role);
+      if (id !== undefined) {
+        return id > 0 ? [ id ] : [];
+      }
+      // Other terms are looked up by their strings
+      yield* loadSteps(term.decoded ? undefined : term.decoder.decodeTerms([ <RDF.Term> <unknown> term ]));
+    }
     const strings = this.converter.termToStrings(term);
     if (!strings) {
       return undefined;
@@ -994,8 +1182,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
     predicate: RDF.Term,
     object: RDF.Term,
     graph: RDF.Term | undefined,
-    unused: RDF.Variable[] | undefined,
+    options: IMatchBindingsOptions | undefined,
   ): RDF.Bindings[] | undefined {
+    const unused = options?.unusedVariables;
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    // Terms are only created for bound variables
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options) && variables.some(Boolean);
+    if (encoded && !this.termTypeRanges) {
+      return undefined;
+    }
     const subjects = this.knownIds(subject, TripleComponentRole.subject);
     const predicates = this.knownIds(predicate, TripleComponentRole.predicate);
     const objects = this.knownIds(object, TripleComponentRole.object);
@@ -1007,19 +1202,18 @@ export class HdtDocument implements IRdfJsSourceExtended {
       // The default graph is not a subject, predicate, or object
       return [];
     }
-    const variables = boundVariables([ subject, predicate, object ], unused);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
     // Lookups of a subject and predicate, the most common ones, are searched without steps where possible
     if (subjects?.length === 1 && predicates?.length === 1 && objects?.length !== 0 &&
       this.synchronous && !this.deletions && !this.triples.paged) {
       const batch = this.searcher.searchSubjectPredicateSynchronously(subjects[0], predicates[0], objects?.[0] ?? 0);
-      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable);
+      return this.materializeBindings(batch, bindingsFactory, variables, graphVariable, encoded);
     }
-    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const searchOptions = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
     const bindings: RDF.Bindings[] = [];
     for (const [ s, p, o ] of HdtDocument.idPatterns(subjects, predicates, objects)) {
-      for (const step of this.searcher.searchSteps(s, p, o, options)) {
-        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable)) {
+      for (const step of this.searcher.searchSteps(s, p, o, searchOptions)) {
+        for (const item of this.materializeBindings(loaded(step), bindingsFactory, variables, graphVariable, encoded)) {
           bindings.push(item);
         }
       }
@@ -1035,6 +1229,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
     graphVariable: RDF.Variable | undefined,
+    encoded: boolean,
   ): RDF.Bindings[] {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1047,7 +1242,9 @@ export class HdtDocument implements IRdfJsSourceExtended {
       for (let position = 0; position < 3; position++) {
         // Terms of non-variables are not needed
         terms.push(variables[position] ?
-          runStepsSynchronously(this.resolveTerms(ids[position], length, position, pins)) :
+          runStepsSynchronously(encoded ?
+            this.resolveEncodedTerms(ids[position], length, position, pins) :
+            this.resolveTerms(ids[position], length, position, pins)) :
             []);
       }
       return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
@@ -1075,13 +1272,19 @@ export class HdtDocument implements IRdfJsSourceExtended {
     }
     const variables = boundVariables([ subject, predicate, object ], options.unusedVariables);
     const graphVariable = graph?.termType === 'Variable' ? graph : undefined;
+    // Terms are only created for bound variables
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options) && variables.some(Boolean);
+    if (encoded) {
+      // The ranges are loaded while the search reads its data, and only awaited to create terms
+      this.loadTermTypeRanges()?.catch(() => {});
+    }
     return this.searchItemsSteps(
       subject,
       predicate,
       object,
       options,
       HdtDocument.hasRepeatedVariables(subject, predicate, object),
-      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable),
+      batch => this.materializeBindingsSteps(batch, bindingsFactory, variables, graphVariable, encoded),
     );
   }
 
@@ -1201,7 +1404,8 @@ export class HdtDocument implements IRdfJsSourceExtended {
     batch: ITripleIdBatch,
     bindingsFactory: RDF.BindingsFactory,
     variables: (RDF.Variable | undefined)[],
-    graphVariable?: RDF.Variable,
+    graphVariable: RDF.Variable | undefined,
+    encoded: boolean,
   ): Steps<RDF.Bindings[]> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1211,9 +1415,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     const pins = new PinSet();
     try {
       // Terms of non-variables are not needed
-      const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
-        this.resolveTerms(ids[position], length, position, pins) :
-        valueSteps<RDF.Term[]>([])));
+      const terms = yield* allSteps([ 0, 1, 2 ].map((position) => {
+        if (!variables[position]) {
+          return valueSteps<RDF.Term[]>([]);
+        }
+        return encoded ?
+          this.resolveEncodedTerms(ids[position], length, position, pins) :
+          this.resolveTerms(ids[position], length, position, pins);
+      }));
       return this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, undefined, 0);
     } finally {
       pins.release();
@@ -1239,6 +1448,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     graphVariable: RDF.Variable | undefined,
     keyed: IKeyedBatch,
     keyPosition: TripleComponentRole,
+    encoded = false,
   ): Steps<void> {
     if (variables[0]?.equals(variables[2])) {
       batch = this.filterEqualSubjectObject(batch);
@@ -1251,13 +1461,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
       if (!this.synchronous ||
         (variables[1] && (variables[1].equals(variables[0]) || variables[1].equals(variables[2])))) {
         const terms = yield* allSteps([ 0, 1, 2 ].map(position => variables[position] ?
-          this.resolveTerms(ids[position], length, position, pins) :
+            (encoded ?
+              this.resolveEncodedTerms(ids[position], length, position, pins) :
+              this.resolveTerms(ids[position], length, position, pins)) :
           valueSteps<RDF.Term[]>([])));
         this.createBindings(batch, bindingsFactory, variables, terms, graphVariable, keyed, keyPosition);
         return;
       }
-      const keys = yield* this.resolveTerms(ids[keyPosition], length, keyPosition, pins);
-      this.addLazyBindings(batch, bindingsFactory, variables, graphVariable, keyed, keyPosition, keys);
+      const keys = encoded ?
+        yield* this.resolveEncodedTerms(ids[keyPosition], length, keyPosition, pins) :
+        yield* this.resolveTerms(ids[keyPosition], length, keyPosition, pins);
+      this.addLazyBindings(batch, bindingsFactory, variables, graphVariable, keyed, keyPosition, keys, encoded);
     } finally {
       pins.release();
     }
@@ -1271,13 +1485,14 @@ export class HdtDocument implements IRdfJsSourceExtended {
     keyed: IKeyedBatch,
     keyPosition: TripleComponentRole,
     keys: RDF.Term[],
+    encoded: boolean,
   ): void {
     // The arrays of batches are reused
     const ids = [ batch.subjects, batch.predicates, batch.objects ].map(array => array.slice(0, batch.length));
     const keyIds = ids[keyPosition];
     for (let i = 0; i < batch.length; i++) {
       keyed.items.push(() =>
-        this.createLazyBindings(bindingsFactory, variables, graphVariable, keyPosition, keys, ids, i));
+        this.createLazyBindings(bindingsFactory, variables, graphVariable, keyPosition, keys, ids, i, encoded));
       keyed.keys.push(keys[i]);
       keyed.ids.push(keyIds[i]);
     }
@@ -1295,6 +1510,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
     keys: RDF.Term[],
     ids: Float64Array[],
     index: number,
+    encoded: boolean,
   ): RDF.Bindings {
     const entries: [RDF.Variable, RDF.Term][] = [];
     for (const [ position, variable ] of variables.entries()) {
@@ -1302,7 +1518,11 @@ export class HdtDocument implements IRdfJsSourceExtended {
       if (variable && !(position === 2 && variable.equals(variables[0]))) {
         entries.push([
           variable,
-          position === keyPosition ? keys[index] : this.synchronousTerm(ids[position][index], position),
+          position === keyPosition ?
+            keys[index] :
+              (encoded ?
+                this.synchronousEncodedTerm(ids[position][index], position) :
+                this.synchronousTerm(ids[position][index], position)),
         ]);
       }
     }
@@ -1323,6 +1543,17 @@ export class HdtDocument implements IRdfJsSourceExtended {
     // Synchronous documents load synchronously
     runStepsSynchronously(loadSteps(this.dictionary.ensureId(id, role)));
     return this.term(id, role);
+  }
+
+  /**
+   * Get the encoded term of an id of a document of which all data can be read synchronously.
+   */
+  protected synchronousEncodedTerm(id: number, role: TripleComponentRole): RDF.Term {
+    const term = this.encodedTerm(id, role);
+    if (term.termType === 'BlankNode' && !term.decoded) {
+      term.decode();
+    }
+    return <RDF.Term> <unknown> term;
   }
 
   /**
@@ -1405,6 +1636,222 @@ export class HdtDocument implements IRdfJsSourceExtended {
       ));
     }
     return quads;
+  }
+
+  /**
+   * The id of an encoded term in the given role of this document,
+   * 0 if it does not occur in that role, or undefined if it must be looked up by its strings.
+   */
+  protected encodedId(term: EncodedTerm, role: TripleComponentRole): number | undefined {
+    // Literals can have several strings
+    return term.decoder.dictionary === this.dictionary && term.termType !== 'Literal' ? term.idFor(role) : undefined;
+  }
+
+  private get termTypeRanges(): Map<PfcSection, number[]> | undefined {
+    return this.base ? this.base.termTypeRanges : this.termTypeRangesValue;
+  }
+
+  /**
+   * Determine the ranges of ids of literals and blank nodes, as steps,
+   * so that the term types of encoded terms are known without decoding them.
+   * Dictionary sections are sorted, so all strings that start with `"` or `_:` are consecutive.
+   * Callers check if the ranges are known already.
+   */
+  public* termTypeRangesSteps(): Steps<void> {
+    // Views share the dictionary of their base
+    if (this.base) {
+      yield* this.base.termTypeRangesSteps();
+      this.hasBlankNodes ??= this.base.hasBlankNodes;
+      return;
+    }
+    const { shared, subjects, predicates, objects } = this.dictionary;
+    const sections = [ shared, subjects, predicates, objects ];
+    // ", #, _: and _;
+    const keys = [[ 0x22 ], [ 0x23 ], [ 0x5F, 0x3A ], [ 0x5F, 0x3B ]].map(bytes => Uint8Array.from(bytes));
+    const pins = new PinSet();
+    try {
+      const bounds = yield* allSteps(sections.flatMap(section => keys.map((key, i) => i === 0 ?
+        // Literals start most sections
+        section.lowerBoundNearStartSteps(key, pins) :
+        section.lowerBoundSteps(key, pins))));
+      this.termTypeRangesValue = new Map(sections.map((section, i) => [ section, bounds.slice(i * 4, (i * 4) + 4) ]));
+      // Documents contain blank nodes if a section has strings from `_:` to `_;`
+      this.hasBlankNodes ??= sections.some((section, i) => bounds[(i * 4) + 3] > bounds[(i * 4) + 2]);
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * Start to determine the ranges of term types once, unless they are known.
+   * Errors are passed on to the callers that await the returned promise, and a later call tries again.
+   * @return A promise for when the ranges are known, if they must be loaded.
+   */
+  protected loadTermTypeRanges(): Promise<void> | undefined {
+    if (this.termTypeRanges) {
+      return undefined;
+    }
+    if (!this.termTypeRangesLoading) {
+      const steps = this.termTypeRangesSteps();
+      let step = steps.next();
+      if (step.done) {
+        return undefined;
+      }
+      const loading = (async() => {
+        while (!step.done) {
+          await step.value;
+          step = steps.next();
+        }
+      })();
+      this.termTypeRangesLoading = loading;
+      loading.then(() => {
+        this.termTypeRangesLoading = undefined;
+      }, () => {
+        this.termTypeRangesLoading = undefined;
+      });
+    }
+    return this.termTypeRangesLoading;
+  }
+
+  /**
+   * The term type of an id, of which the ranges of term types must be determined.
+   */
+  public termTypeOf(id: number, role: TripleComponentRole): 'NamedNode' | 'BlankNode' | 'Literal' {
+    const [ section, localId ] = this.dictionary.section(id, role);
+    const ranges = this.termTypeRanges!.get(section)!;
+    if (localId >= ranges[0] && localId < ranges[1]) {
+      return 'Literal';
+    }
+    return localId >= ranges[2] && localId < ranges[3] ? 'BlankNode' : 'NamedNode';
+  }
+
+  /**
+   * The encoded term of an id, of which the ranges of term types must be determined unless its term is given.
+   * @param id The id.
+   * @param role The role of the id.
+   * @param decoded The term of the id, if it is decoded already.
+   */
+  public encodedTerm(id: number, role: TripleComponentRole, decoded?: RDF.Term): EncodedTerm {
+    const cache = this.encodedTermCache;
+    if (!cache.keys) {
+      cache.keys = cache.slots.map(slots => new Float64Array(slots).fill(-1));
+      cache.terms = cache.slots.map(slots => Array.from({ length: slots }));
+    }
+    const keys = cache.keys[role];
+    const slot = slotOf(id, keys);
+    if (keys[slot] === id) {
+      return cache.terms![role][slot]!;
+    }
+    const term = new EncodedTerm(this, role, id, decoded ?
+      <EncodedTerm['termType']> decoded.termType :
+      this.termTypeOf(id, role));
+    decoded ??= this.cachedTerm(id, role);
+    if (decoded) {
+      term.setDecoded(decoded);
+    }
+    keys[slot] = id;
+    cache.terms![role][slot] = term;
+    return term;
+  }
+
+  /**
+   * Get encoded terms for the given ids, of which blank nodes are decoded,
+   * so that they can be distinguished from blank nodes of other sources.
+   */
+  public* resolveEncodedTerms(
+    ids: ArrayLike<number>,
+    length: number,
+    role: TripleComponentRole,
+    pins: PinSet,
+  ): Steps<RDF.Term[]> {
+    const loading = this.loadTermTypeRanges();
+    if (loading) {
+      // Finding the ranges takes several reads, so the first terms are decoded instead, which gives their term types
+      if (length <= this.decodesWithoutRanges) {
+        this.decodesWithoutRanges -= length;
+        const decoded = yield* this.resolveTerms(ids, length, role, pins);
+        return <RDF.Term[]> <unknown[]> decoded.map((term, i) => this.encodedTerm(ids[i], role, term));
+      }
+      yield loading;
+    }
+    const terms: EncodedTerm[] = [];
+    let blankNodes: number[] | undefined;
+    for (let i = 0; i < length; i++) {
+      const term = this.encodedTerm(ids[i], role);
+      if (term.termType === 'BlankNode' && !term.decoded) {
+        (blankNodes ??= []).push(ids[i]);
+      }
+      terms.push(term);
+    }
+    if (blankNodes) {
+      yield* loadSteps(this.dictionary.ensureIds(blankNodes, blankNodes.length, role, pins));
+      for (const term of terms) {
+        if (term.termType === 'BlankNode') {
+          term.decode();
+        }
+      }
+    }
+    return <RDF.Term[]> <unknown[]> terms;
+  }
+
+  /**
+   * If the given term is an encoded term of this document.
+   */
+  public isEncodedTerm(term: RDF.Term): boolean {
+    return term instanceof EncodedTerm && term.decoder.dictionary === this.dictionary;
+  }
+
+  /**
+   * Decode the given encoded terms of this document, loading their dictionary data.
+   * Returns undefined if nothing had to be loaded.
+   * Terms of documents that load data synchronously are decoded once their values are read.
+   */
+  public decodeTerms(terms: RDF.Term[]): Promise<void> | undefined {
+    if (this.synchronous) {
+      return undefined;
+    }
+    const pending: EncodedTerm[][] = [[], [], []];
+    for (const term of terms) {
+      if (term instanceof EncodedTerm && term.decoder.dictionary === this.dictionary && !term.decoded) {
+        const decoded = this.cachedTerm(term.id, term.role);
+        if (decoded) {
+          term.setDecoded(decoded);
+        } else {
+          pending[term.role].push(term);
+        }
+      }
+    }
+    const pins = new PinSet();
+    const loads: Promise<void>[] = [];
+    for (const [ role, roleTerms ] of pending.entries()) {
+      const loading = roleTerms.length > 0 ?
+        this.dictionary.ensureIds(roleTerms.map(term => term.id), roleTerms.length, role, pins) :
+        undefined;
+      if (loading) {
+        loads.push(loading);
+      }
+    }
+    const decode = (): void => {
+      try {
+        for (const roleTerms of pending) {
+          // Consecutive ids are decoded incrementally
+          roleTerms.sort((left, right) => left.id - right.id);
+          for (const term of roleTerms) {
+            term.decode();
+          }
+        }
+      } finally {
+        pins.release();
+      }
+    };
+    if (loads.length === 0) {
+      decode();
+      return undefined;
+    }
+    return Promise.all(loads).then(decode, (error: unknown) => {
+      pins.release();
+      throw error;
+    });
   }
 
   /**
@@ -1528,6 +1975,20 @@ export class HdtDocument implements IRdfJsSourceExtended {
   }
 
   /**
+   * If bindings of a pattern have encoded terms.
+   * Not if a variable is both the predicate and another term, which are compared by value.
+   */
+  protected static encodesTerms(
+    subject: RDF.Term | null | undefined,
+    predicate: RDF.Term | null | undefined,
+    object: RDF.Term | null | undefined,
+    options: IMatchBindingsOptions | undefined,
+  ): boolean {
+    return Boolean(options?.encodedTerms) && !(predicate?.termType === 'Variable' &&
+      (predicate.equals(subject) || predicate.equals(object)));
+  }
+
+  /**
    * Match bindings for the variables in the given pattern, as an extended RDF/JS source for Comunica.
    * Undefined and null terms are wildcards that are not bound, and a graph variable is bound to the default graph.
    * Bindings are only produced in a term order if all terms are given, without an offset or limit.
@@ -1541,12 +2002,26 @@ export class HdtDocument implements IRdfJsSourceExtended {
     options: IMatchBindingsOptions = {},
   ): AsyncIterator<RDF.Bindings> {
     // Offsets and limits are applied in the order of the index, which can skip over triples without reading them
-    if (subject && predicate && object && graph && !sliced(options)) {
+    const encoded = HdtDocument.encodesTerms(subject, predicate, object, options);
+    if (subject && predicate && object && graph && !sliced(options) && !encoded) {
       const ordered = this
         .orderedBindingsSteps(bindingsFactory, subject, predicate, object, graph, options.unusedVariables);
       if (ordered) {
         return new KeyedStepsIterator(ordered.steps, ordered.order, ordered.search);
       }
+    }
+    if (subject && predicate && object && graph && !sliced(options) && encoded &&
+      this.bindingsOrder(subject, predicate, object, graph, options.unusedVariables) === 'subject' &&
+      this.hasIdOrder()) {
+      const search = this.subjectIdOrderedSearch(
+        bindingsFactory,
+        <RDF.Variable> subject,
+        predicate,
+        object,
+        graph,
+        options.unusedVariables,
+      );
+      return new KeyedStepsIterator(search.steps(), 'subject', search, this.subjectIdOrder);
     }
     return new StepsIterator(this.bindingsSteps(bindingsFactory, subject, predicate, object, graph, options));
   }
@@ -1754,6 +2229,142 @@ export class HdtDocument implements IRdfJsSourceExtended {
       this.batchSize,
       INITIAL_BATCH_SIZE,
     );
+  }
+
+  /**
+   * The order of subjects by id.
+   */
+  public get subjectIdOrder(): IIdOrder {
+    this.subjectIdOrderValue ??= {
+      // Views of a document share its dictionary, and so its ids
+      scope: this.dictionary,
+      compare: (left, right) => this.subjectIdOf(left) - this.subjectIdOf(right),
+      idOf: term => (term instanceof EncodedTerm ? this.encodedId(term, TripleComponentRole.subject) : undefined),
+    };
+    return this.subjectIdOrderValue;
+  }
+
+  private subjectIdOrderValue: IIdOrder | undefined;
+
+  /**
+   * The subject id of a term in a stream in the subject id order.
+   */
+  protected subjectIdOf(term: RDF.Term): number {
+    const id = this.subjectIdOrder.idOf(term);
+    if (id === undefined) {
+      throw new Error(`The term ${term.value} is not ordered by subject id`);
+    }
+    return id;
+  }
+
+  /**
+   * If subjects can be ordered by id.
+   */
+  public hasIdOrder(): boolean {
+    if (this.base) {
+      return this.base.hasIdOrder();
+    }
+    if (!this.termTypeRanges && this.synchronous) {
+      runStepsSynchronously(this.termTypeRangesSteps());
+    }
+    if (!this.termTypeRanges) {
+      return false;
+    }
+    return [ this.dictionary.shared, this.dictionary.subjects ].every((section) => {
+      const ranges = this.termTypeRanges!.get(section)!;
+      return ranges[1] <= ranges[0];
+    });
+  }
+
+  /**
+   * Search bindings of a pattern with a variable subject, in the order of the ids of their subjects,
+   * with encoded terms.
+   */
+  protected subjectIdOrderedSearch(
+    bindingsFactory: RDF.BindingsFactory,
+    subject: RDF.Variable,
+    predicate: RDF.Term,
+    object: RDF.Term,
+    graph: RDF.Term,
+    unused?: RDF.Variable[],
+  ): SubjectIdOrderedSearch {
+    const variables = boundVariables([ subject, predicate, object ], unused);
+    const graphVariable = graph.termType === 'Variable' ? graph : undefined;
+    const options = { offset: 0, limit: Number.POSITIVE_INFINITY, batchSize: this.batchSize };
+    const numSubjects = this.dictionary.numShared + this.dictionary.subjects.numStrings;
+    const group: ISubjectGroup = {
+      termType: 'NamedNode',
+      section: this.dictionary.subjects,
+      offset: 0,
+      ranges: [[ 1, numSubjects + 1 ]],
+    };
+    return new SubjectIdOrderedSearch(
+      () => this.subjectIdRunsSteps(predicate, object, group),
+      (run, from) => this.subjectIdRangeSteps(run, from, bindingsFactory, variables, graphVariable, options),
+      this.subjectIdOrder.idOf,
+      this.batchSize,
+      INITIAL_BATCH_SIZE,
+    );
+  }
+
+  /**
+   * The runs of subject ids of a pattern with a variable subject, one per id pattern.
+   */
+  protected* subjectIdRunsSteps(predicate: RDF.Term, object: RDF.Term, group: ISubjectGroup): Steps<ISubjectRun[]> {
+    const pins = new PinSet();
+    try {
+      const patterns = yield* this.toIdPatternsSteps(undefined, predicate, object, pins);
+      return patterns.map(([ , p, o ]) => ({
+        group,
+        predicate: p,
+        object: o,
+        memo: { positions: new Map<number, number>() },
+        sizer: { size: INITIAL_BATCH_SIZE },
+      }));
+    } finally {
+      pins.release();
+    }
+  }
+
+  /**
+   * The bindings of a run of subject ids, from the given subject id onwards, with encoded terms.
+   */
+  protected* subjectIdRangeSteps(
+    run: ISubjectRun,
+    from: number,
+    bindingsFactory: RDF.BindingsFactory,
+    variables: (RDF.Variable | undefined)[],
+    graphVariable: RDF.Variable | undefined,
+    options: ISearchOptions,
+  ): KeyedSteps {
+    const [ rangeFrom, rangeTo ] = run.group.ranges[0];
+    const runOptions = { ...options, sizer: run.sizer };
+    for (const step of this.searcher.searchSubjectRangeSteps(
+      run.predicate,
+      run.object,
+      Math.max(rangeFrom, from),
+      rangeTo,
+      runOptions,
+      run.memo,
+    )) {
+      if (step instanceof Promise) {
+        yield step;
+        continue;
+      }
+      const keyed = createKeyedBatch();
+      yield* this.materializeKeyedSteps(
+        step,
+        bindingsFactory,
+        variables,
+        graphVariable,
+        keyed,
+        TripleComponentRole.subject,
+        true,
+      );
+      if (keyed.items.length > 0) {
+        yield keyed;
+      }
+    }
   }
 
   /**
@@ -2095,6 +2706,10 @@ export class HdtDocument implements IRdfJsSourceExtended {
     if (!term || term.termType === 'Variable' || term.termType === 'DefaultGraph') {
       return undefined;
     }
+    if (term instanceof EncodedTerm) {
+      const id = this.encodedId(term, role);
+      return id === undefined ? null : (id > 0 ? [ id ] : []);
+    }
     if (term.termType !== 'NamedNode') {
       return null;
     }
@@ -2168,15 +2783,15 @@ export class HdtDocument implements IRdfJsSourceExtended {
 /**
  * A function that loads a rank directory once it is first needed.
  * @param source The source of the directory, which may not exist.
+ * @param warn Reports that the ranks file is invalid.
+ * @param name The name of the ranks file in warnings.
  */
 function rankDirectoryLoader(
   source: IByteSource | false | undefined,
+  warn: UnusedFileReporter,
+  name: string,
 ): () => Promise<Map<number, IRankDirectoryEntry> | undefined> {
-  return async() => source ? (await loadRanksFile(source))?.directories : undefined;
-}
-
-function sameTarget(a: IRanksFileTarget, b: IRanksFileTarget): boolean {
-  return a.size === b.size && a.headerLength === b.headerLength && a.headerCrc === b.headerCrc;
+  return async() => source ? (await loadRanksFile(source, warn, name))?.directories : undefined;
 }
 
 /**
@@ -2201,24 +2816,100 @@ function recordedOpenRanges(ranges: number[], bitmaps: IBitmap[]): IOpenRange[] 
 const ranksFiles = new WeakMap<IByteSource, Promise<IRanksFile | undefined>>();
 
 /**
- * Load a ranks file once, which may not exist.
+ * Load a ranks file once, which may not exist, and of which an invalid one is not used.
+ * @param source The source of the ranks file.
+ * @param warn Reports that the ranks file is invalid.
+ * @param name The name of the ranks file in warnings.
  */
-function loadRanksFile(source: IByteSource): Promise<IRanksFile | undefined> {
+function loadRanksFile(source: IByteSource, warn: UnusedFileReporter, name: string):
+Promise<IRanksFile | undefined> {
   let loading = ranksFiles.get(source);
   if (!loading) {
     loading = (async() => {
+      let bytes: Uint8Array;
       try {
-        return parseRanksFile(await source.read(0, await source.getSize()));
+        bytes = await source.read(0, await source.getSize());
       } catch (error: unknown) {
         if (error instanceof OptionalSourceMissingError) {
           return;
         }
         throw error;
       }
+      try {
+        return parseRanksFile(bytes);
+      } catch (error: unknown) {
+        warn(name, error);
+      }
     })();
     ranksFiles.set(source, loading);
   }
   return loading;
+}
+
+/**
+ * Load a counts file, of which a missing, unreadable, or invalid one is not used.
+ * @param source The source of the counts file.
+ * @param warn Reports that the counts file can not be read or is invalid.
+ */
+async function loadCountsFile(source: IByteSource, warn: UnusedFileReporter):
+Promise<ICountsFile | undefined> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await source.read(0, await source.getSize());
+  } catch (error: unknown) {
+    if (!(error instanceof OptionalSourceMissingError)) {
+      warn('The counts file', error, true);
+    }
+    return;
+  }
+  try {
+    return parseCountsFile(bytes);
+  } catch (error: unknown) {
+    warn('The counts file', error);
+  }
+}
+
+/**
+ * Reports that an optional file is not used.
+ * @param file The name of the file, such as `The index`.
+ * @param error The error of reading or parsing the file.
+ * @param unreadable If the file could not be read, rather than being invalid.
+ */
+type UnusedFileReporter = (file: string, error: unknown, unreadable?: boolean) => void;
+
+/**
+ * The function that reports optional files that are not used to `onWarning`, or throws without it.
+ * @param options The options of opening a document.
+ * @param location The location of the HDT file, which is prefixed to messages.
+ */
+function unusedFileReporter(options: IHdtDocumentOptions, location?: string): UnusedFileReporter {
+  const prefix = location === undefined ? '' : `${location}: `;
+  return (file, error, unreadable = false) => {
+    const problem = `${prefix}${file} ${unreadable ? 'can not be read' : 'is invalid'}`;
+    const reason = (<Error>error).message;
+    if (!options.onWarning) {
+      const message = `${problem} (${reason}); pass onWarning to continue without it`;
+      throw unreadable ? new Error(message, { cause: error }) : new HdtFormatError(message, { cause: error });
+    }
+    options.onWarning(`${problem}, so it is not used (${reason})`);
+  };
+}
+
+/**
+ * The ids of the strings of a dictionary section, for which it is read completely.
+ */
+async function readStringIds(section: PfcSection): Promise<Map<string, number>> {
+  const pins = new PinSet();
+  try {
+    await section.ensureBlocks(Array.from({ length: section.numBlocks }, (value, block) => block), pins);
+    const ids = new Map<string, number>();
+    for (let id = 1; id <= section.numStrings; id++) {
+      ids.set(section.extract(id), id);
+    }
+    return ids;
+  } finally {
+    pins.release();
+  }
 }
 
 /**
@@ -2232,6 +2923,15 @@ async function rankDirectoryEntry(source: IByteSource, bitmap: IBitmap): Promise
     crc: await readCrc(source, location),
     superRanks: bitmap.superRanks,
   };
+}
+
+/**
+ * The interned encoded terms of a document per role, allocated on first use.
+ */
+interface IEncodedTermCache {
+  slots: number[];
+  keys?: Float64Array[];
+  terms?: (EncodedTerm | undefined)[][];
 }
 
 /**

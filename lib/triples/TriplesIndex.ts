@@ -8,10 +8,12 @@ import { PinSet } from '../io/PageCache';
 import type { WindowReader } from '../io/WindowReader';
 import type { IBitmap } from '../structure/Bitmap';
 import { Bitmap } from '../structure/Bitmap';
+import type { IPredicateCounts } from '../structure/CountsFile';
 import { LogArray } from '../structure/LogArray';
 import type { IReadBitmapOptions } from '../structure/PagedBitmap';
 import { PagedBitmap, readBitmap } from '../structure/PagedBitmap';
 import { bitsFor } from '../util/Bits';
+import { HdtFormatError } from '../util/HdtFormatError';
 import type { Steps } from '../util/Steps';
 import type { BitmapTriples } from './BitmapTriples';
 
@@ -38,6 +40,8 @@ export class TriplesIndex {
   public readonly predicateArray: LogArray;
   // Number of triples of each predicate, indexed by predicate id - 1
   public readonly predicateCount: LogArray;
+  // Number of distinct objects of each predicate, indexed by predicate id, if they were counted while generating
+  public readonly distinctObjects: Float64Array | undefined;
 
   public constructor(
     objectBitmap: IBitmap,
@@ -45,12 +49,32 @@ export class TriplesIndex {
     predicateBitmap: IBitmap,
     predicateArray: LogArray,
     predicateCount: LogArray,
+    distinctObjects?: Float64Array,
   ) {
     this.objectBitmap = objectBitmap;
     this.objectArray = objectArray;
     this.predicateBitmap = predicateBitmap;
     this.predicateArray = predicateArray;
     this.predicateCount = predicateCount;
+    this.distinctObjects = distinctObjects;
+  }
+
+  /**
+   * The distinct subjects and objects of each predicate of an index that was generated,
+   * which counted its distinct objects.
+   * @param numPredicates The number of predicates of the dictionary.
+   */
+  public generatedCounts(numPredicates: number): IPredicateCounts {
+    const subjects = new Float64Array(numPredicates);
+    const objects = new Float64Array(numPredicates);
+    let start = 0;
+    for (let predicate = 1; predicate <= Math.min(numPredicates, this.predicateBitmap.ones); predicate++) {
+      const end = this.predicateBitmap.select1(predicate) + 1;
+      subjects[predicate - 1] = end - start;
+      objects[predicate - 1] = this.distinctObjects![predicate];
+      start = end;
+    }
+    return { subjects, objects };
   }
 
   /**
@@ -99,10 +123,10 @@ export class TriplesIndex {
   ): Promise<TriplesIndex> {
     const ci = await reader.parse(0, parseControlInformation);
     if (ci.type !== ControlInformationType.index) {
-      throw new Error('Invalid HDT index: control information is not of type index');
+      throw new HdtFormatError('Invalid HDT index: control information is not of type index');
     }
     if (Number(ci.properties.numTriples) !== numTriples) {
-      throw new Error(`Invalid HDT index: has ${ci.properties.numTriples} triples instead of ${numTriples}`);
+      throw new HdtFormatError(`Invalid HDT index: has ${ci.properties.numTriples} triples instead of ${numTriples}`);
     }
     let position = ci.byteLength;
     const objectBitmap = await readBitmap(reader, position, bitmapOptions);
@@ -114,6 +138,10 @@ export class TriplesIndex {
     const predicateArray = await LogArray.read(reader, position, cache, pageSize);
     position += predicateArray.byteLength;
     const predicateCount = await LogArray.read(reader, position, bitmapOptions.residentCache, Number.POSITIVE_INFINITY);
+    // Without this, missing counts would be read as zeros. The CRC after them is not checked.
+    if (position + predicateCount.byteLength - 4 > reader.region.length) {
+      throw new HdtFormatError('Invalid HDT index: the file is truncated');
+    }
     await predicateCount.array.ensure(0, predicateCount.array.length);
     if (reader.region.source.inMemory) {
       await objectArray.array.region.ensure(0, objectArray.array.region.length);
@@ -132,6 +160,7 @@ export class TriplesIndex {
    * Generate an index in memory, as steps that only yield if data must be loaded.
    * The index is written directly into its final arrays, and objects are read in chunks,
    * so that memory use is about the size of the index plus the predicates of the triples.
+   * The distinct objects of each predicate are counted along the way.
    * @param triples The triples.
    * @param residentCache A non-evicting page cache.
    * @param staging The number of Y positions of objects to sort in memory at once, at 8 bytes each.
@@ -186,6 +215,7 @@ export class TriplesIndex {
       const keys = new Float64Array(Math.max(Math.min(numZ, staging), maxObjectCount));
       const predicatePositions = new Float64Array(predicates.ends.length);
       const predicateIds = new Uint32Array(predicates.ends.length);
+      const distinctObjects = new Float64Array(predicates.ends.length);
       for (let objectFrom = 1; objectFrom <= numObjects;) {
         const base = objectCursors[objectFrom];
         // Take as many objects as fit, which is at least one
@@ -228,6 +258,7 @@ export class TriplesIndex {
           base,
           predicatePositions,
           predicateIds,
+          distinctObjects,
         );
         objectFrom = objectTo;
       }
@@ -238,6 +269,7 @@ export class TriplesIndex {
         TriplesIndex.endsToBitmap(predicates.ends, arrayY.length),
         predicates.array,
         predicates.counts,
+        distinctObjects,
       );
     } finally {
       pins.release();
@@ -376,6 +408,7 @@ export class TriplesIndex {
    * @param base The position of the first key in the lists.
    * @param positions A zeroed array per predicate, for grouping Y positions by predicate.
    * @param predicates An array of at least the number of predicates.
+   * @param distinctObjects The number of distinct objects per predicate, which is incremented for the given objects.
    */
   private static packObjects(
     objectArray: LogArray,
@@ -386,6 +419,7 @@ export class TriplesIndex {
     base: number,
     positions: Float64Array,
     predicates: Uint32Array,
+    distinctObjects: Float64Array,
   ): void {
     const yFactor = 2 ** objectArray.bits;
     let start = base;
@@ -397,10 +431,17 @@ export class TriplesIndex {
         sorted = keys[i - base] > keys[i - base - 1];
       }
       if (sorted) {
+        let previous = 0;
         for (let i = start; i < end; i++) {
-          // Exact, and faster than the remainder of floating-point numbers
           const key = keys[i - base];
-          objectArray.set(i, key - (Math.floor(key / yFactor) * yFactor));
+          const predicate = Math.floor(key / yFactor);
+          // The keys of a predicate are adjacent, since they are sorted
+          if (predicate !== previous) {
+            distinctObjects[predicate]++;
+            previous = predicate;
+          }
+          // Exact, and faster than the remainder of floating-point numbers
+          objectArray.set(i, key - (predicate * yFactor));
         }
       } else {
         // Group by predicate, which keeps the order of Y positions, by counting the positions per predicate
@@ -417,6 +458,7 @@ export class TriplesIndex {
           const predicateCount = positions[predicates[p]];
           positions[predicates[p]] = position;
           position += predicateCount;
+          distinctObjects[predicates[p]]++;
         }
         for (let i = start; i < end; i++) {
           const key = keys[i - base];

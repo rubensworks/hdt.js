@@ -5,6 +5,7 @@ import { countOnes, popcount32, selectInWord32 } from '../util/Bits';
 import { splitBytes } from '../util/Chunks';
 import { crc32cBytes, crc8 } from '../util/Crc';
 import { EndOfWindowError } from '../util/EndOfWindowError';
+import { HdtFormatError } from '../util/HdtFormatError';
 import { onesCounter } from '../util/OnesCounter';
 import { decodeVByte, encodeVByte } from '../util/VByte';
 
@@ -41,14 +42,14 @@ export function parseBitmapHeader(data: Uint8Array): IBitmapHeader {
     throw new EndOfWindowError();
   }
   if (data[0] !== 1) {
-    throw new Error(`Unsupported HDT bitmap type ${data[0]}`);
+    throw new HdtFormatError(`Unsupported HDT bitmap type ${data[0]}`);
   }
   const { value: bits, position } = decodeVByte(data, 1, { value: 0, position: 0 });
   if (data.length <= position) {
     throw new EndOfWindowError();
   }
   if (crc8(data, 0, position) !== data[position]) {
-    throw new Error('Invalid HDT bitmap: header CRC mismatch');
+    throw new HdtFormatError('Invalid HDT bitmap: header CRC mismatch');
   }
   return { bits, headerLength: position + 1, dataLength: dataLengthOf(bits) };
 }

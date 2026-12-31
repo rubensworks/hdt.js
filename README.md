@@ -115,6 +115,23 @@ Bindings also accept `offset` and `limit` options, and can be consumed in batche
 
 The bindings of several patterns can be looked up in a batch using `getBindingsBatch`.
 
+With the `encodedTerms` option, bindings contain encoded terms,
+which are identified by their dictionary ids.
+Their internal value will be decoded lazily once they are needed:
+
+```typescript
+const results = await document.matchBindings(bindingsFactory, subject, predicate, object, graph, {
+  encodedTerms: true,
+}).toArray();
+```
+
+Documents that are loaded over HTTP can not decode terms synchronously,
+so their encoded terms must be decoded with `decodeTerms` before their values are read:
+
+```typescript
+await document.decodeTerms(terms);
+```
+
 ### Querying with SPARQL
 
 Since documents are RDF/JS sources, they can be queried with [Comunica](https://comunica.dev/):
@@ -170,6 +187,54 @@ await pipeline(Readable.from(document.serializeIndex()), createWriteStream('data
 
 In browsers, the index can for example be turned into a Blob via `new Blob(await Array.fromAsync(document.serializeIndex()))`.
 
+Query engines such as [Comunica](https://comunica.dev/) also use the number of distinct subjects and objects of each predicate
+to plan joins, which are counted from the index when they are first needed.
+For large files, that takes seconds, and documents over HTTP do not count them at all.
+A counts file stores them next to the HDT file, as `<file>.counts`.
+`fromFile` writes it together with a generated index, and `fromFile` and `fromUrl` use it if it exists.
+It can also be written explicitly to a file to avoid later regeneration:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+
+await writeFile('data.hdt.counts', await document.serializeCounts());
+```
+
+Note that this counts file is not part of the standard HDT format, and is only used by this library.
+Its purpose and format are explained in [docs/counts.md](docs/counts.md).
+
+#### Counts files of files on other servers
+
+When HDT files are published on servers that you have no access to,
+and they do not publish counts files, you can generate them yourself locally, so that query engines plan better over HTTP.
+This can for example be done with the [command line](#command-line),
+which reads the triples and the predicate index of the file once, and requires that the file has an index:
+
+```bash
+hdt-js counts https://example.org/data.hdt -o data.hdt.counts
+```
+
+Or in code:
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+import { HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt');
+await writeFile('data.hdt.counts', await document.serializeCounts());
+```
+
+Applications then pass this file as the `counts` option,
+from wherever they can read it, in the same ways as [ranks files](#rank-directories-of-files-on-other-servers):
+
+```typescript
+import { ByteSourceFile, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  counts: new ByteSourceFile('data.hdt.counts'),
+});
+```
+
 ### Large files
 
 The bitmaps of the triples and the index, and the block offsets of the dictionary,
@@ -195,32 +260,79 @@ Its purpose and format are explained in [docs/ranks.md](docs/ranks.md).
 `fromFile` and `fromUrl` automatically use these files if they exist next to the HDT file.
 `fromFile` only reads them if a bitmap is paged.
 
-For files on servers that you can not write to, rank directories can be generated once and stored locally.
-The first time a document is opened over HTTP, its bitmaps are still read,
-after which its rank directories can be written to local files.
-These files can then be passed as the `ranks` and `indexRanks` options when opening the document later:
+#### Rank directories of files on other servers
+
+When HDT files are published on servers that you have no access to,
+and they do not publish ranks files, you can generate them yourself locally to speed up queries over HTTP.
+This can for example be done with the [command line](#command-line),
+which reads the bitmaps once and writes `data.hdt.ranks` and `data.hdt.index.v1-1.ranks` to the current directory:
+
+```bash
+hdt-js ranks https://example.org/data.hdt
+```
+
+Or in code:
 
 ```typescript
 import { writeFile } from 'node:fs/promises';
+import { HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt');
+await writeFile('data.hdt.ranks', await document.serializeRanks());
+await writeFile('data.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
+```
+
+Applications then pass these files as the `ranks` and `indexRanks` options, from wherever they can read them.
+In Node.js, they can be local files:
+
+```typescript
 import { ByteSourceFile, HdtDocument } from 'hdt-js';
 
-const url = 'http://lod-a-lot.lod.labs.vu.nl/data/LOD_a_lot_v1.hdt';
-
-// Once, which reads the bitmaps
-const document = await HdtDocument.fromUrl(url);
-await writeFile('LOD_a_lot_v1.hdt.ranks', await document.serializeRanks());
-await writeFile('LOD_a_lot_v1.hdt.index.v1-1.ranks', await document.serializeIndexRanks());
-
-// Later, which does not read the bitmaps
-const later = await HdtDocument.fromUrl(url, {
-  ranks: new ByteSourceFile('LOD_a_lot_v1.hdt.ranks'),
-  indexRanks: new ByteSourceFile('LOD_a_lot_v1.hdt.index.v1-1.ranks'),
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceFile('data.hdt.ranks'),
+  indexRanks: new ByteSourceFile('data.hdt.index.v1-1.ranks'),
 });
 ```
 
-If the remote file changes, the rank directories no longer match its bitmaps, which are then read again.
+Web applications can host them on their own server:
 
-For example, opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
+```typescript
+import { ByteSourceHttp, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceHttp('/ranks/data.hdt.ranks'),
+  indexRanks: new ByteSourceHttp('/ranks/data.hdt.index.v1-1.ranks'),
+});
+```
+
+Since ranks files are small, they can also be bundled with an application, which saves their requests when opening.
+Their bytes can be loaded like any other asset, and passed with `ByteSourceBuffer`, or as a `Blob` with `ByteSourceBlob`:
+
+```typescript
+import { ByteSourceBuffer, HdtDocument } from 'hdt-js';
+
+const document = await HdtDocument.fromUrl('https://example.org/data.hdt', {
+  ranks: new ByteSourceBuffer(ranksBytes),
+  indexRanks: new ByteSourceBuffer(indexRanksBytes),
+});
+```
+
+Rank directories are only used for bitmaps of which the size and checksum match.
+If the remote file changes, its bitmaps are read again when opening, as without ranks files, until they are generated again.
+Ranks files that can not be found are also ignored.
+
+If the server has no index either, it can be generated and hosted the same way, and passed as the `index` option:
+
+```bash
+hdt-js index https://example.org/data.hdt -o data.hdt.index.v1-1
+hdt-js ranks https://example.org/data.hdt --index data.hdt.index.v1-1
+```
+
+For example, WatDiv with 109 million triples has an HDT file of 814 MB and an index of 430 MB,
+and ranks files of 102 KB and 8 KB.
+Over HTTP with a round trip of 50 ms and 100 Mbit/s, opening it reads 18.9 MB in 1.9 seconds without ranks files,
+2.5 MB in 0.3 seconds with ranks files on another server, and 2.4 MB in 0.25 seconds with bundled ranks files.
+Opening [LOD-a-lot](http://lod-a-lot.lod.labs.vu.nl/) over HTTP,
 with 28 billion triples in 325.7 GB and an index of 236 GB,
 reads 6.6 GB of bitmaps in about 3 minutes.
 With rank directories, opening takes only 2 to 3 seconds, and triple patterns with an empty cache take 1.5 to 13 seconds,
@@ -250,7 +362,10 @@ const quads = await engine.queryQuads('CONSTRUCT WHERE { ?s ?p ?o }', { sources:
 await pipeline(Readable.from(serializeHdt(quads)), createWriteStream('data.hdt'));
 ```
 
-The dictionary and triples are the same as hdt-cpp produces from the same N-Triples.
+The dictionary and triples are the same as hdt-cpp produces from the same N-Triples,
+except that object ids take the bits of the largest object id instead of those of the number of triples,
+as the Rust hdt crate and the disk-based creation of qEndpoint do, which makes files about 5% smaller.
+hdt-cpp, hdt-java and the Rust crate read them.
 Graphs are ignored, duplicate triples are removed,
 and literals of type `xsd:string` are written without datatype, as RDF/JS does not distinguish them from plain literals.
 The header can be configured via the `baseIri` and `issued` options.
@@ -302,18 +417,22 @@ All methods to open HDT files accept the following options:
 | `generateIndex` | `true` | If an index may be generated in memory when it is needed but not available. |
 | `eagerIndex` | `false` | If the index is loaded or generated when opening, instead of when it is first needed. |
 | `storeIndex` | writes `<file>.index.v1-1` for `fromFile` | A function that stores the chunks of an index once it is generated, of which failures are ignored. |
+| `counts` | auto-discovered | A source of the [counts file](docs/counts.md) with the distinct subjects and objects of each predicate, or `false` to never read one. |
+| `storeCounts` | writes `<file>.counts` for `fromFile` if it writes the index | A function that stores the counts file once an index is generated, of which failures are ignored. |
 | `pageSize` | 256 KiB for files and blobs, 16 KiB otherwise | Number of bytes of triples and indexes that are read at once. Parts of files and blobs of more than 64 MiB are read in pages of 16 KiB, unless `pageSize` or `dictionaryPageSize` is given, since they are mostly read at random. |
 | `dictionaryPageSize` | `pageSize` if given, or otherwise 256 KiB for files and blobs, and 64 KiB otherwise | Number of bytes of dictionary strings that are read at once. |
 | `cacheSize` | 512 MiB | Maximum number of bytes of read pages to keep in memory. |
 | `residentSize` | 1 GiB for `fromFile`, 64 MiB otherwise, or unlimited for buffers and `loadIntoMemory` | Bitmaps and dictionary block offsets of at most this many bytes are loaded completely when opening, and larger ones in pages when they are needed. |
 | `ranks` | auto-discovered | A source of the rank directory of the bitmaps of the HDT file, or `false` to never read one. |
 | `indexRanks` | auto-discovered | A source of the rank directory of the bitmaps of the index, or `false` to never read one. |
+| `onWarning` | none | A function that is called when an index, ranks file, or counts file is invalid. Without it, an error is thrown instead. |
 | `batchSize` | 4096 | Number of triples that are produced per batch. |
 | `orderedBindings` | `true` for buffers and files with `syncReads`, `false` otherwise | If bindings are produced in the term order of their subject or predicate where possible, so that Comunica can merge-join them. Merge joins over documents that load data asynchronously, such as over HTTP, wait for data each time they skip ahead, which is usually slower. |
 
 `fromFile` additionally accepts `loadIntoMemory` (default `false`),
 `syncReads` (default `true`), which reads files synchronously, which is faster, but blocks the event loop while reading,
 `writeIndex` (default `true`), which writes an index that is generated next to the file, if none was found or given,
+`writeCounts` (default `true`), which also writes a counts file next to the file when it writes an index,
 `indexMemoryLimit` (default half of the memory available to the process), beyond which an index is generated on disk when opening,
 and `indexMemoryBudget` (default 1 GiB), the memory for generating an index on disk.
 
@@ -516,9 +635,11 @@ hdt-js search https://example.org/data.hdt '?' '<http://xmlns.com/foaf/0.1/name>
 hdt-js search data.hdt '?x' '?p' '?x' --count
 hdt-js dump data.hdt > data.nt
 
-# Create index and rank directories next to an HDT file
+# Create the index, counts file, and rank directories next to an HDT file
 hdt-js index data.hdt
 hdt-js ranks data.hdt
+# Create the counts file from an existing index, such as of hdt-cpp
+hdt-js counts data.hdt
 
 # Writing and merging HDT files
 hdt-js create data.nt.gz -o data.hdt --index
@@ -533,6 +654,7 @@ hdt-js dataset compact my-dataset
 `hdt-js --help` lists all commands, and `hdt-js <command> --help` explains their options, as does a command without arguments.
 
 N-Triples and N-Quads, also compressed as `.gz`, are read by hdt-js itself.
+Standard input is decompressed if it is compressed with gzip, such as with `cat data.nt.gz | hdt-js create - -o data.hdt`.
 Other formats are read with [rdf-parse](https://github.com/rubensworks/rdf-parse.js),
 which is not a dependency of this package, and is found if it is installed next to hdt-js or in the current directory,
 such as with `npm install -g rdf-parse`.
@@ -542,10 +664,11 @@ Alternatively, other tools can convert them to N-Triples on standard input:
 rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 ```
 
-`hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, and can be overridden using `--threads`.
+`hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, or the CPU limit of a container if that is lower (such as with `docker run --cpus`), and can be overridden using `--threads`.
+This includes compressed files and standard input, which the main thread reads, decompresses, and splits into pieces for the other threads.
 Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
-For example, 4 threads write WatDiv with 10.9 million triples about 2.4 times as fast as one,
-with 1.8 times as much memory.
+For example, 4 threads write WatDiv with 10.9 million triples about twice as fast as one,
+with about 10% more memory.
 
 Commands only write the files they are asked for.
 So searches over a file without index generate the index in memory each time it is needed,

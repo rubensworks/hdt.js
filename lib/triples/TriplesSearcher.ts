@@ -1,4 +1,5 @@
 import { PinSet } from '../io/PageCache';
+import type { IPredicateCounts } from '../structure/CountsFile';
 import type { LogArray } from '../structure/LogArray';
 import { PagedBitmap } from '../structure/PagedBitmap';
 import type { Steps } from '../util/Steps';
@@ -15,10 +16,10 @@ const PREDICATE_PROBES = 8;
 const SUBJECT_PREFETCH = 16_384;
 // Positions of the object index of which subjects are loaded along with the predicates that bound them
 const SPECULATED_MATCHES = 4_096;
-// Entries of the object index that are read at once when counting distinct objects
+// Entries of the predicate index that are read at once when counting distinct objects
 const OBJECT_COUNT_BATCH = 65_536;
 // Distinct objects per predicate id, for each index, which views of a document share
-const distinctObjectCounts = new WeakMap<TriplesIndex, Float64Array>();
+const distinctObjectCounts = new WeakMap<TriplesIndex, Map<number, number>>();
 
 /**
  * Options for searching triples.
@@ -73,6 +74,7 @@ export class TriplesSearcher {
   public readonly triples: BitmapTriples;
   public readonly deletions: TripleDeletions | undefined;
   private readonly getIndexSteps: () => Steps<TriplesIndex | undefined>;
+  private readonly counts: IPredicateCounts | undefined;
   // Buffers for decoded values, which are only used in between yields, so they can be shared by searches
   private bufferA = new Float64Array(64);
   private bufferB = new Float64Array(64);
@@ -81,14 +83,17 @@ export class TriplesSearcher {
    * @param triples The triples.
    * @param getIndexSteps Callback for the optional index, which is only invoked when needed.
    * @param deletions The deleted triples, if any.
+   * @param counts The distinct subjects and objects of each predicate, such as of a counts file, if known.
    */
   public constructor(
     triples: BitmapTriples,
     getIndexSteps: () => Steps<TriplesIndex | undefined>,
     deletions?: TripleDeletions,
+    counts?: IPredicateCounts,
   ) {
     this.triples = triples;
     this.getIndexSteps = getIndexSteps;
+    this.counts = counts;
     // Deletions of no triples behave as no deletions
     this.deletions = deletions && deletions.count > 0 ? deletions : undefined;
   }
@@ -682,9 +687,12 @@ export class TriplesSearcher {
    * Count the distinct subjects of a predicate, which are its Y positions in the predicate index, as steps.
    * Deletions are not taken into account.
    * @param predicate The id of a predicate.
-   * @return The count, or undefined if there is no index.
+   * @return The count, or undefined if it is not known and there is no index.
    */
   public* countPredicateSubjectsSteps(predicate: number): Steps<number | undefined> {
+    if (this.counts) {
+      return this.counts.subjects[predicate - 1] ?? 0;
+    }
     const index = yield* this.indexSteps();
     if (!index) {
       return undefined;
@@ -706,67 +714,128 @@ export class TriplesSearcher {
 
   /**
    * Count the distinct objects of a predicate, as steps.
-   * The first call counts them for all predicates in one pass over the object index,
-   * and the counts are kept for later calls.
+   * Unless they are known, such as from a counts file or from generating the index,
+   * each predicate is counted when it is first needed, and its count is kept for later calls.
    * Deletions are not taken into account.
    * @param predicate The id of a predicate.
-   * @return The count, or undefined if there is no index.
+   * @return The count, or undefined if it is not known and there is no index.
    */
   public* countPredicateObjectsSteps(predicate: number): Steps<number | undefined> {
+    if (this.counts) {
+      return this.counts.objects[predicate - 1] ?? 0;
+    }
     const index = yield* this.indexSteps();
     if (!index) {
       return undefined;
     }
+    if (index.distinctObjects) {
+      return index.distinctObjects[predicate] ?? 0;
+    }
     let counts = distinctObjectCounts.get(index);
     if (!counts) {
-      counts = yield* this.countObjectsPerPredicateSteps(index);
+      counts = new Map();
       distinctObjectCounts.set(index, counts);
     }
-    return counts[predicate] ?? 0;
+    let count = counts.get(predicate);
+    if (count === undefined) {
+      count = yield* this.countObjectsOfPredicateSteps(index, predicate);
+      counts.set(predicate, count);
+    }
+    return count;
   }
 
   /**
-   * Count the distinct objects of all predicates, as steps.
-   * The list of each object in the object index is sorted by predicate,
-   * so each predicate of an object starts a run of entries.
-   * @return The counts, by predicate id.
+   * The distinct subjects and objects of all predicates, as steps, of which those that are not known are counted.
+   * Deletions are not taken into account.
+   * @param numPredicates The number of predicates.
+   * @return The counts, or undefined if they are not known and there is no index.
    */
-  protected* countObjectsPerPredicateSteps(index: TriplesIndex): Steps<Float64Array> {
-    const { objectArray, objectBitmap } = index;
-    const { arrayY } = this.triples;
-    const counts = new Float64Array(index.predicateCount.length + 1);
-    const ys = new Float64Array(OBJECT_COUNT_BATCH);
-    // The predicate of the previous entry of the same object, or 0 at the start of an object
-    let previous = 0;
-    for (let from = 0; from < objectArray.length; from += OBJECT_COUNT_BATCH) {
-      const to = Math.min(objectArray.length, from + OBJECT_COUNT_BATCH);
-      const pins = new PinSet();
+  public* predicateCountsSteps(numPredicates: number): Steps<IPredicateCounts | undefined> {
+    const counts = { subjects: new Float64Array(numPredicates), objects: new Float64Array(numPredicates) };
+    for (let predicate = 1; predicate <= numPredicates; predicate++) {
+      const subjects = yield* this.countPredicateSubjectsSteps(predicate);
+      if (subjects === undefined) {
+        return undefined;
+      }
+      counts.subjects[predicate - 1] = subjects;
+      counts.objects[predicate - 1] = (yield* this.countPredicateObjectsSteps(predicate))!;
+    }
+    return counts;
+  }
+
+  /**
+   * Count the distinct objects of a predicate from its triples, which the predicate index lists by Y position.
+   * This reads only the triples of the predicate, instead of the whole object index.
+   * @return The count.
+   */
+  protected* countObjectsOfPredicateSteps(index: TriplesIndex, predicate: number): Steps<number> {
+    if (predicate > index.predicateBitmap.ones) {
+      return 0;
+    }
+    const pins = new PinSet();
+    try {
+      const loading = this.ensurePredicateRange(index, predicate, pins);
+      if (loading) {
+        yield loading;
+      }
+    } finally {
+      pins.release();
+    }
+    const from = this.predicateStart(index, predicate);
+    const to = this.predicateStart(index, predicate + 1);
+    const { arrayZ, bitmapZ, paged } = this.triples;
+    const { predicateArray } = index;
+    // Objects are marked in a bitmap, unless it would take more than 4 bytes per triple
+    const words = Math.ceil((2 ** arrayZ.bits) / 32);
+    const marks = index.predicateCount.get(predicate - 1) >= words ? new Uint32Array(words) : undefined;
+    const seen = marks ? undefined : new Set<number>();
+    const zRanges: number[] = [];
+    let count = 0;
+    for (let start = from; start < to; start += OBJECT_COUNT_BATCH) {
+      const end = Math.min(to, start + OBJECT_COUNT_BATCH);
+      const chunkPins = new PinSet();
       try {
-        const loadingList = objectArray.ensure(from, to, pins);
-        const loadingEnds = objectBitmap.ensureBits(from, to, pins);
-        if (loadingList ?? loadingEnds) {
-          yield Promise.all([ loadingList, loadingEnds ]).then(() => {});
+        const loading = predicateArray.ensure(start, end, chunkPins);
+        if (loading) {
+          yield loading;
         }
-        objectArray.decode(from, to, ys, 0);
-        const loadingPredicates = arrayY.ensureIndexes(ys, 0, to - from, pins);
-        if (loadingPredicates) {
-          yield loadingPredicates;
+        const ys = paged ?
+          yield* this.decodePagedYsSteps(predicateArray, start, end, chunkPins) :
+          this.getBufferA(end - start);
+        if (!paged) {
+          predicateArray.decode(start, end, ys, 0);
         }
-        for (let i = 0; i < to - from; i++) {
-          const predicate = arrayY.get(ys[i]);
-          if (predicate !== previous) {
-            counts[predicate]++;
-            previous = predicate;
-          }
-          if (objectBitmap.access(from + i)) {
-            previous = 0;
+        zRanges.length = 0;
+        for (let i = 0; i < end - start; i++) {
+          const zFrom = this.triples.zStart(ys[i]);
+          // The data of paged bitmaps is only loaded for the end of the list
+          zRanges.push(zFrom, paged ? bitmapZ.nextOneFrom(zFrom, ys[i] + 1) + 1 : this.triples.zEndFrom(zFrom));
+        }
+        const loadingZ = arrayZ.ensureRanges(zRanges, chunkPins);
+        if (loadingZ) {
+          yield loadingZ;
+        }
+        for (let r = 0; r < zRanges.length; r += 2) {
+          for (let z = zRanges[r]; z < zRanges[r + 1]; z++) {
+            const object = arrayZ.get(z);
+            if (marks) {
+              const bit = 1 << (object & 31);
+              const word = object >>> 5;
+              if ((marks[word] & bit) === 0) {
+                marks[word] |= bit;
+                count++;
+              }
+            } else if (!seen!.has(object)) {
+              seen!.add(object);
+              count++;
+            }
           }
         }
       } finally {
-        pins.release();
+        chunkPins.release();
       }
     }
-    return counts;
+    return count;
   }
 
   /**

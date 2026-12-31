@@ -5,6 +5,7 @@ import type { IOptionsConfig, IOptionValues } from './args';
 import { parseCount, parseSize } from './args';
 import type { ICommand, ICommandContext } from './command';
 import { expectArguments, requireOption } from './command';
+import { cgroupCpuLimit } from './cpuLimit';
 import { UsageError } from './errors';
 import type { IInputOptions } from './inputs';
 import { readInputs } from './inputs';
@@ -56,7 +57,7 @@ const OUTPUT_OPTIONS: IOptionsConfig = {
     value: 'file',
     description: 'The HDT file, or - for standard output, which is required',
   },
-  index: { type: 'boolean', description: 'Also write the index of the HDT file' },
+  index: { type: 'boolean', description: 'Also write the index and the counts file of the HDT file' },
   ranks: { type: 'boolean', description: 'Also write the rank directories of the HDT file and its index' },
 };
 
@@ -76,10 +77,12 @@ export function inputOptions(command: ICommand, context: ICommandContext, values
 const MAX_THREADS = 8;
 
 /**
- * The default number of threads of create, which is the number of CPU cores, at most `MAX_THREADS`.
+ * The default number of threads of create, which is the number of CPU cores,
+ * or the CPU limit of a container if that is lower, at most `MAX_THREADS`.
  */
 function defaultThreads(): number {
-  return Math.min(availableParallelism(), MAX_THREADS);
+  // Node.js does not count CPU limits, under which more threads are slower and take more memory
+  return Math.min(availableParallelism(), cgroupCpuLimit() ?? MAX_THREADS, MAX_THREADS);
 }
 
 /**
@@ -104,7 +107,7 @@ async function writeHdt(
   }
   await writeOutput(context, output, chunks());
   if (values.index) {
-    await writeIndex(output, `${output}.index.v1-1`);
+    await writeIndex(output, `${output}.index.v1-1`, undefined, `${output}.counts`);
   }
   if (values.ranks) {
     await writeRanks(output);
@@ -117,6 +120,7 @@ export const create: ICommand = {
   summary: 'Write an HDT file from RDF files',
   description: `Write an HDT file from RDF files, HDT files, or URLs of HDT files, where - is standard input.
 N-Triples and N-Quads, also compressed with gzip as .gz, are read by hdt-js itself.
+Standard input is decompressed if it is compressed with gzip.
 Other formats are read with rdf-parse, if it is installed next to hdt-js or in the current directory.
 Graphs are ignored, and blank nodes with the same label in different inputs are the same.`,
   options: {
@@ -131,8 +135,10 @@ Graphs are ignored, and blank nodes with the same label in different inputs are 
     threads: {
       type: 'string',
       value: 'n',
-      description: 'The number of threads that read inputs (only for N-Triples/Quads). ' +
-        `Defaults to the number of CPU cores, at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
+      description: 'The number of threads that read inputs ' +
+        '(only for N-Triples/Quads, also compressed or on standard input). ' +
+        'Defaults to the number of CPU cores, or the CPU limit of a container if lower, ' +
+        `at most ${MAX_THREADS}, which is ${defaultThreads()} here`,
     },
   },
   async run(context, values, positionals) {
@@ -171,7 +177,7 @@ Equal terms are merged, including blank nodes with the same label.`,
     const storage = new ChunkStorageFile();
     try {
       for (const location of positionals) {
-        opened.push(await openSource(location, { noIndex: true }));
+        opened.push(await openSource(location, { noIndex: true, noCounts: true }));
       }
       await writeHdt(this, context, values, () => catHdt(opened.flatMap(source => source.documents), {
         delete: deleted.length > 0 ? readInputs(deleted, options) : undefined,

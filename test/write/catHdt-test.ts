@@ -264,7 +264,7 @@ describe('createIdMap', () => {
 
 describe('TriplesOutput', () => {
   it.each([ 10, 2 ** 52 ])('sorts and deduplicates triples of a subject with %d objects', async(numObjects) => {
-    const output = new TriplesOutput(3, numObjects, 4);
+    const output = new TriplesOutput(3, numObjects);
     const triples = <any> {
       arrayY: { get: (y: number) => [ 2, 1 ][y] },
       arrayZ: { get: (z: number) => [ 3, 2, 1, 1 ][z] },

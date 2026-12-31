@@ -10,6 +10,7 @@ import { TripleDeletions } from '../lib/triples/TripleDeletions';
 import { TriplesIndex } from '../lib/triples/TriplesIndex';
 import { TriplesSearcher } from '../lib/triples/TriplesSearcher';
 import { runSteps, runStepsSynchronously } from '../lib/util/Steps';
+import { serializeHdt } from '../lib/write/serializeHdt';
 import { BF, readAsset } from './util';
 
 const DF = new DataFactory();
@@ -55,8 +56,11 @@ describe('HdtDocument as RDF/JS source', () => {
         indexDistinctObjectCounts: true,
         unusedVariables: true,
         offsetLimit: true,
+        encodedTerms: true,
+        lazyTerms: true,
       });
     expect(blobDocument.synchronous).toBe(false);
+    expect(blobDocument.features.lazyTerms).toBe(false);
     expect(blobDocument.features.indexDistinctTerms).toBe(false);
     expect(blobDocument.features.indexDistinctSubjectCounts).toBe(false);
     expect(blobDocument.features.indexDistinctObjectCounts).toBe(false);
@@ -304,16 +308,46 @@ describe('HdtDocument as RDF/JS source', () => {
         await expect(runSteps(blobDocument.searcher.countPredicateObjectsSteps(id))).resolves.toBe(objects);
       });
 
-      it('count objects in one pass for all predicates', async() => {
-        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
-        const spy = jest.spyOn(<any> TriplesSearcher.prototype, 'countObjectsPerPredicateSteps');
+      it('count the objects of each predicate once', async() => {
+        // An index that is read, rather than generated, has no counts
+        const generated = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of generated.serializeIndex()) {
+          chunks.push(chunk);
+        }
+        const index = new ByteSourceBuffer(new Uint8Array(Buffer.concat(chunks)));
+        const doc = await HdtDocument.fromBuffer(readAsset('edge.hdt'), { index });
+        const spy = jest.spyOn(<any> TriplesSearcher.prototype, 'countObjectsOfPredicateSteps');
         const p2 = DF.namedNode(`${EX}p2`);
         doc.countDistinctTerms!([ 'object' ], [ undefined, p1 ]);
+        expect(spy).toHaveBeenCalledTimes(1);
         doc.countDistinctTerms!([ 'object' ], [ undefined, p2 ]);
         // Views of the document share the counts
         doc.withDeletions(undefined).countDistinctTerms!([ 'object' ], [ undefined, p2 ]);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledTimes(2);
         spy.mockRestore();
+      });
+
+      it('count objects of frequent and rare predicates', async() => {
+        // 151 objects take 8 bits, so a bitmap of them is used for predicates of at least 8 triples
+        const people = Array.from({ length: 300 }, (value, i) => DF.namedNode(`${EX}person${i}`));
+        const knows = DF.namedNode(`${EX}knows`);
+        const likes = DF.namedNode(`${EX}likes`);
+        const quads = [
+          ...people.map((person, i) => DF.quad(person, knows, people[(i * 7) % 150])),
+          DF.quad(people[0], likes, people[1]),
+          DF.quad(people[2], likes, people[1]),
+          DF.quad(people[3], likes, DF.literal('a')),
+        ];
+        const parts: Uint8Array[] = [];
+        for await (const chunk of serializeHdt(quads)) {
+          parts.push(chunk);
+        }
+        const doc = await HdtDocument.fromBuffer(new Uint8Array(Buffer.concat(parts)));
+        expect(doc.searcher.triples.arrayZ.bits).toBe(8);
+        expect(doc.countDistinctTerms!([ 'object' ], [ undefined, knows ])).toBe(150);
+        expect(doc.countDistinctTerms!([ 'object' ], [ undefined, likes ])).toBe(2);
+        await doc.close();
       });
 
       it('are counted without an index', async() => {

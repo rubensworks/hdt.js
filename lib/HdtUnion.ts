@@ -33,6 +33,9 @@ export class HdtUnion implements IRdfJsSourceExtended {
     quotedTripleFiltering: boolean;
     indexNodes: boolean;
     indexDistinctTerms: boolean;
+    // Only for a single document
+    indexDistinctSubjectCounts?: boolean;
+    indexDistinctObjectCounts?: boolean;
     unusedVariables: boolean;
     offsetLimit: boolean;
   };
@@ -57,8 +60,9 @@ export class HdtUnion implements IRdfJsSourceExtended {
 
   /**
    * Count the distinct combinations of the given terms, which may be an overestimate.
-   * For multiple documents, this is the sum of their counts, since terms can occur in several documents.
-   * Only available if all documents are synchronous.
+   * For a single document, this is the `countDistinctTerms` of the document.
+   * For multiple documents, this is the sum of their counts, since terms can occur in several documents,
+   * which is only available if all documents are synchronous.
    */
   public readonly countDistinctTerms?: (termNames: QuadTermName[], filters?: (RDF.Term | undefined)[]) => number;
 
@@ -116,12 +120,13 @@ export class HdtUnion implements IRdfJsSourceExtended {
         return all.slice(offset, offset + (options?.limit ?? all.length));
       };
     }
-    if (documents.every(document => document.countDistinctTerms)) {
+    if (documents.length > 1 && documents.every(document => document.features.indexDistinctTerms)) {
       this.countDistinctTerms = (termNames, filters) => documents
         .reduce((sum, document) => sum + document.countDistinctTerms!(termNames, filters), 0);
     }
     if (documents.length === 1) {
       const [ document ] = documents;
+      this.countDistinctTerms = document.countDistinctTerms;
       this.matchDistinctTerms = document.matchDistinctTerms;
       this.countNodes = graph => document.countNodes(graph);
       this.matchNodes = graph => document.matchNodes(graph);

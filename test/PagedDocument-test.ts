@@ -144,6 +144,15 @@ describe('HdtDocument with bitmaps of many pages', () => {
     await expectSameResults(await fromFile(path, paged));
   }, 60_000);
 
+  it('counts distinct objects from parts of the index that are not loaded yet', async() => {
+    const document = await fromFile(path, paged);
+    for (let predicate = resident.dictionary.numPredicates; predicate > 0; predicate--) {
+      await expect(runSteps(document.searcher.countPredicateObjectsSteps(predicate))).resolves
+        .toBe(await runSteps(resident.searcher.countPredicateObjectsSteps(predicate)));
+    }
+    await document.close();
+  }, 60_000);
+
   it('produces the same results if only large bitmaps are paged', async() => {
     const document = await fromFile(path, { ...paged, residentSize: 16_000, indexRanks: false });
     expect(document.triples.bitmapY).not.toBeInstanceOf(PagedBitmap);
@@ -178,14 +187,30 @@ describe('HdtDocument with bitmaps of many pages', () => {
     } finally {
       scan.mockRestore();
     }
-    // Corrupt directories are not ignored, and the files are closed then
+    // Corrupt ranks files are not used, with a warning
     writeFileSync(`${path}.ranks`, 'corrupt');
+    const onWarning = jest.fn();
+    const corrupt = await fromFile(path, { ...paged, onWarning });
+    await expectSameResults(corrupt);
+    await corrupt.close();
+    expect(onWarning).toHaveBeenCalledTimes(1);
+    const [ warning ] = <[string]> onWarning.mock.calls[0];
+    expect(warning.startsWith(`${path}: The ranks file is invalid, so it is not used (`)).toBe(true);
+    // Errors of reading them fail opening if their directories are needed, and the files are closed then
+    const read = ByteSourceFile.prototype.read;
+    const failing = jest.spyOn(ByteSourceFile.prototype, 'read');
+    failing.mockImplementation(function(this: ByteSourceFile, offset, length) {
+      return (<{ path: string }> <unknown> this).path.endsWith('.ranks') ?
+        Promise.reject(new Error('Read failure')) :
+        read.call(this, offset, length);
+    });
     const close = jest.spyOn(ByteSourceFile.prototype, 'close');
     try {
-      await expect(fromFile(path, paged)).rejects.toThrow('Invalid rank directory');
+      await expect(fromFile(path, paged)).rejects.toThrow('Read failure');
       expect(close).toHaveBeenCalledTimes(4);
     } finally {
       close.mockRestore();
+      failing.mockRestore();
     }
     // Documents of which bitmaps are loaded completely do not read them
     await expect(fromFile(path)).resolves.toBeInstanceOf(HdtDocument);

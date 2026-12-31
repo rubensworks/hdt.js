@@ -209,6 +209,21 @@ describe('PagedRegion', () => {
       expect(source.readInto).toHaveBeenCalledTimes(2);
       expect(region.bytes(24, 26)).toEqual(new Uint8Array([ 24, 25 ]));
     });
+
+    it('touches and pins pages that consecutive ranges share once', () => {
+      const source = { ...createSource(), readInto: (offset: number, target: Uint8Array) => {
+        target.set(DATA.subarray(offset, offset + target.length));
+        return target.length;
+      } };
+      const cache = new PageCache(1_000);
+      const touch = jest.spyOn(cache, 'touch');
+      const region = new PagedRegion(source, cache, 0, 100, 8);
+      const pins = new PinSet();
+      expect(region.ensureRanges([ 0, 1, 2, 3, 4, 5, 24, 25 ], pins)).toBeUndefined();
+      expect(touch).toHaveBeenCalledTimes(2);
+      expect(region.page(0).pins).toBe(1);
+      pins.release();
+    });
   });
 
   describe('of a source with a read cost', () => {

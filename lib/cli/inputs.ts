@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { extname, resolve } from 'node:path';
-import { pipeline } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { createGunzip } from 'node:zlib';
 import type * as RDF from '@rdfjs/types';
@@ -159,7 +159,8 @@ export interface IInputFormat {
   hdt: boolean;
   stdin: boolean;
   /**
-   * If the input is compressed with gzip.
+   * If the input is a file compressed with gzip.
+   * Standard input is decompressed if it starts with the bytes of gzip.
    */
   compressed: boolean;
   /**
@@ -177,7 +178,7 @@ export interface IInputFormat {
  */
 export function inputFormat(input: string, options: IInputOptions): IInputFormat {
   const stdin = input === '-';
-  const name = stdin ? 'standard input' : input;
+  const name = inputName(input);
   if (isUrl(input) || extname(input).toLowerCase() === '.hdt') {
     return { name, path: input, hdt: true, stdin, compressed: false, native: false };
   }
@@ -188,6 +189,85 @@ export function inputFormat(input: string, options: IInputOptions): IInputFormat
     NATIVE_EXTENSIONS.get(extname(path).toLowerCase()) ?? (stdin ? N_TRIPLES : undefined);
   const native = contentType === N_TRIPLES || contentType === N_QUADS;
   return { name, path, hdt: false, stdin, compressed, contentType, native };
+}
+
+/**
+ * The name of an input in errors, where `-` is standard input.
+ */
+export function inputName(input: string): string {
+  return input === '-' ? 'standard input' : input;
+}
+
+/**
+ * The bytes of an RDF file or of standard input, where `-` is standard input,
+ * decompressed if the input is compressed with gzip.
+ */
+export interface IInputBytes {
+  stream: NodeJS.ReadableStream;
+  /**
+   * The stream of the file or standard input, which is destroyed to stop reading.
+   */
+  source: NodeJS.ReadableStream;
+}
+
+/**
+ * Open the bytes of an RDF file or of standard input, where `-` is standard input.
+ * Files are decompressed if their name ends with .gz, and standard input if it starts with the bytes of gzip.
+ */
+export function openBytes(input: string, options: IInputOptions): IInputBytes {
+  if (input !== '-') {
+    const source = createReadStream(input);
+    // Errors of the file are passed on to the decompressed stream
+    const stream = inputFormat(input, options).compressed ? pipeline(source, createGunzip(), () => {}) : source;
+    return { stream, source };
+  }
+  return { stream: Readable.from(decompress(options.stdin), { objectMode: false }), source: options.stdin };
+}
+
+/**
+ * The bytes of a stream, decompressed if they start with the bytes of gzip.
+ */
+async function* decompress(stream: NodeJS.ReadableStream): AsyncGenerator<Buffer> {
+  const iterator = <AsyncIterator<Uint8Array | string, undefined>> stream[Symbol.asyncIterator]();
+  let done = false;
+  async function next(): Promise<Buffer | undefined> {
+    const result = await iterator.next();
+    done = Boolean(result.done);
+    return result.done ? undefined : toBuffer(result.value);
+  }
+  const head: Buffer[] = [];
+  for (let length = 0; length < 2 && !done;) {
+    const chunk = await next();
+    if (chunk) {
+      head.push(chunk);
+      length += chunk.length;
+    }
+  }
+  async function* bytes(): AsyncGenerator<Buffer> {
+    yield* head;
+    while (!done) {
+      const chunk = await next();
+      if (chunk) {
+        yield chunk;
+      }
+    }
+  }
+  const first = Buffer.concat(head);
+  if (first[0] === 0x1F && first[1] === 0x8B) {
+    yield* <AsyncIterable<Buffer>> pipeline(Readable.from(bytes()), createGunzip(), () => {});
+  } else {
+    yield* bytes();
+  }
+}
+
+/**
+ * The bytes of a chunk of a stream, without copying them.
+ */
+function toBuffer(chunk: Uint8Array | string): Buffer {
+  if (typeof chunk === 'string') {
+    return Buffer.from(chunk);
+  }
+  return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 }
 
 /**
@@ -203,9 +283,9 @@ async function* readInput<T>(
   parseNative: (text: AsyncIterable<string>, name: string) => AsyncIterable<T[]>,
   convert: (quads: RDF.Quad[]) => T[],
 ): AsyncGenerator<T[]> {
-  const { name, path, hdt, stdin, compressed, contentType, native } = inputFormat(input, options);
+  const { name, path, hdt, stdin, contentType, native } = inputFormat(input, options);
   if (hdt) {
-    const document = await openDocument(input, { noIndex: true });
+    const document = await openDocument(input, { noIndex: true, noCounts: true });
     try {
       for await (const quads of document.matchQuadBatches()) {
         yield convert(quads);
@@ -221,12 +301,8 @@ async function* readInput<T>(
     throw new CliError(`Reading ${name} needs rdf-parse, which can be installed next to hdt-js, ` +
       'such as with npm install -g rdf-parse, or the input can be converted to N-Triples first');
   }
-  let stream: NodeJS.ReadableStream = stdin ? options.stdin : createReadStream(input);
-  if (compressed) {
-    // Errors of the file are passed on to the decompressed stream
-    stream = pipeline(stream, createGunzip(), () => {});
-  }
   try {
+    const { stream } = openBytes(input, options);
     if (parser) {
       const quads = parser.parse(stream, {
         contentType,

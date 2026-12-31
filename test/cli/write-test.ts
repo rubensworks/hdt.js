@@ -1,9 +1,12 @@
 import { lstat, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
+import * as cpuLimit from '../../lib/cli/cpuLimit';
 import { batchQuads, formatToContentType, readInputs, readInputStrings } from '../../lib/cli/inputs';
+import * as parallel from '../../lib/cli/parallel';
 import * as rdfParse from '../../lib/cli/rdfParse';
 import { loadRdfParser } from '../../lib/cli/rdfParse';
 import { asset, lines, makePipe, readPipe, runCli, serve, temporaryDirectory } from './util';
@@ -67,7 +70,12 @@ describe('the command line interface', () => {
       await expect(runCli([ 'create', asset('edge.nt'), '-o', output, '--index', '--ranks', '--memory-budget', '1M' ]))
         .resolves.toMatchObject({ code: 0, stderr: '' });
       await expect(runCli([ 'info', output, '--json' ]).then(result => JSON.parse(result.stdout))).resolves
-        .toMatchObject({ index: `${output}.index.v1-1`, ranks: `${output}.ranks`, indexRanks: `${output}.index.v1-1.ranks` });
+        .toMatchObject({
+          index: `${output}.index.v1-1`,
+          ranks: `${output}.ranks`,
+          indexRanks: `${output}.index.v1-1.ranks`,
+          counts: `${output}.counts`,
+        });
     });
 
     it('writes to files that are not regular, such as named pipes, without replacing them', async() => {
@@ -176,6 +184,22 @@ describe('the command line interface', () => {
         .toEqual([ 'bad.nt', 'out.hdt', 'single.hdt' ]);
     });
 
+    it('uses at most as many threads as the CPU limit of a container by default', async() => {
+      const serialize = jest.spyOn(parallel, 'serializeInputs');
+      const limit = jest.spyOn(cpuLimit, 'cgroupCpuLimit').mockReturnValue(1);
+      const output = join(directory, 'out.hdt');
+      const args = [ 'create', asset('edge.nt'), '-o', output ];
+      await expect(runCli(args)).resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(serialize).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        threads: 1,
+      }));
+      limit.mockReturnValue(undefined);
+      await expect(runCli(args)).resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(serialize).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({
+        threads: Math.min(availableParallelism(), 8),
+      }));
+    });
+
     it('rejects invalid arguments', async() => {
       await expect(runCli([ 'create', asset('edge.nt'), '-o', '-', '--threads', '0' ])).resolves.toMatchObject({
         code: 2,
@@ -217,6 +241,16 @@ describe('the command line interface', () => {
       } finally {
         await stop();
       }
+    });
+
+    it('does not read the counts files of HDT files', async() => {
+      const input = join(directory, 'edge.hdt');
+      await writeFile(input, await readFile(asset('edge.hdt')));
+      await writeFile(`${input}.counts`, 'corrupt');
+      const output = join(directory, 'out.hdt');
+      await expect(runCli([ 'create', input, '-o', output ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      await expect(runCli([ 'cat', input, '-o', output ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      await expect(dump(output)).resolves.toEqual(await dump(asset('edge.hdt')));
     });
 
     it('deletes and inserts triples', async() => {

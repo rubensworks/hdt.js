@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tripleToNTriples } from '../../lib/cli/NTriples';
 import { parsePatternTerm } from '../../lib/cli/read';
@@ -49,6 +49,7 @@ Size:                        2132 bytes
 Index:                       ${EDGE}.index.v1-1
 Rank directory:              none
 Rank directory of the index: none
+Counts:                      none
 `,
       }));
     });
@@ -77,6 +78,7 @@ Rank directory of the index: none
         index: null,
         ranks: `${path}.ranks`,
         indexRanks: null,
+        counts: null,
         header: expect.stringContaining('<http://rdfs.org/ns/void#triples> "12" .'),
       });
     });
@@ -85,6 +87,7 @@ Rank directory of the index: none
       await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
       const path = join(directory, 'edge.hdt');
       await expect(runCli([ 'ranks', path ])).resolves.toMatchObject({ code: 0 });
+      await expect(runCli([ 'counts', path ])).resolves.toMatchObject({ code: 0 });
       const result = await runCli([
         'info',
         EDGE,
@@ -94,12 +97,26 @@ Rank directory of the index: none
         `${path}.ranks`,
         '--index-ranks',
         `${path}.index.v1-1.ranks`,
+        '--counts',
+        `${path}.counts`,
         '--json',
       ]);
       expect(JSON.parse(result.stdout)).toMatchObject({
         index: `${path}.index.v1-1`,
         ranks: `${path}.ranks`,
         indexRanks: `${path}.index.v1-1.ranks`,
+        counts: `${path}.counts`,
+      });
+    });
+
+    it('warns about files that are invalid, which are not used', async() => {
+      await copyAssets('edge.hdt');
+      const path = join(directory, 'edge.hdt');
+      await writeFile(`${path}.counts`, 'corrupt');
+      await expect(runCli([ 'info', path ])).resolves.toMatchObject({
+        code: 0,
+        stdout: expect.stringContaining('Triples:                     12\n'),
+        stderr: `hdt-js: warning: ${path}: The counts file is invalid, so it is not used (Invalid counts file)\n`,
       });
     });
 
@@ -119,6 +136,7 @@ Rank directory of the index: none
     it('shows the statistics of a file over HTTP', async() => {
       await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
       await expect(runCli([ 'ranks', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
+      await expect(runCli([ 'counts', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
       const [ url, stop ] = await serve(directory);
       try {
         const result = await runCli([ 'info', `${url}/edge.hdt`, '--json' ]);
@@ -128,8 +146,29 @@ Rank directory of the index: none
           index: `${url}/edge.hdt.index.v1-1`,
           ranks: `${url}/edge.hdt.ranks`,
           indexRanks: `${url}/edge.hdt.index.v1-1.ranks`,
+          counts: `${url}/edge.hdt.counts`,
         });
         await expect(runCli([ 'info', `${url}/single.hdt` ])).resolves.toMatchObject({ code: 1 });
+      } finally {
+        await stop();
+      }
+    });
+
+    it('shows the statistics of a file over HTTP with a query string', async() => {
+      await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
+      await expect(runCli([ 'ranks', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
+      await expect(runCli([ 'counts', join(directory, 'edge.hdt') ])).resolves.toMatchObject({ code: 0 });
+      const [ url, stop ] = await serve(directory);
+      try {
+        const result = await runCli([ 'info', `${url}/edge.hdt?v=1`, '--json' ]);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          file: `${url}/edge.hdt?v=1`,
+          triples: 12,
+          index: `${url}/edge.hdt.index.v1-1?v=1`,
+          ranks: `${url}/edge.hdt.ranks?v=1`,
+          indexRanks: `${url}/edge.hdt.index.v1-1.ranks?v=1`,
+          counts: `${url}/edge.hdt.counts?v=1`,
+        });
       } finally {
         await stop();
       }
@@ -140,7 +179,7 @@ Rank directory of the index: none
       const [ url, stop ] = await serve(directory);
       try {
         const result = await runCli([ 'info', `${url}/single.hdt`, '--json' ]);
-        expect(JSON.parse(result.stdout)).toMatchObject({ index: null, ranks: null, indexRanks: null });
+        expect(JSON.parse(result.stdout)).toMatchObject({ index: null, ranks: null, indexRanks: null, counts: null });
       } finally {
         await stop();
       }
@@ -228,6 +267,8 @@ Rank directory of the index: none
       const path = join(directory, 'synthetic.hdt');
       await expect(runCli([ 'index', path, '--memory-budget', '64M' ])).resolves.toMatchObject({ code: 0 });
       expect(new Uint8Array(await readFile(`${path}.index.v1-1`))).toEqual(readAsset('synthetic.hdt.index.v1-1'));
+      const document = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+      expect(new Uint8Array(await readFile(`${path}.counts`))).toEqual(await document.serializeCounts());
     });
 
     it('writes the index to files that are not regular, such as named pipes, without replacing them', async() => {
@@ -248,6 +289,13 @@ Rank directory of the index: none
         const output = join(directory, 'remote.index');
         await expect(runCli([ 'index', `${url}/synthetic.hdt`, '-o', output ])).resolves.toMatchObject({ code: 0 });
         expect(new Uint8Array(await readFile(output))).toEqual(readAsset('synthetic.hdt.index.v1-1'));
+        // The counts file is only written for URLs if it is given
+        await expect(lstat(join(directory, 'synthetic.hdt.counts'))).rejects.toThrow('ENOENT');
+        const counts = join(directory, 'remote.counts');
+        await expect(runCli([ 'index', `${url}/synthetic.hdt`, '-o', output, '--counts-output', counts ]))
+          .resolves.toMatchObject({ code: 0 });
+        const document = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+        expect(new Uint8Array(await readFile(counts))).toEqual(await document.serializeCounts());
         await expect(runCli([ 'index', `${url}/synthetic.hdt` ])).resolves.toMatchObject({
           code: 2,
           stderr: expect.stringContaining('--output is required for URLs'),
@@ -255,6 +303,47 @@ Rank directory of the index: none
       } finally {
         await stop();
       }
+    });
+  });
+
+  describe('counts', () => {
+    it('writes the counts file next to a file, from its index', async() => {
+      await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
+      const path = join(directory, 'edge.hdt');
+      await expect(runCli([ 'counts', path ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      const expected = await (await HdtDocument.fromBuffer(readAsset('edge.hdt'))).serializeCounts();
+      expect(new Uint8Array(await readFile(`${path}.counts`))).toEqual(expected);
+      // An existing counts file is counted again
+      await copyFile(asset('single.hdt'), `${path}.counts`);
+      await expect(runCli([ 'counts', path ])).resolves.toMatchObject({ code: 0, stderr: '' });
+      expect(new Uint8Array(await readFile(`${path}.counts`))).toEqual(expected);
+    });
+
+    it('writes the counts file of a URL to the given file', async() => {
+      await copyAssets('edge.hdt', 'edge.hdt.index.v1-1');
+      const [ url, stop ] = await serve(directory);
+      try {
+        const output = join(directory, 'remote.counts');
+        await expect(runCli([ 'counts', `${url}/edge.hdt`, '-o', output ])).resolves.toMatchObject({ code: 0 });
+        expect(new Uint8Array(await readFile(output)))
+          .toEqual(await (await HdtDocument.fromBuffer(readAsset('edge.hdt'))).serializeCounts());
+        await expect(runCli([ 'counts', `${url}/edge.hdt` ])).resolves.toMatchObject({
+          code: 2,
+          stderr: expect.stringContaining('--output is required for URLs'),
+        });
+      } finally {
+        await stop();
+      }
+    });
+
+    it('fails for files without index', async() => {
+      await copyAssets('edge.hdt');
+      const path = join(directory, 'edge.hdt');
+      await expect(runCli([ 'counts', path ])).resolves.toMatchObject({
+        code: 1,
+        stderr: `hdt-js: ${path} has no index, which can be written with the index command\n`,
+      });
+      await expect(lstat(`${path}.counts`)).rejects.toThrow('ENOENT');
     });
   });
 
