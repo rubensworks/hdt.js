@@ -40,6 +40,7 @@ describe('sharedParts', () => {
   });
 
   afterEach(async() => {
+    jest.useRealTimers();
     await remove();
   });
 
@@ -136,6 +137,26 @@ describe('sharedParts', () => {
   });
 
   it('writes chunks of generations', async() => {
+    // Both files get the current time in their header, so only Date is faked
+    jest.useFakeTimers({
+      now: new Date('2026-01-01T00:00:00Z'),
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'requestIdleCallback',
+        'cancelIdleCallback',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
     const generation = { table: SharedTermTable.allocate(), triples: SharedTriples.allocate() };
     const table = new SharedTermTable(generation.table);
     const triples = new SharedTriples(generation.triples);
