@@ -77,9 +77,7 @@ const RECENT_TERMS = 8;
 // Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
 /**
- * Default cache size, so that the pages of documents that are queried repeatedly are not read again,
- * which holds the pages of sequences of WatDiv queries over HTTP on 100 million triples.
- * Documents of sources with a shared cache use that instead, such as local files.
+ * Default cache size, so that the pages of documents that are queried repeatedly are not read again.
  */
 export const DEFAULT_CACHE_SIZE = 536_870_912;
 // The pages of documents in shared caches are evicted once the documents are garbage collected
