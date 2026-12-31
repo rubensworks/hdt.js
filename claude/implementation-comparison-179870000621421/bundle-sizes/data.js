@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798719906509,
+  "lastUpdate": 1798720340789,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -87,6 +87,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/1dc1c05e49a0c8ab9fe4068dad03a6ab15706721"
         },
         "date": 1798719905717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 217876,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 62998,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 220690,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 65073,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 217903,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 63020,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 220547,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 65021,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "62dd7a03bdfbaebf6f6d7d0571e1b298b0f6b307",
+          "message": "List how each configuration of the comparison creates its HDT file and index\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01UeSuG6AZxG4jbUEdK9JaDj",
+          "timestamp": "2026-12-31T12:28:50Z",
+          "tree_id": "46cdf64a4910934cb8a8aa5264fc0196972ec820",
+          "url": "https://github.com/rubensworks/hdt.js/commit/62dd7a03bdfbaebf6f6d7d0571e1b298b0f6b307"
+        },
+        "date": 1798720340487,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
