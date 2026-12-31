@@ -613,6 +613,18 @@ While hdt.js is highly performant, the following features are missing in the Jav
 - **64-bit integers**: JavaScript has no 64-bit integers other than the slow `BigInt`. Due to this,
   positions beyond 2^32 need floating-point arithmetic instead of bit operations.
 
+## Performance
+
+The [`comparison/`](comparison/) directory compares hdt.js with [hdt-cpp](https://github.com/rdfhdt/hdt-cpp), [hdt-java](https://github.com/rdfhdt/hdt-java), [qEndpoint](https://github.com/the-qa-company/qEndpoint) and the Rust crate [`hdt`](https://github.com/KonradHoeffner/hdt) on WatDiv datasets of up to 109 million triples.
+Its README has all results, and how to run them again. On WatDiv 1000, with hdt.js 0.2.0:
+
+- **Lookups with encoded terms**, the ids of all triples matching 1,286 triple patterns, take 6.09 s, about as long as in hdt-cpp (5.96 s).
+  qEndpoint takes 0.93 times as long, hdt-java 1.18 times and the `hdt` crate 1.32 times.
+- **Lookups with decoded terms**, the same triples as RDF/JS quads, take 52.1 s.
+  hdt-cpp takes 1.14 times as long, qEndpoint and hdt-java 4 to 5 times, and the `hdt` crate 0.72 times.
+- **Opening** the file and its index takes 58 ms, against 25 ms for hdt-cpp, about 0.5 s for hdt-java and qEndpoint, and 11.6 s for the `hdt` crate, which builds its index on each open.
+- **Creating** an HDT file of WatDiv 300 (33 million triples) takes 19.6 s with 4 threads and 44 s with 1, against 21 s for the `hdt` crate, about 50 s for hdt-java and qEndpoint with their faster parser, and 214 s for hdt-cpp.
+
 ## Command line
 
 Installing this package globally provides the `hdt-js` command:

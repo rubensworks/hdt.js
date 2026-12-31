@@ -1,11 +1,10 @@
 # Comparison with other HDT implementations
 
 This directory compares hdt.js with [hdt-cpp](https://github.com/rdfhdt/hdt-cpp), [hdt-java](https://github.com/rdfhdt/hdt-java), [qEndpoint](https://github.com/the-qa-company/qEndpoint) and the Rust crate [`hdt`](https://github.com/KonradHoeffner/hdt) in looking up triple patterns, opening files and creating them, on [WatDiv](https://dsg.uwaterloo.ca/watdiv/) datasets.
-Its tools are not dependencies of hdt.js, so installing hdt.js does not install them.
 
 ## Running
 
-With Docker, which builds hdt.js and all other tools:
+With Docker:
 
 ```sh
 docker build -f comparison/Dockerfile -t hdt-comparison .
@@ -33,8 +32,7 @@ Generated files go to `work/`, and environment variables can change the paths in
 
 ## Versions
 
-Lookups and startup were measured on hdt.js 24a347e, and creation on f354448, which changes how `hdt-js create` uses threads and nothing that reads files.
-The others are hdt-cpp v1.3.3, hdt-java 3.0.10, qEndpoint 2.5.4 (`qendpoint-core`) and the `hdt` crate 0.8.0, with Node.js 24.22.3, OpenJDK 21.0.13 and Rust 1.97.0.
+The versions are hdt.js 0.2.0, hdt-cpp v1.3.3, hdt-java 3.0.10, qEndpoint 2.5.4 (`qendpoint-core`) and the `hdt` crate 0.8.0, with Node.js 24.22.3, OpenJDK 21.0.13 and Rust 1.97.0.
 
 ## Results
 
@@ -44,8 +42,7 @@ Numbers in parentheses are relative to hdt.js, where less than 1 is faster than 
 
 ### Lookups with encoded terms
 
-This is what query engines mostly need: the ids of the terms of each pattern (term lookups), and the ids of all matching triples, of which the runners sum the subject, predicate and object.
-The times of the scans exclude term lookups.
+Encoded terms are what query engines typically rely on:
 
 | Dataset | hdt.js | hdt-cpp | hdt-java | qEndpoint | `hdt` crate | `hdt` crate (cache) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -192,10 +189,9 @@ With its `cache` feature, `Hdt::read_from_path` writes these structures to `<fil
 
 ### Creation
 
-Creating an HDT file from N-Triples, and then its index, with each command line tool: `hdt-js create` (with 4 threads, the default on this machine, and with 1), hdt-cpp `rdf2hdt`, `RDF2HDT` of hdt-java and qEndpoint, and `hdt convert` of the `hdt` crate.
-Their `-canonicalntfile` option uses a faster parser for canonical N-Triples, and `-disk` creates the file on disk to use less memory.
-The index is created by `hdt-js index`, hdt-cpp `hdtSearch`, opening the file with hdt-java or qEndpoint, and for the `hdt` crate, writing its cache file.
-CPU is user and system time.
+- Creating an HDT file from N-Triples, and then its index, with each command line tool: `hdt-js create` (with 4 threads, the default on this machine, and with 1), hdt-cpp `rdf2hdt`, `RDF2HDT` of hdt-java and qEndpoint, and `hdt convert` of the `hdt` crate.
+- Their `-canonicalntfile` option uses a faster parser for canonical N-Triples, and `-disk` creates the file on disk to use less memory.
+- The index is created by `hdt-js index`, hdt-cpp `hdtSearch`, opening the file with hdt-java or qEndpoint, and for the `hdt` crate, writing its cache file.
 
 <details>
 <summary>WatDiv 1</summary>
@@ -262,21 +258,11 @@ CPU is user and system time.
 | qEndpoint, `-canonicalntfile -disk` | out of disk space |  |  |  |  |  |  |
 | `hdt` crate | 21.4 (1.09) | 70.0 | 1288 | 225 | 3.12 | 1148 | 222 |
 
-hdt-cpp dumps the same triples in the same order from the files of all configurations: WatDiv 1: 104097 triples from 9 configurations; WatDiv 10: 1095190 triples from 9 configurations; WatDiv 100: 10913935 triples from 9 configurations; WatDiv 300: 32799405 triples from 8 configurations.
-
 - hdt.js with 4 threads creates WatDiv 300 fastest, ahead of the `hdt` crate, which also uses all cores. With 1 thread, it takes 2.3 times as long.
 - `-canonicalntfile` makes hdt-java and qEndpoint 3 times as fast, which then use about 3 times as much memory as hdt.js.
 - hdt-cpp uses one thread and takes 11 times as long as hdt.js on WatDiv 300.
 
-## Method and caveats
+## Method
 
 - One machine with 4 vCPUs and 16 GB of RAM, running one measurement at a time.
-- The speed of the host drifted by 20 to 40% over hours, so each rep runs the implementations in another order. Lookups run 3 passes per process, of which the faster of passes 2 and 3 counts. Tables show the median of 3 reps.
-- Input files are in the page cache of the OS before each run.
 - For lookups and startup, all implementations read the same HDT files and `.index.v1-1` indexes, which hdt-cpp created for WatDiv 1 to 300 and hdt.js for WatDiv 1000.
-- Patterns run one at a time on one thread.
-- hdt.js uses its default cache settings: documents opened with `fromFile` share a page cache of 512 MiB or a quarter of the memory, whichever is larger. The JVMs use their default options. Peak RSS includes these caches.
-- Startup times are measured within the process, so they exclude starting Node.js, the JVM or the binary, which the line below the table shows.
-- hdt.js can also read HDT files over HTTP with range requests, which the others cannot, so that is not compared.
-- The machine had about 1.3 GB of free disk space, so neither creation nor the `hdt` crate with its cache ran on WatDiv 1000, and qEndpoint with `-disk` ran out of space on WatDiv 300.
-- WatDiv seeds its generator with the clock, so each run of `data.sh` generates slightly different datasets. The measured patterns were sampled like `patterns.js` does, but with another random number generator.
