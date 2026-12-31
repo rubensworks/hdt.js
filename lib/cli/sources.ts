@@ -41,7 +41,7 @@ export interface IOpenOptions {
    */
   noIndex?: boolean;
   /**
-   * If the document is read once from start to end, which needs no more than the default page cache.
+   * If the document is read once from start to end.
    */
   scan?: boolean;
   /**
