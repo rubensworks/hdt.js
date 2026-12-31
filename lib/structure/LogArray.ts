@@ -66,6 +66,10 @@ export class LogArray {
   private readonly mask: number;
   private readonly highMask: number;
   private readonly wordsPerPage: number;
+  // The inverse of the words per page if that is a power of two, of which products are exact, or else 0
+  private readonly pagesPerWord: number;
+  // Likewise, the inverse of the bits per page, or 0
+  private readonly pagesPerBit: number;
 
   public constructor(bits: number, length: number, region: PagedRegion) {
     this.bits = bits;
@@ -74,6 +78,8 @@ export class LogArray {
     this.mask = bits >= 32 ? 0xFFFFFFFF : (2 ** bits) - 1;
     this.highMask = bits > 32 ? (2 ** (bits - 32)) - 1 : 0;
     this.wordsPerPage = region.pageSize / 4;
+    this.pagesPerWord = Number.isInteger(Math.log2(this.wordsPerPage)) ? 1 / this.wordsPerPage : 0;
+    this.pagesPerBit = this.pagesPerWord / 32;
   }
 
   /**
@@ -215,8 +221,29 @@ export class LogArray {
     to: number,
     pins?: PinSet,
   ): Promise<void> | undefined {
-    if (this.region.resident) {
+    const { region, bits, pagesPerBit } = this;
+    if (region.resident) {
       return undefined;
+    }
+    // Pages that are loaded are pinned directly, which is much faster than collecting ranges
+    if (pagesPerBit > 0) {
+      const { pages } = region;
+      let previous = -1;
+      let i = from;
+      for (; i < to; i++) {
+        const index = Math.floor(indexes[i] * bits * pagesPerBit);
+        if (index !== previous) {
+          const page = pages[index];
+          if (!page) {
+            break;
+          }
+          pins?.pin(page);
+          previous = index;
+        }
+      }
+      if (i === to) {
+        return undefined;
+      }
     }
     const ranges: number[] = [];
     for (let i = from; i < to; i++) {
@@ -232,11 +259,45 @@ export class LogArray {
    * @param pins Optional pin set to keep the values loaded until released.
    */
   public ensureRanges(ranges: number[], pins?: PinSet): Promise<void> | undefined {
+    if (this.region.resident) {
+      return undefined;
+    }
+    // Pages that are loaded are pinned directly, which is much faster than collecting ranges of bytes
+    if (this.pagesPerBit > 0 && this.pinLoadedRanges(ranges, pins)) {
+      return undefined;
+    }
     const bytes: number[] = [];
     for (let r = 0; r < ranges.length; r += 2) {
       bytes.push(Math.floor((ranges[r] * this.bits) / 8), Math.floor(((ranges[r + 1] - 1) * this.bits) / 8) + 1);
     }
     return this.region.ensureRanges(bytes, pins);
+  }
+
+  /**
+   * Pin the pages of the given ranges if they are all loaded, for pages of a power of two.
+   * @return If all were loaded, or else, some of them may be pinned.
+   */
+  private pinLoadedRanges(ranges: number[], pins?: PinSet): boolean {
+    const { bits, pagesPerBit } = this;
+    const { pages } = this.region;
+    let previous = -1;
+    for (let r = 0; r < ranges.length; r += 2) {
+      if (ranges[r + 1] > ranges[r]) {
+        const last = Math.floor((ranges[r + 1] - 1) * bits * pagesPerBit);
+        for (let index = Math.floor(ranges[r] * bits * pagesPerBit); index <= last; index++) {
+          // Consecutive ranges mostly share pages, which are only needed once
+          if (index !== previous) {
+            const page = pages[index];
+            if (!page) {
+              return false;
+            }
+            pins?.pin(page);
+            previous = index;
+          }
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -251,7 +312,8 @@ export class LogArray {
     if (this.region.resident) {
       words = this.region.pages[0]!.words;
     } else {
-      const pageIndex = Math.floor(word / this.wordsPerPage);
+      // Multiplying is much faster than dividing, and exact for powers of two
+      const pageIndex = Math.floor(this.pagesPerWord === 0 ? word / this.wordsPerPage : word * this.pagesPerWord);
       words = this.region.pages[pageIndex]!.words;
       word -= pageIndex * this.wordsPerPage;
     }
@@ -335,14 +397,16 @@ export class LogArray {
   }
 
   /**
-   * Binary search without steps, which is faster for the short ranges that joins look up, if the data is resident.
+   * Binary search without steps, which is faster for the short ranges that joins look up,
+   * if the data is resident, or if the values of the range are loaded, which then need no pins.
    * @param value The value to find.
    * @param from First index (inclusive).
    * @param to Last index (exclusive).
-   * @return The index, -1 if not found, or undefined if the data is not resident.
+   * @return The index, -1 if not found, or undefined if values of the range are not loaded.
    */
   public binarySearchResident(value: number, from: number, to: number): number | undefined {
-    if (!this.region.resident) {
+    if (!this.region.resident && to > from &&
+      !this.region.isLoaded(Math.floor((from * this.bits) / 8), Math.floor(((to - 1) * this.bits) / 8) + 1)) {
       return undefined;
     }
     let low = from;

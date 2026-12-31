@@ -396,6 +396,7 @@ export class PagedRegion {
       words: new Uint32Array(bytes.buffer),
       size: bytes.buffer.byteLength,
       pins: 0,
+      pinnedBy: undefined,
       evict: () => {
         this.pages[index] = undefined;
         this.present--;
