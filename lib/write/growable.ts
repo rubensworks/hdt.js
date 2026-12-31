@@ -27,8 +27,8 @@ export function ensure(shared: SharedArrayBuffer, bytes: number, message: string
   if (bytes > buffer.maxByteLength) {
     throw new Error(message);
   }
-  while (buffer.byteLength < bytes) {
-    const before = buffer.byteLength;
+  // The length is read once per attempt, as other threads may grow the buffer in between two reads
+  for (let before = buffer.byteLength; before < bytes; before = buffer.byteLength) {
     try {
       buffer.grow(bytes);
     } catch (error: unknown) {
