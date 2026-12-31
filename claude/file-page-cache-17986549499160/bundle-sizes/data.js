@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798700559854,
+  "lastUpdate": 1798700594446,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -215,6 +215,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/4ba9b123bd4ee6dd2ac035936f73cfae8215d041"
         },
         "date": 1798700559206,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 213585,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 61635,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 216407,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 63739,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 213612,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 61657,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 216264,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 63694,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "915f28ab9f543768d3957d5ef01ac74ff3578c34",
+          "message": "Apply suggestion from @rubensworks",
+          "timestamp": "2026-12-31T08:00:38+01:00",
+          "tree_id": "30788933ab6addd956cb4c07c15c92b93ee49006",
+          "url": "https://github.com/rubensworks/hdt.js/commit/915f28ab9f543768d3957d5ef01ac74ff3578c34"
+        },
+        "date": 1798700593997,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
