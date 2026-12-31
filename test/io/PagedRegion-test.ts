@@ -108,8 +108,7 @@ describe('PagedRegion', () => {
     await region.ensure(48, 100);
     expect(region.pages.map(Boolean)).toEqual([ true, false, false, true, true, true, true ]);
     expect(region.ensure(0, 16, pins)).toBeUndefined();
-    // A set pins each page once
-    expect(region.page(0).pins).toBe(1);
+    expect(region.page(0).pins).toBe(2);
     pins.release();
     expect(region.page(0).pins).toBe(0);
   });

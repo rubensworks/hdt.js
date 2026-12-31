@@ -10,10 +10,6 @@ export interface IPage {
    */
   readonly size: number;
   pins: number;
-  /**
-   * The pin set that pinned the page last, if it still pins it, so that sets pin each page once.
-   */
-  pinnedBy?: PinSet;
   evict: () => void;
   /**
    * Data that a user of the page derived from it, which is dropped along with the page.
@@ -28,12 +24,7 @@ export class PinSet {
   private readonly pages: IPage[] = [];
 
   public pin(page: IPage): void {
-    // Pages that are pinned again by the same set, such as for many values per page, are only pinned once
-    if (page.pinnedBy === this) {
-      return;
-    }
     page.pins++;
-    page.pinnedBy = this;
     this.pages.push(page);
   }
 
@@ -44,9 +35,6 @@ export class PinSet {
     }
     for (const page of this.pages) {
       page.pins--;
-      if (page.pinnedBy === this) {
-        page.pinnedBy = undefined;
-      }
     }
     this.pages.length = 0;
   }

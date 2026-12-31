@@ -90,31 +90,3 @@ describe('PageCache', () => {
     expect(cache.size).toBe(8);
   });
 });
-
-describe('PinSet', () => {
-  it('pins pages once per set, while other sets pin them too', () => {
-    const p = page(8);
-    const first = new PinSet();
-    const second = new PinSet();
-    first.pin(p);
-    first.pin(p);
-    expect(p.pins).toBe(1);
-    second.pin(p);
-    second.pin(p);
-    expect(p.pins).toBe(2);
-    // The page was pinned by another set in between, so this set does not know that it pins it
-    first.pin(p);
-    expect(p.pins).toBe(3);
-    second.release();
-    expect(p.pins).toBe(2);
-    first.pin(p);
-    expect(p.pins).toBe(2);
-    first.release();
-    expect(p.pins).toBe(0);
-    expect(p.pinnedBy).toBeUndefined();
-    first.pin(p);
-    expect(p.pins).toBe(1);
-    first.release();
-    expect(p.pins).toBe(0);
-  });
-});
