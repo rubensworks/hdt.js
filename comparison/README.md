@@ -189,9 +189,17 @@ With its `cache` feature, `Hdt::read_from_path` writes these structures to `<fil
 
 ### Creation
 
-- Creating an HDT file from N-Triples, and then its index, with each command line tool: `hdt-js create` (with 4 threads, the default on this machine, and with 1), hdt-cpp `rdf2hdt`, `RDF2HDT` of hdt-java and qEndpoint, and `hdt convert` of the `hdt` crate.
-- Their `-canonicalntfile` option uses a faster parser for canonical N-Triples, and `-disk` creates the file on disk to use less memory.
-- The index is created by `hdt-js index`, hdt-cpp `hdtSearch`, opening the file with hdt-java or qEndpoint, and for the `hdt` crate, writing its cache file.
+Each configuration creates an HDT file from N-Triples, and then its index:
+
+- **hdt.js**: `hdt-js create <file.nt> -o <file.hdt>`, with 4 threads, the default on this machine, then `hdt-js index <file.hdt>`.
+- **hdt.js, 1 thread**: the same with `--threads 1`.
+- **hdt-cpp**: `rdf2hdt <file.nt> <file.hdt>`, then `hdtSearch`, which creates the index when it opens the file.
+- **hdt-java**: `RDF2HDT -rdftype ntriples <file.nt> <file.hdt>`, then opening the file with `HDTManager.mapIndexedHDT`, which creates the index.
+- **hdt-java, `-canonicalntfile`**: the same with `-canonicalntfile`, a faster parser for canonical N-Triples.
+- **qEndpoint**: `RDF2HDT` of `qendpoint-core`, with the same options and index as hdt-java.
+- **qEndpoint, `-canonicalntfile`**: the same with `-canonicalntfile`.
+- **qEndpoint, `-canonicalntfile -disk`**: also with `-disk`, which creates the file on disk to use less memory.
+- **`hdt` crate**: `hdt convert <file.nt> <file.hdt>`. It has no index file, so its index is the cache file that it writes on the first open with its `cache` feature.
 
 <details>
 <summary>WatDiv 1</summary>
