@@ -1,0 +1,12 @@
+[package]
+name = "tp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+hdt = { version = "=0.8.0", default-features = false }
+
+[features]
+# Saves the indexes that the crate builds when loading to <file>.index.v1-rust-cache, and loads them from there
+cache = ["hdt/cache"]

@@ -2,7 +2,7 @@ const config = require('@rubensworks/eslint-config');
 
 module.exports = config([
   {
-    ignores: [ 'test/assets/**', 'test/browser/dist/**' ],
+    ignores: [ 'test/assets/**', 'test/browser/dist/**', 'comparison/**' ],
   },
   {
     files: [ '**/*.ts' ],

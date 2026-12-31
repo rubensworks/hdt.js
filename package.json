@@ -95,6 +95,9 @@
       "[/\\\\]node_modules[/\\\\].+\\.(js|jsx)$"
     ],
     "testRegex": "/test/.*-test\\.ts$",
+    "modulePathIgnorePatterns": [
+      "<rootDir>/comparison/"
+    ],
     "moduleFileExtensions": [
       "ts",
       "js"
