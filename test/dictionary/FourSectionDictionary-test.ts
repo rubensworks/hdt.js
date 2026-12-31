@@ -81,6 +81,17 @@ describe('FourSectionDictionary', () => {
       .toThrow('Invalid dictionary id 0, expected a value between 1 and 3');
   });
 
+  it('knows if strings load synchronously', async() => {
+    const file = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'), { pageSize: 64 });
+    expect(file.dictionary.isResident(TripleComponentRole.subject)).toBe(false);
+    expect(file.dictionary.loadsSynchronously(TripleComponentRole.subject)).toBe(true);
+    await file.close();
+    const blob = await HdtDocument.fromBlob(new Blob([ readAsset('synthetic.hdt') ]), { pageSize: 64 });
+    expect(blob.dictionary.loadsSynchronously(TripleComponentRole.object)).toBe(false);
+    const { dictionary } = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
+    expect(dictionary.loadsSynchronously(TripleComponentRole.object)).toBe(true);
+  });
+
   it('does not load ids if resident', async() => {
     const { dictionary } = await HdtDocument.fromBuffer(readAsset('edge.hdt'));
     expect(dictionary.isResident(TripleComponentRole.predicate)).toBe(true);

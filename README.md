@@ -684,7 +684,7 @@ Other browsers can be tested once they are installed, such as via
 
 CI tracks performance and bundle sizes, which are stored per branch on the `gh-pages` branch,
 with alerts on regressions, and compared with their base commit in a comment on pull requests.
-`node perf/scale.js measure` times writing, merging, indexing, opening, searching, matching bindings, counting,
+`node perf/scale.js measure` times writing, merging, indexing, opening, searching, scanning, matching bindings, counting,
 and updating a generated dataset of a million triples, and `hdt-js create` from its N-Triples, after `yarn run build`.
 It runs `hdt-js create` with the default number of threads and with one, and also measures its peak memory.
 It also reads the dataset over simulated HTTP, and counts the requests and bytes, which do not vary between runs,

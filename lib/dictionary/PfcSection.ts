@@ -117,7 +117,9 @@ export class PfcSection {
   private cursorIndex = 0;
   private cursorPosition = 0;
   private cursorLength = 0;
+  // The bytes of the block of the cursor, which end at this position
   private cursorData: Uint8Array = this.scratch;
+  private cursorEnd = 0;
   private sampleBytes: Uint8Array | undefined;
   private sampleOffsets: Float64Array | undefined;
   // Sampled keys from a ranks file, which bound remote lookups to the blocks between two samples
@@ -324,11 +326,15 @@ export class PfcSection {
       if (this.synchronous && !text.isLoaded(start, end)) {
         loadedSynchronously(text.ensure(start, end));
       }
-      const data = text.bytes(start, end);
+      // From the page if possible, without a view per block
+      const page = text.pageBytes(start, end);
+      const offset = page ? start - (Math.floor(start / text.pageSize) * text.pageSize) : 0;
+      const data = page ?? text.bytes(start, end);
       this.cursorData = data;
+      this.cursorEnd = offset + end - start;
       this.cursorBlock = block;
       this.cursorIndex = 0;
-      this.cursorPosition = 0;
+      this.cursorPosition = offset;
       this.cursorLength = 0;
       this.appendSuffix(data);
     }
@@ -339,10 +345,10 @@ export class PfcSection {
       let length = 0;
       let multiplier = 1;
       for (;;) {
-        const byte = data[this.cursorPosition++];
-        if (byte === undefined) {
+        if (this.cursorPosition >= this.cursorEnd) {
           throw new Error(`Invalid dictionary block ${block}`);
         }
+        const byte = data[this.cursorPosition++];
         length += (byte & 0x7F) * multiplier;
         if (byte & 0x80) {
           break;
@@ -361,14 +367,15 @@ export class PfcSection {
   private appendSuffix(data: Uint8Array): void {
     let position = this.cursorPosition;
     let length = this.cursorLength;
+    const end = this.cursorEnd;
     // The suffix can not be longer than the remainder of the block
-    if (length + data.length - position > this.scratch.length) {
-      const scratch = allocateBytes((length + data.length - position) * 2);
+    if (length + end - position > this.scratch.length) {
+      const scratch = allocateBytes((length + end - position) * 2);
       scratch.set(this.scratch.subarray(0, length));
       this.scratch = scratch;
     }
     const scratch = this.scratch;
-    while (position < data.length) {
+    while (position < end) {
       const byte = data[position];
       if (byte === 0) {
         break;
