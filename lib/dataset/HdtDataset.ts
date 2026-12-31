@@ -1406,6 +1406,10 @@ async function fileExists(path: string): Promise<boolean> {
  * Synchronize the entries of a directory to disk.
  */
 async function syncDirectory(path: string): Promise<void> {
+  // Windows refuses to flush directories (EPERM)
+  if (process.platform === 'win32') {
+    return;
+  }
   const handle = await open(path, 'r');
   try {
     await handle.sync();

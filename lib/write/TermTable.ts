@@ -7,9 +7,7 @@ const INSERTION_SORT_LENGTH = 12;
 
 /**
  * Strings with ids in order of insertion, which are stored as UTF-8 bytes in buffers instead of as strings,
- * so that they take less memory, which is returned to the system once the table is released.
- * Strings are hashed and compared 4 bytes at a time, for which each starts at a multiple of 4 bytes
- * and is followed by zeros up to the next one.
+ * which requires less memory.
  */
 export class TermTable {
   /**
