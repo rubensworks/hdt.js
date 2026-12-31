@@ -1,0 +1,4 @@
+.git
+**/node_modules
+comparison/work
+comparison/runners/rust/target
