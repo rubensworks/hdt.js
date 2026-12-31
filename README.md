@@ -616,7 +616,8 @@ While hdt.js is highly performant, the following features are missing in the Jav
 ## Performance
 
 The [`comparison/`](comparison/) directory compares hdt.js with [hdt-cpp](https://github.com/rdfhdt/hdt-cpp), [hdt-java](https://github.com/rdfhdt/hdt-java), [qEndpoint](https://github.com/the-qa-company/qEndpoint) and the Rust crate [`hdt`](https://github.com/KonradHoeffner/hdt) on WatDiv datasets of up to 109 million triples.
-Its README has all results, and how to run them again. On WatDiv 1000, with hdt.js 0.2.0:
+
+Summary of findings:
 
 - **Lookups with encoded terms**, the ids of all triples matching 1,286 triple patterns, take 6.09 s, about as long as in hdt-cpp (5.96 s).
   qEndpoint takes 0.93 times as long, hdt-java 1.18 times and the `hdt` crate 1.32 times.
