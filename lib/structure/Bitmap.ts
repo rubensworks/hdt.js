@@ -390,6 +390,28 @@ export class Bitmap implements IBitmap {
     return undefined;
   }
 
+  /**
+   * Position of the k-th (1-based) one-bit at or after the given position,
+   * or -1 if it is not in the given number of words from that position, of which the bits must exist.
+   * Scanning a few words is faster than `select1` for ones that are near.
+   */
+  public nextOnes(position: number, k: number, maxWords: number): number {
+    const bit = position & 31;
+    let word = (position - bit) / 32;
+    const end = Math.min(this.numWords, word + maxWords);
+    let value = (this.words[word] >>> bit) << bit;
+    let count = popcount32(value);
+    while (count < k) {
+      k -= count;
+      if (++word >= end) {
+        return -1;
+      }
+      value = this.words[word];
+      count = popcount32(value);
+    }
+    return (word * 32) + selectInWord32(value, k);
+  }
+
   public nextOneBefore(position: number, limit: number): number {
     return Math.min(this.nextOne(position), limit);
   }

@@ -1,4 +1,5 @@
 import { PinSet } from '../io/PageCache';
+import { Bitmap } from '../structure/Bitmap';
 import type { IPredicateCounts } from '../structure/CountsFile';
 import type { LogArray } from '../structure/LogArray';
 import { PagedBitmap } from '../structure/PagedBitmap';
@@ -18,6 +19,10 @@ const SUBJECT_PREFETCH = 16_384;
 const SPECULATED_MATCHES = 4_096;
 // Entries of the predicate index that are read at once when counting distinct objects
 const OBJECT_COUNT_BATCH = 65_536;
+// Lists of Y positions of at most this many positions after the previous one of a search are found by scanning,
+// in at most this many words
+const NEAR_LISTS = 64;
+const NEAR_WORDS = 8;
 // Distinct objects per predicate id, for each index, which views of a document share
 const distinctObjectCounts = new WeakMap<TriplesIndex, Map<number, number>>();
 
@@ -255,7 +260,7 @@ export class TriplesSearcher {
       } else if (object > 0) {
         yield* this.searchSubjectObject(subject, yFrom, yTo, object, options);
       } else {
-        yield* this.searchSequential(zFrom, zTo, 0, 0, options);
+        yield* this.searchSubject(subject, yFrom, yTo, zFrom, zTo, options);
       }
       return;
     }
@@ -470,7 +475,29 @@ export class TriplesSearcher {
       pins.release();
     }
     if (y >= 0 && object === 0) {
-      yield* this.searchSequential(zFrom, zTo, 0, 0, options);
+      if (this.fitsOneBatch(zFrom, zTo, options)) {
+        const count = zTo - zFrom;
+        // A list that fits one batch is decoded at once, which is faster than scanning it
+        const batch = createTripleIdBatch(count);
+        try {
+          const loading = triples.arrayZ.ensure(zFrom, zTo, pins);
+          if (loading) {
+            yield loading;
+          }
+          batch.subjects.fill(subject, 0, count);
+          batch.predicates.fill(predicate, 0, count);
+          triples.arrayZ.decode(zFrom, zTo, batch.objects, 0);
+        } finally {
+          pins.release();
+        }
+        batch.length = count;
+        if (options.sizer) {
+          options.sizer.size = Math.min(count * 4, options.batchSize);
+        }
+        yield batch;
+      } else {
+        yield* this.searchSequential(zFrom, zTo, 0, 0, options);
+      }
     } else if (z >= 0 && options.offset === 0 && !this.deletions?.has(z)) {
       const batch = createTripleIdBatch(1);
       batch.subjects[0] = subject;
@@ -479,6 +506,63 @@ export class TriplesSearcher {
       batch.length = 1;
       yield batch;
     }
+  }
+
+  /**
+   * If the triples of a Z range have no deletions and fit the first batch of a search without offset,
+   * so that they can be decoded at once.
+   */
+  private fitsOneBatch(zFrom: number, zTo: number, options: ISearchOptions): boolean {
+    return options.offset === 0 &&
+      zTo - zFrom <= Math.min(options.limit, options.batchSize, options.sizer?.size ?? options.batchSize) &&
+      (this.deletions?.countIn(zFrom, zTo) ?? 0) === 0;
+  }
+
+  /**
+   * Find the triples of a subject, of which the Y and Z ranges are given.
+   */
+  protected* searchSubject(
+    subject: number,
+    yFrom: number,
+    yTo: number,
+    zFrom: number,
+    zTo: number,
+    options: ISearchOptions,
+  ): SearchSteps {
+    const { triples } = this;
+    if (triples.paged || !this.fitsOneBatch(zFrom, zTo, options)) {
+      yield* this.searchSequential(zFrom, zTo, 0, 0, options);
+      return;
+    }
+    const count = zTo - zFrom;
+    const { sizer } = options;
+    // Triples that fit one batch are decoded at once, which is faster than scanning them
+    const { arrayY, arrayZ, bitmapZ } = triples;
+    const pins = new PinSet();
+    const batch = createTripleIdBatch(count);
+    try {
+      const loadingY = arrayY.ensure(yFrom, yTo, pins);
+      const loadingZ = arrayZ.ensure(zFrom, zTo, pins);
+      if (loadingY ?? loadingZ) {
+        yield Promise.all([ loadingY, loadingZ ]).then(() => {});
+      }
+      const { predicates } = batch;
+      batch.subjects.fill(subject, 0, count);
+      let z = zFrom;
+      for (let y = yFrom; y < yTo; y++) {
+        const end = bitmapZ.nextOne(z) + 1;
+        predicates.fill(arrayY.get(y), z - zFrom, end - zFrom);
+        z = end;
+      }
+      arrayZ.decode(zFrom, zTo, batch.objects, 0);
+    } finally {
+      pins.release();
+    }
+    batch.length = count;
+    if (sizer) {
+      sizer.size = Math.min(count * 4, options.batchSize);
+    }
+    yield batch;
   }
 
   /**
@@ -922,6 +1006,10 @@ export class TriplesSearcher {
     }
     const ranges: number[] = [];
     let count = 0;
+    // Resident bitmaps find the start of lists near the previous one by scanning
+    const nearBitmap = this.triples.bitmapZ instanceof Bitmap ? this.triples.bitmapZ : undefined;
+    let previousY = -1;
+    let previousEnd = 0;
     while (i < end && remaining > 0) {
       const chunkStart = i;
       const chunkEnd = Math.min(end, i + size);
@@ -943,9 +1031,18 @@ export class TriplesSearcher {
         }
         for (; i < chunkEnd && rangesSize < remaining; i++) {
           const y = ys[i - chunkStart];
-          const zFrom = this.triples.zStart(y);
+          // The list of a Y position that is shortly after the previous one starts a few ones after the previous list
+          let near = -1;
+          if (nearBitmap && previousY >= 0 && y > previousY && y - previousY <= NEAR_LISTS) {
+            near = y === previousY + 1 ?
+              previousEnd - 1 :
+              nearBitmap.nextOnes(previousEnd, y - previousY - 1, NEAR_WORDS);
+          }
+          const zFrom = near >= 0 ? near + 1 : this.triples.zStart(y);
           // The data of paged bitmaps is only loaded for the end of the list
           const zTo = paged ? this.triples.bitmapZ.nextOneFrom(zFrom, y + 1) + 1 : this.triples.zEndFrom(zFrom);
+          previousY = y;
+          previousEnd = zTo;
           const deleted = deletions?.countIn(zFrom, zTo) ?? 0;
           if (skip >= zTo - zFrom - deleted) {
             skip -= zTo - zFrom - deleted;
