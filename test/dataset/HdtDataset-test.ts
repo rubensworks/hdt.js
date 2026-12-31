@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
@@ -470,6 +470,27 @@ describe('HdtDataset files and instances', () => {
       spy.mockImplementation(failing('EACCES'));
       await expect(HdtDataset.import(directory(), join(ASSETS, 'edge.hdt'))).rejects.toThrow('EACCES');
     } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('does not synchronize directories on Windows', async() => {
+    const fs = require('node:fs/promises');
+    const open = fs.open;
+    // As on Windows, flushing a directory fails
+    const isDirectory = (path: any): boolean => Boolean(statSync(path, { throwIfNoEntry: false })?.isDirectory());
+    const spy = jest.spyOn(fs, 'open').mockImplementation((path: any, ...args: any[]) => isDirectory(path) ?
+      Promise.reject(Object.assign(new Error('EPERM'), { code: 'EPERM' })) :
+      open(path, ...args));
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      await expect(HdtDataset.create(directory())).rejects.toThrow('EPERM');
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const dataset = await HdtDataset.create(directory());
+      await dataset.update({ insert: [ quad(1, 1) ]});
+      await expect(contents(dataset)).resolves.toHaveLength(1);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
       spy.mockRestore();
     }
   });
