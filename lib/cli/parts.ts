@@ -88,20 +88,28 @@ export async function writePieces(task: IPartTask, next: () => Promise<IPiece | 
   if (!first) {
     return false;
   }
-  const options: IInputOptions = { ...task.inputOptions, stdin: process.stdin };
-  async function* triples(): AsyncGenerator<string[]> {
-    for (let piece = first; piece; piece = await next()) {
-      if (piece.bytes) {
-        yield* readBytes(inputName(piece.input), piece.bytes, piece.line!);
-      } else {
-        yield* piece.start === undefined ?
-          readInputStrings([ piece.input ], options) :
-          readRange(piece.input, piece.start, piece.end!);
-      }
+  await writePart(task.output, task.directory, task.memoryBudget, pieceTriples(task.inputOptions, first, next));
+  return true;
+}
+
+/**
+ * Read the triples of pieces that are taken one after another, starting from the given one.
+ */
+export async function* pieceTriples(
+  inputOptions: Omit<IInputOptions, 'stdin'>,
+  first: IPiece,
+  next: () => Promise<IPiece | undefined>,
+): AsyncGenerator<string[]> {
+  const options: IInputOptions = { ...inputOptions, stdin: process.stdin };
+  for (let piece: IPiece | undefined = first; piece; piece = await next()) {
+    if (piece.bytes) {
+      yield* readBytes(inputName(piece.input), piece.bytes, piece.line!);
+    } else {
+      yield* piece.start === undefined ?
+        readInputStrings([ piece.input ], options) :
+        readRange(piece.input, piece.start, piece.end!);
     }
   }
-  await writePart(task.output, task.directory, task.memoryBudget, triples());
-  return true;
 }
 
 /**

@@ -665,9 +665,12 @@ rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 
 `hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, or the CPU limit of a container if that is lower (such as with `docker run --cpus`), and can be overridden using `--threads`.
 This includes compressed files and standard input, which the main thread reads, decompresses, and splits into pieces for the other threads.
-Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
-For example, 4 threads write WatDiv with 10.9 million triples about 1.6 times as fast as one,
-with 1.2 times as much memory.
+The threads write terms and triples to tables in shared memory.
+Once the table exceeds half of the memory budget, another thread writes it to an HDT file while the threads continue with a second table.
+These separate HDT files are merged afterwards.
+If some inputs are in other formats, each thread creates a direct HDT file instead, which are merged afterwards.
+For example, 4 threads write WatDiv with 10.9 million triples about 1.9 times as fast as one,
+with about as much memory.
 
 Commands only write the files they are asked for.
 So searches over a file without index generate the index in memory each time it is needed,
