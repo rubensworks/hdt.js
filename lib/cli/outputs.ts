@@ -78,7 +78,7 @@ export async function writeIndex(
   countsOutput?: string,
 ): Promise<void> {
   const file = await outputFile(output);
-  const document = await openDocument(location, { noIndex: true, noCounts: true });
+  const document = await openDocument(location, { noIndex: true, noCounts: true, scan: true });
   try {
     if (file.regular) {
       await document.generateIndexFile(file.path, { memoryBudget });
@@ -108,7 +108,7 @@ export async function writeIndex(
  * @param index The index file, instead of the one next to the HDT file.
  */
 export async function writeCounts(location: string, output: string, index?: string): Promise<void> {
-  const document = await openDocument(location, { index, noIndexGeneration: true, noCounts: true });
+  const document = await openDocument(location, { index, noIndexGeneration: true, noCounts: true, scan: true });
   try {
     if (!await document.getIndex()) {
       throw new CliError(`${location} has no index, which can be written with the index command`);
@@ -156,7 +156,12 @@ export async function writeRanks(location: string, options: IWriteRanksOptions =
   }
   const indexOutput = options.indexOutput ?? `${index ?? `${base}.index.v1-1`}.ranks`;
   const output = options.output ?? `${base}.ranks`;
-  const document = await openDocument(location, { index, noIndexGeneration: true, onWarning: options.onWarning });
+  const document = await openDocument(location, {
+    index,
+    noIndexGeneration: true,
+    onWarning: options.onWarning,
+    scan: true,
+  });
   try {
     await writeFileOutput(output, [ await document.serializeRanks() ]);
     if (!await document.getIndex()) {

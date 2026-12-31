@@ -15,7 +15,7 @@ import { ByteSourceFile, fileExists, readFileToBuffer } from './io/ByteSourceFil
 import type { IByteSourceHttpOptions } from './io/ByteSourceHttp';
 import { appendToUrlPath, ByteSourceHttp, PREFIX_LENGTH } from './io/ByteSourceHttp';
 import type { IByteSource } from './io/IByteSource';
-import { PageCache, PinSet } from './io/PageCache';
+import { clearCache, PageCache, PinSet } from './io/PageCache';
 import { PagedRegion } from './io/PagedRegion';
 import { PrefetchingByteSource, RecordingByteSource } from './io/PrefetchingByteSource';
 import { WindowReader } from './io/WindowReader';
@@ -76,9 +76,12 @@ const TERM_CACHE_SIZE = 16_384;
 const RECENT_TERMS = 8;
 // Parts of files of more than this many bytes are mostly read at random, so they use pages of the given size
 const LARGE_REGIONS = { length: 67_108_864, pageSize: 16_384 };
-// Default cache size, so that the pages of documents that are queried repeatedly are not read again,
-// which holds the pages of sequences of WatDiv queries over HTTP on 100 million triples
-const CACHE_SIZE = 536_870_912;
+/**
+ * Default cache size, so that the pages of documents that are queried repeatedly are not read again.
+ */
+export const DEFAULT_CACHE_SIZE = 536_870_912;
+// The pages of documents in shared caches are evicted once the documents are garbage collected
+const sharedCaches = new FinalizationRegistry<PageCache>(clearCache);
 // Default maximum size of bitmaps and block offsets of local files that are loaded completely, as hdt-cpp loads
 // all bitmaps, which only larger files exceed, for which memory would otherwise not be bounded
 const FILE_RESIDENT_SIZE = 1_073_741_824;
@@ -534,6 +537,34 @@ export class HdtDocument implements IRdfJsSourceExtended {
    */
   private static async openSource(source: IByteSource, options: IHdtDocumentOptions, warn: UnusedFileReporter):
   Promise<HdtDocument> {
+    const shared = options.cacheSize === undefined && !source.inMemory ?
+      source.sharedCache?.share(largeRegionsOf(source, options)) :
+      undefined;
+    try {
+      const document = await HdtDocument.openSourceWith(source, options, warn, shared);
+      if (shared) {
+        sharedCaches.register(document, shared);
+      }
+      return document;
+    } catch (error: unknown) {
+      shared?.clear();
+      throw error;
+    }
+  }
+
+  /**
+   * Open an HDT document from a byte source.
+   * @param source The source.
+   * @param options Options.
+   * @param warn Reports optional files that are not used.
+   * @param shared The part of the cache of the source that the document uses, if it shares one.
+   */
+  private static async openSourceWith(
+    source: IByteSource,
+    options: IHdtDocumentOptions,
+    warn: UnusedFileReporter,
+    shared: PageCache | undefined,
+  ): Promise<HdtDocument> {
     const preferredPageSize = source.preferredPageSize ?? 16_384;
     const pageSize = options.pageSize ?? preferredPageSize;
     const dictionaryPageSize = options.dictionaryPageSize ?? options.pageSize ?? Math.max(pageSize, 65_536);
@@ -542,17 +573,12 @@ export class HdtDocument implements IRdfJsSourceExtended {
         throw new Error(`The page size must be a positive multiple of 8, got ${size}`);
       }
     }
-    // Large parts are mostly read at random, for which large pages read much more than needed
-    const largeRegions = options.pageSize === undefined && options.dictionaryPageSize === undefined &&
-      preferredPageSize > LARGE_REGIONS.pageSize ?
-      LARGE_REGIONS :
-      undefined;
     // The counts file is read in parallel with the start of the file
     const countsLoading = options.counts ? loadCountsFile(options.counts, warn) : undefined;
     const residentCache = new PageCache(Number.POSITIVE_INFINITY);
     const cache = source.inMemory ?
       residentCache :
-      new PageCache(options.cacheSize ?? CACHE_SIZE, largeRegions);
+      shared ?? new PageCache(options.cacheSize ?? DEFAULT_CACHE_SIZE, largeRegionsOf(source, options));
     const regionPageSize = source.inMemory ? Number.POSITIVE_INFINITY : pageSize;
     // Opening reads the headers and resident parts, of which the rest of the file is not a sample
     const reader = new WindowReader(new PagedRegion(source, cache, 0, await source.getSize(), pageSize, false));
@@ -2659,8 +2685,13 @@ export class HdtDocument implements IRdfJsSourceExtended {
    * Check if any subject or object is a blank node, which can only be determined synchronously.
    */
   protected containsBlankNodes(): boolean {
-    return [ this.dictionary.shared, this.dictionary.subjects, this.dictionary.objects ]
-      .some(section => runStepsSynchronously(section.hasPrefixSteps('_:', new PinSet())));
+    const pins = new PinSet();
+    try {
+      return [ this.dictionary.shared, this.dictionary.subjects, this.dictionary.objects ]
+        .some(section => runStepsSynchronously(section.hasPrefixSteps('_:', pins)));
+    } finally {
+      pins.release();
+    }
   }
 
   /**
@@ -2668,6 +2699,7 @@ export class HdtDocument implements IRdfJsSourceExtended {
    */
   public async close(): Promise<void> {
     await this.indexStored();
+    this.cache.clear();
     await this.source.close();
     await this.indexSource?.close();
     await this.ranks?.close();
@@ -2955,6 +2987,19 @@ interface IEncodedTermCache {
   slots: number[];
   keys?: Float64Array[];
   terms?: (EncodedTerm | undefined)[][];
+}
+
+/**
+ * The large regions of documents of a source, which are mostly read at random,
+ * for which large pages read much more than needed.
+ * @param source The source.
+ * @param options The options of the document.
+ */
+function largeRegionsOf(source: IByteSource, options: IHdtDocumentOptions): typeof LARGE_REGIONS | undefined {
+  return options.pageSize === undefined && options.dictionaryPageSize === undefined &&
+    (source.preferredPageSize ?? 16_384) > LARGE_REGIONS.pageSize ?
+    LARGE_REGIONS :
+    undefined;
 }
 
 /**

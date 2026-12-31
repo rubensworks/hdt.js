@@ -8,6 +8,7 @@ import {
   ByteSourceFile,
   closeDescriptor,
   closeHandle,
+  fileCacheSize,
   fileExists,
   readFileToBuffer,
 } from '../../lib/io/ByteSourceFile';
@@ -53,6 +54,17 @@ describe('ByteSourceFile', () => {
     await source.close();
     await expect(source.read(0, 1)).resolves.toEqual(new Uint8Array([ 0 ]));
     await source.close();
+  });
+
+  it('shares a cache of a quarter of the memory of the process', () => {
+    const gibibyte = 1_073_741_824;
+    expect(new ByteSourceFile(path).sharedCache).toBe(new ByteSourceFile(path, { sync: true }).sharedCache);
+    expect(new ByteSourceFile(path).sharedCache.maxBytes).toBe(fileCacheSize());
+    expect(fileCacheSize()).toBeGreaterThanOrEqual(gibibyte / 2);
+    expect(fileCacheSize(16 * gibibyte, 0)).toBe(4 * gibibyte);
+    expect(fileCacheSize(16 * gibibyte, 8 * gibibyte)).toBe(2 * gibibyte);
+    expect(fileCacheSize(16 * gibibyte, 64 * gibibyte)).toBe(4 * gibibyte);
+    expect(fileCacheSize(gibibyte, 0)).toBe(gibibyte / 2);
   });
 
   it('reads synchronously', async() => {

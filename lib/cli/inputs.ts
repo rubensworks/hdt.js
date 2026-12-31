@@ -285,7 +285,7 @@ async function* readInput<T>(
 ): AsyncGenerator<T[]> {
   const { name, path, hdt, stdin, contentType, native } = inputFormat(input, options);
   if (hdt) {
-    const document = await openDocument(input, { noIndex: true, noCounts: true });
+    const document = await openDocument(input, { noIndex: true, noCounts: true, scan: true });
     try {
       for await (const quads of document.matchQuadBatches()) {
         yield convert(quads);

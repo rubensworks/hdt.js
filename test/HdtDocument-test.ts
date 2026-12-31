@@ -6,7 +6,9 @@ import { DataFactory } from 'rdf-data-factory';
 import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import { HdtDocument, OptionalByteSource, OptionalSourceMissingError } from '../lib/HdtDocument';
 import { ByteSourceBuffer } from '../lib/io/ByteSourceBuffer';
+import { ByteSourceFile } from '../lib/io/ByteSourceFile';
 import type { IByteSource } from '../lib/io/IByteSource';
+import type { PageCache } from '../lib/io/PageCache';
 import { HdtFormatError } from '../lib/util/HdtFormatError';
 import { ASSETS, createControlInformation, createFetch, readAsset } from './util';
 
@@ -426,6 +428,40 @@ describe('HdtDocument', () => {
       }
       expect(batches.flat()).toHaveLength(12);
     });
+  });
+
+  it('shares a cache between documents of local files', async() => {
+    const cacheOf = (document: HdtDocument): PageCache => (<any> document).cache;
+    const shared = new ByteSourceFile(join(ASSETS, 'edge.hdt')).sharedCache;
+    const before = shared.size;
+    const first = await HdtDocument.fromFile(join(ASSETS, 'synthetic.hdt'), { pageSize: 64 });
+    const second = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'), { pageSize: 64 });
+    const own = await HdtDocument.fromFile(join(ASSETS, 'edge.hdt'), { pageSize: 64, cacheSize: 4_096 });
+    expect(cacheOf(first)).not.toBe(cacheOf(second));
+    expect(cacheOf(first).maxBytes).toBe(shared.maxBytes);
+    expect(cacheOf(own).maxBytes).toBe(4_096);
+    await collect(first.match());
+    const opened = shared.size;
+    expect(opened).toBeGreaterThan(before);
+    // Closing a document drops its pages, and not those of the others
+    await second.close();
+    expect(shared.size).toBeLessThan(opened);
+    expect(shared.size).toBeGreaterThan(before);
+    await first.close();
+    expect(shared.size).toBe(before);
+    await own.close();
+  });
+
+  it('drops the shared pages of local files that can not be opened', async() => {
+    const directory = mkdtempSync(join(tmpdir(), 'hdt-'));
+    const path = join(directory, 'invalid.hdt');
+    writeFileSync(path, new Uint8Array(1_000).fill(7));
+    const shared = new ByteSourceFile(path).sharedCache;
+    const before = shared.size;
+    await expect(HdtDocument.fromFile(path, { index: false, ranks: false, counts: false }))
+      .rejects.toThrow('missing $HDT cookie');
+    expect(shared.size).toBe(before);
+    rmSync(directory, { recursive: true });
   });
 
   it('converts terms to ids with lazily loaded data', async() => {

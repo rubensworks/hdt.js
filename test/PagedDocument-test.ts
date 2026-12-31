@@ -6,7 +6,7 @@ import { DataFactory } from 'rdf-data-factory';
 import { TripleComponentRole } from '../lib/dictionary/FourSectionDictionary';
 import type { IHdtDocumentOptions, IHdtFileOptions } from '../lib/HdtDocument';
 import { HdtDocument } from '../lib/HdtDocument';
-import { ByteSourceFile } from '../lib/io/ByteSourceFile';
+import { ByteSourceFile, fileCacheSize } from '../lib/io/ByteSourceFile';
 import type { PageCache } from '../lib/io/PageCache';
 import { PinSet } from '../lib/io/PageCache';
 import { PagedBitmap } from '../lib/structure/PagedBitmap';
@@ -274,10 +274,10 @@ describe('HdtDocument with bitmaps of many pages', () => {
     }
   }, 60_000);
 
-  it('reads large parts of files in smaller pages, and caches 512 MiB by default', async() => {
+  it('reads large parts of files in smaller pages, and caches 512 MiB unless sources share a cache', async() => {
     const cache = (document: HdtDocument): PageCache => (<any> document).cache;
     const defaults = cache(await fromFile(path));
-    expect(defaults.maxBytes).toBe(536_870_912);
+    expect(defaults.maxBytes).toBe(fileCacheSize());
     expect((<any> await fromFile(path)).residentSize).toBe(1_073_741_824);
     expect((<any> await fromFile(path, { residentSize: 10 })).residentSize).toBe(10);
     expect(defaults.largeRegions).toEqual({ length: 67_108_864, pageSize: 16_384 });

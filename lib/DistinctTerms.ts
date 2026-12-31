@@ -71,8 +71,13 @@ export class DistinctTerms {
     if (!matchesDefaultGraph(filters[3])) {
       return undefined;
     }
-    const patterns = runStepsSynchronously(this.document
-      .toIdPatternsSteps(filters[0], filters[1], filters[2], new PinSet()));
+    const pins = new PinSet();
+    let patterns: [number, number, number][];
+    try {
+      patterns = runStepsSynchronously(this.document.toIdPatternsSteps(filters[0], filters[1], filters[2], pins));
+    } finally {
+      pins.release();
+    }
     if (patterns.length === 0) {
       return undefined;
     }

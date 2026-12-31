@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 
 // eslint-disable-next-line import/no-nodejs-modules
 import { join } from 'node:path';
-import { HdtDocument } from '../HdtDocument';
+import { DEFAULT_CACHE_SIZE, HdtDocument } from '../HdtDocument';
 import { writeIndexSteps } from '../triples/IndexWriter';
 import { TripleDeletions } from '../triples/TripleDeletions';
 import { TriplesIndex } from '../triples/TriplesIndex';
@@ -54,7 +54,11 @@ export async function mergeSegmentFiles(task: IMergeTask): Promise<IDatasetSegme
   try {
     const views: HdtDocument[] = [];
     for (const input of task.inputs) {
-      const document = await HdtDocument.fromFile(join(task.directory, input.file), { index: false });
+      // Inputs are read once, and merges have a memory limit
+      const document = await HdtDocument.fromFile(join(task.directory, input.file), {
+        index: false,
+        cacheSize: DEFAULT_CACHE_SIZE,
+      });
       documents.push(document);
       views.push(document.withDeletions(await TripleDeletions.create(document.triples, input.deletions)));
     }
@@ -65,7 +69,7 @@ export async function mergeSegmentFiles(task: IMergeTask): Promise<IDatasetSegme
     await writeDurably(path, catHdt(views, { storage }));
     const segment: IDatasetSegment = { file: task.output, triples: task.triples, deletions: [], deleted: 0 };
     if (task.triples >= task.indexThreshold) {
-      const merged = await HdtDocument.fromFile(path, { index: false });
+      const merged = await HdtDocument.fromFile(path, { index: false, cacheSize: DEFAULT_CACHE_SIZE });
       documents.push(merged);
       segment.index = `${task.output}.index.v1-1`;
       await writeSegmentIndex(merged, join(task.directory, segment.index), task.memoryLimit);

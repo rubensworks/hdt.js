@@ -3,9 +3,24 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { open, readFile, stat } from 'node:fs/promises';
+import { totalmem } from 'node:os';
 import type { IByteSource } from './IByteSource';
+import { PageCache } from './PageCache';
 
 /* eslint-enable import/no-nodejs-modules */
+
+/**
+ * The size of the page cache that documents of local files share by default, which is a quarter of the memory
+ * that this process may use, by the memory of the system and the limit of its cgroup, and at least 512 MiB.
+ * @param total The memory of the system.
+ * @param constrained The memory limit of this process, or 0 if there is none or it is unknown.
+ */
+export function fileCacheSize(total = totalmem(), constrained = process.constrainedMemory()): number {
+  return Math.max(536_870_912, Math.floor(Math.min(total, constrained || Number.POSITIVE_INFINITY) / 4));
+}
+
+// Pages that are read again cost a read and a copy each, so documents of files share one large cache
+const FILE_CACHE = new PageCache(fileCacheSize());
 
 /**
  * Options for a file byte source.
@@ -43,6 +58,7 @@ export class ByteSourceFile implements IByteSource {
   public readonly inMemory = false;
   // Larger pages amortize the overhead of reads
   public readonly preferredPageSize = 262_144;
+  public readonly sharedCache = FILE_CACHE;
   public readonly readInto?: (offset: number, target: Uint8Array) => number;
   private readonly path: string;
   private handle: Promise<FileHandle> | undefined;
