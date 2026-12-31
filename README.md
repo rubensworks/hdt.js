@@ -666,8 +666,8 @@ rapper -i turtle -o ntriples data.ttl | hdt-js create - -o data.hdt
 `hdt-js create` supports input reading of N-Triples and N-Quads in multiple threads (at most 8), which defaults to the number of cores, or the CPU limit of a container if that is lower (such as with `docker run --cpus`), and can be overridden using `--threads`.
 This includes compressed files and standard input, which the main thread reads, decompresses, and splits into pieces for the other threads.
 Each thread writes an HDT file, and these are merged into the same HDT file afterwards by the main thread.
-For example, 4 threads write WatDiv with 10.9 million triples about twice as fast as one,
-with about 10% more memory.
+For example, 4 threads write WatDiv with 10.9 million triples about 1.6 times as fast as one,
+with 1.2 times as much memory.
 
 Commands only write the files they are asked for.
 So searches over a file without index generate the index in memory each time it is needed,
@@ -686,6 +686,7 @@ CI tracks performance and bundle sizes, which are stored per branch on the `gh-p
 with alerts on regressions, and compared with their base commit in a comment on pull requests.
 `node perf/scale.js measure` times writing, merging, indexing, opening, searching, matching bindings, counting,
 and updating a generated dataset of a million triples, and `hdt-js create` from its N-Triples, after `yarn run build`.
+It runs `hdt-js create` with the default number of threads and with one, and also measures its peak memory.
 It also reads the dataset over simulated HTTP, and counts the requests and bytes, which do not vary between runs,
 so that pull requests show any change in them.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.

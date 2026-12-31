@@ -1,9 +1,8 @@
 import type * as RDF from '@rdfjs/types';
 import { TermConverter } from '../dictionary/TermConverter';
 import type { DictionaryBuilder } from './DictionaryBuilder';
-import { PfcWriter } from './PfcWriter';
 import type { TriplesBuilder } from './TriplesBuilder';
-import type { IDictionaryWriters, IHdtHeaderOptions } from './writeHdt';
+import type { IHdtHeaderOptions } from './writeHdt';
 import { writeHdt } from './writeHdt';
 
 /**
@@ -32,22 +31,7 @@ export async function* buildHdt(
 ): AsyncGenerator<Uint8Array> {
   const sections = dictionary.build();
   const parts = triples.build(sections);
-  const encoder = new TextEncoder();
-  let buffer = new Uint8Array(1_024);
-  const writers = [ sections.shared, sections.subjects, sections.predicates, sections.objects ].map((strings) => {
-    const writer = new PfcWriter();
-    for (const value of strings) {
-      // At most 3 bytes per UTF-16 code unit
-      if (value.length * 3 > buffer.length) {
-        buffer = new Uint8Array(value.length * 3);
-      }
-      // The writer copies the bytes, so a buffer is reused, which is faster than allocating one per string
-      const { written } = encoder.encodeInto(value, buffer);
-      writer.add(buffer.subarray(0, written));
-    }
-    return writer;
-  });
-  yield* writeHdt(<IDictionaryWriters> writers, parts, options);
+  yield* writeHdt([ sections.shared, sections.subjects, sections.predicates, sections.objects ], parts, options);
 }
 
 /**
