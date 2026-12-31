@@ -266,7 +266,7 @@ Each configuration creates an HDT file from N-Triples, and then its index:
 | qEndpoint, `-canonicalntfile -disk` | out of disk space |  |  |  |  |  |  |
 | `hdt` crate | 21.4 (1.09) | 70.0 | 1288 | 225 | 3.12 | 1148 | 222 |
 
-- hdt.js with 4 threads creates WatDiv 300 fastest, ahead of the `hdt` crate, which also uses all cores. With 1 thread, it takes 2.3 times as long.
+- hdt.js with 4 threads creates WatDiv 300 fastest, which also uses all cores. With 1 thread, it takes 2.3 times as long.
 - `-canonicalntfile` makes hdt-java and qEndpoint 3 times as fast, which then use about 3 times as much memory as hdt.js.
 - hdt-cpp uses one thread and takes 11 times as long as hdt.js on WatDiv 300.
 
