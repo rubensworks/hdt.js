@@ -30,7 +30,7 @@ export interface ILastBlock {
 }
 
 /**
- * Triples of ids in shared memory, to which threads add in blocks of their own.
+ * Triples of ids in shared memory.
  */
 export class SharedTriples {
   public readonly buffers: ISharedTriplesBuffers;

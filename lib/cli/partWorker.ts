@@ -1,5 +1,4 @@
-// Writes HDT files in a worker thread for hdt-js create, of pieces of inputs or of triples in shared memory,
-// or collects pieces into shared memory
+// Writes HDT files in a worker thread for hdt-js create.
 import { parentPort, workerData } from 'node:worker_threads';
 import type { IPartTask, IPiece } from './parts';
 import { serializeError, writePieces } from './parts';

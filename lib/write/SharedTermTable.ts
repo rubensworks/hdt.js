@@ -41,16 +41,14 @@ export interface ISharedTermTableBuffers {
 }
 
 /**
- * Strings with ids, as UTF-8 bytes in shared memory, which threads can add to at the same time.
- * Ids are given in order of insertion over all threads, and finding existing strings needs no lock.
- * Strings are hashed and compared 4 bytes at a time, for which each starts at a multiple of 4 bytes
- * and is followed by zeros up to the next one.
+ * A shared memory datastructure for strings with ids as UTF-8 bytes.
+ * Ids are given in order of insertion over all threads.
+ * Strings are hashed and compared 4 bytes at a time.
  */
 export class SharedTermTable {
   public readonly buffers: ISharedTermTableBuffers;
   private readonly control: Int32Array;
-  // Views of a fixed length, as views that track the length of a growable buffer are much slower to access,
-  // which are replaced once they are too short
+  // Views of a fixed length, as views that track the length of a growable buffer are much slower to access.
   private bytesView: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
   private wordsView: Int32Array<ArrayBufferLike> = new Int32Array(0);
   private offsets: Float64Array<ArrayBufferLike> = new Float64Array(0);

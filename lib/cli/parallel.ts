@@ -417,10 +417,8 @@ async function writeParts(
 }
 
 /**
- * Serialize the inputs of a plan of which workers read all inputs, which collect them into shared memory,
- * so that the dictionary and triples are built once instead of merged from a file per worker.
- * Once a generation of collected triples exceeds half of the memory budget, workers continue with the next one,
- * while another worker writes it to a chunk, and the chunks are merged at the end.
+ * Serialize the inputs of a plan, and collect them into shared memory for workers.
+ * Once a generation of collected triples exceeds half of the memory budget, workers continue with the next one.
  */
 async function* serializeShared(
   plan: IPlan,
@@ -472,8 +470,8 @@ async function* serializeShared(
 }
 
 /**
- * Two generations of buffers in shared memory, if workers read all inputs of a plan,
- * and if their address space can be reserved, which fails under a low limit such as with `ulimit -v`.
+ * Allocate two tables in shared memory that workers write to in turn,
+ * unless the main thread reads some inputs or reserving the memory fails.
  */
 function allocateGenerations(plan: IPlan): ISharedGeneration[] | undefined {
   if (plan.main.length === 0) {
@@ -486,8 +484,7 @@ function allocateGenerations(plan: IPlan): ISharedGeneration[] | undefined {
 }
 
 /**
- * A function that writes chunks of generations of triples in shared memory in a worker, one at a time,
- * which is started once the first is written.
+ * Write chunks of generations of triples in shared memory in a worker, one at a time.
  */
 function chunkWriter(workers: Worker[]): (task: ISharedChunkTask) => Promise<void> {
   let worker: Worker | undefined;
