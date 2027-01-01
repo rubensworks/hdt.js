@@ -9,7 +9,7 @@ import { buildSharedHdt } from '../write/buildSharedHdt';
 import { catHdt } from '../write/catHdt';
 import type { IStoredChunk } from '../write/ChunkStorage';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { defaultMemoryBudget, mergeChunks, serializeHdtStrings } from '../write/serializeHdt';
+import { defaultMemoryBudget, idMapBytes, mergeChunks, serializeHdtStrings } from '../write/serializeHdt';
 import { SharedTermTable } from '../write/SharedTermTable';
 import type { ILastBlock } from '../write/SharedTriples';
 import { SharedTriples } from '../write/SharedTriples';
@@ -279,7 +279,9 @@ export async function* serializeInputs(
       return;
     }
     const share = memoryBudget / (plan.workers + 1);
-    const parts = await writeParts(plan, directory, share, inputOptions);
+    // Parts are written at the same time, so their merges share the memory for arrays of ids
+    const idMapShare = idMapBytes(memoryBudget) / (plan.workers + 1);
+    const parts = await writeParts(plan, directory, share, idMapShare, inputOptions);
     yield* mergeParts(parts, directory, memoryBudget, options);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -386,6 +388,7 @@ async function writeParts(
   plan: IPlan,
   directory: string,
   memoryBudget: number,
+  maxIdMapBytes: number,
   inputOptions: IInputOptions,
 ): Promise<string[]> {
   const workers: Worker[] = [];
@@ -397,12 +400,13 @@ async function writeParts(
       output,
       directory,
       memoryBudget,
+      maxIdMapBytes,
       inputOptions: { command: inputOptions.command, format: inputOptions.format, baseIri: inputOptions.baseIri },
     }, plan.pieces, workers).then(written => written ? output : undefined));
   }
   const output = join(directory, 'part-main.hdt');
-  tasks.push(writePart(output, directory, memoryBudget, abortable(readInputStrings(plan.main, inputOptions), aborted))
-    .then(() => output));
+  const triples = abortable(readInputStrings(plan.main, inputOptions), aborted);
+  tasks.push(writePart(output, directory, memoryBudget, maxIdMapBytes, triples).then(() => output));
   try {
     const parts = await Promise.all(tasks);
     return parts.filter(part => part !== undefined);
@@ -673,7 +677,12 @@ async function* mergeParts(
     for (const part of parts) {
       documents.push(await HdtDocument.fromFile(part, documentOptions));
     }
-    yield* catHdt(documents, { storage, baseIri: header.baseIri, issued: header.issued });
+    yield* catHdt(documents, {
+      storage,
+      maxIdMapBytes: idMapBytes(memoryBudget),
+      baseIri: header.baseIri,
+      issued: header.issued,
+    });
   } finally {
     for (const document of documents) {
       await document.close();

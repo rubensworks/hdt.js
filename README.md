@@ -374,6 +374,9 @@ Terms and triples are collected in memory up to a `memoryBudget` in bytes,
 which defaults to half of the maximum size of the JavaScript heap.
 Beyond it, the collected triples are written to a chunk, and all chunks are merged at the end,
 `mergeFactor` (default 20) at a time.
+Merges map the ids of chunks with arrays up to `maxIdMapBytes`, beyond which the maps are compact, which takes
+several times less memory but is slower. It defaults to half of the memory budget, or of the memory of the system
+if that is more.
 
 ### Merging HDT files
 
@@ -700,8 +703,9 @@ Other browsers can be tested once they are installed, such as via
 
 CI tracks performance and bundle sizes, which are stored per branch on the `gh-pages` branch,
 with alerts on regressions, and compared with their base commit in a comment on pull requests.
-`node perf/scale.js measure` times writing, merging, indexing, opening, searching, scanning, matching bindings, counting,
-and updating a generated dataset of a million triples, and `hdt-js create` from its N-Triples, after `yarn run build`.
+`node perf/scale.js measure` times writing, merging (also with compact maps of ids), indexing, opening, searching,
+scanning, matching bindings, counting, and updating a generated dataset of a million triples,
+and `hdt-js create` from its N-Triples, after `yarn run build`.
 It runs `hdt-js create` with the default number of threads and with one, and also measures its peak memory.
 It also reads the dataset over simulated HTTP, and counts the requests and bytes, which do not vary between runs,
 so that pull requests show any change in them.

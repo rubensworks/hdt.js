@@ -4,14 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type * as RDF from '@rdfjs/types';
+import { totalMemory } from '../../lib/dataset/files';
 import { HdtDocument } from '../../lib/HdtDocument';
 import type { QuadSource } from '../../lib/write/buildHdt';
+import type { ICatHdtOptions } from '../../lib/write/catHdt';
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile, heapSizeLimit } from '../../lib/write/ChunkStorageFile';
-import { defaultMemoryBudget, serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
+import { defaultMemoryBudget, idMapBytes, serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
 import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
 import { readAsset, tripleStrings } from '../util';
+
+const catHdtModule = require('../../lib/write/catHdt');
 
 const issued = new Date('2026-01-01T00:00:00Z');
 
@@ -43,6 +47,20 @@ describe('serializeHdt with a memory budget', () => {
   ])('writes the same file via chunks in %s merged by %d', async(storage, mergeFactor) => {
     const chunkStorage = storage === 'memory' ? new ChunkStorageMemory() : undefined;
     await expect(write(quads, { memoryBudget: 30_000, mergeFactor, chunkStorage })).resolves.toEqual(expected);
+  });
+
+  it('merges chunks with compact maps of ids beyond half of the memory, or of the memory budget if more', async() => {
+    const cat = jest.spyOn(catHdtModule, 'catHdt');
+    await expect(write(quads, { memoryBudget: 30_000, mergeFactor: 4 })).resolves.toEqual(expected);
+    const budgets = cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes);
+    expect(budgets.length).toBeGreaterThan(1);
+    expect(new Set(budgets)).toEqual(new Set([ totalMemory() / 2 ]));
+    cat.mockClear();
+    await expect(write(quads, { memoryBudget: 30_000, mergeFactor: 4, maxIdMapBytes: 0 })).resolves.toEqual(expected);
+    expect(new Set(cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes)))
+      .toEqual(new Set([ 0 ]));
+    cat.mockRestore();
+    expect(idMapBytes(4 * totalMemory())).toBe(2 * totalMemory());
   });
 
   it('writes the same file for each kind of quad source', async() => {

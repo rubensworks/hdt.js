@@ -1,3 +1,4 @@
+import { totalMemory } from '../dataset/files';
 import { TermConverter } from '../dictionary/TermConverter';
 import type { HdtDocument } from '../HdtDocument';
 import type { QuadSource } from './buildHdt';
@@ -28,6 +29,11 @@ export interface ISerializeHdtOptions extends IHdtHeaderOptions {
    * The storage of chunks. Defaults to temporary files in Node.js, and to memory otherwise.
    */
   chunkStorage?: IChunkStorage;
+  /**
+   * The bytes that arrays that map ids may take when merging chunks, beyond which the maps are compact.
+   * Defaults to half of the memory budget, or to half of the memory of the system if that is more.
+   */
+  maxIdMapBytes?: number;
 }
 
 /**
@@ -142,6 +148,15 @@ export function defaultMemoryBudget(): number {
 }
 
 /**
+ * The bytes that arrays that map ids may take when merging, beyond which the maps are compact: half of the memory
+ * budget, since the documents and the merged result take memory too, or half of the memory of the system if that is
+ * more, since the maps are not on the JavaScript heap, of which the budget is half by default.
+ */
+export function idMapBytes(memoryBudget: number): number {
+  return Math.max(memoryBudget, totalMemory?.() ?? 0) / 2;
+}
+
+/**
  * Merge stored chunks, of which the number is reduced by merging groups of chunks into new chunks,
  * until they can all be merged at once into the result.
  * Chunks are removed once merged.
@@ -153,6 +168,7 @@ export async function* mergeChunks(
   options: ISerializeHdtOptions,
 ): AsyncGenerator<Uint8Array> {
   const factor = Math.max(2, options.mergeFactor ?? 20);
+  const maxIdMapBytes = options.maxIdMapBytes ?? idMapBytes(budget);
   // Chunks are read once from start to end, so they need few pages in memory
   const documentOptions = {
     index: <const> false,
@@ -176,7 +192,7 @@ export async function* mergeChunks(
       const group = level.slice(i, i + factor);
       if (group.length > 1) {
         const documents = await open(group);
-        const merged = await storage.store(catHdt(documents, { storage }));
+        const merged = await storage.store(catHdt(documents, { storage, maxIdMapBytes }));
         await release(group, documents);
         chunks.push(merged);
       }
@@ -185,7 +201,7 @@ export async function* mergeChunks(
   const group = [ ...chunks ];
   const documents = await open(group);
   try {
-    yield* catHdt(documents, { ...options, storage });
+    yield* catHdt(documents, { ...options, storage, maxIdMapBytes });
   } finally {
     await release(group, documents);
   }

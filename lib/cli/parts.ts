@@ -44,6 +44,10 @@ export interface IPartTask {
   directory: string;
   memoryBudget: number;
   /**
+   * The bytes that arrays that map ids may take when merging the chunks of the file.
+   */
+  maxIdMapBytes: number;
+  /**
    * The options of reading whole inputs, without standard input, which is read by the main thread.
    */
   inputOptions: Omit<IInputOptions, 'stdin'>;
@@ -66,11 +70,12 @@ export async function writePart(
   output: string,
   directory: string,
   memoryBudget: number,
+  maxIdMapBytes: number,
   triples: AsyncIterable<string[]>,
 ): Promise<void> {
   const chunkStorage = new ChunkStorageFile(directory);
   try {
-    await writeFile(output, serializeHdtStrings(triples, { memoryBudget, chunkStorage }));
+    await writeFile(output, serializeHdtStrings(triples, { memoryBudget, maxIdMapBytes, chunkStorage }));
   } finally {
     await chunkStorage.close();
   }
@@ -88,7 +93,13 @@ export async function writePieces(task: IPartTask, next: () => Promise<IPiece | 
   if (!first) {
     return false;
   }
-  await writePart(task.output, task.directory, task.memoryBudget, pieceTriples(task.inputOptions, first, next));
+  await writePart(
+    task.output,
+    task.directory,
+    task.memoryBudget,
+    task.maxIdMapBytes,
+    pieceTriples(task.inputOptions, first, next),
+  );
   return true;
 }
 

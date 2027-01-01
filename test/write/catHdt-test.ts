@@ -6,7 +6,16 @@ import { HdtDocument } from '../../lib/HdtDocument';
 import { PageCache } from '../../lib/io/PageCache';
 import { Bitmap } from '../../lib/structure/Bitmap';
 import { LogArray } from '../../lib/structure/LogArray';
-import { BitmapWriter, catHdt, createIdMap, findTripleOf, LogArrayWriter, TriplesOutput } from '../../lib/write/catHdt';
+import {
+  BitmapWriter,
+  catHdt,
+  CompactIdMap,
+  createIdMap,
+  findTripleOf,
+  LogArrayWriter,
+  mergeDictionaries,
+  TriplesOutput,
+} from '../../lib/write/catHdt';
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
@@ -29,22 +38,28 @@ async function quadsOf(name: string): Promise<RDF.Quad[]> {
   return (await HdtDocument.fromBuffer(readAsset(`${name}.hdt`))).match().toArray();
 }
 
+/**
+ * Ways to split quads into parts, of which merging the documents must give the same result as writing all quads.
+ */
+function splitsOf(quads: RDF.Quad[]): RDF.Quad[][][] {
+  return [
+    [ quads ],
+    [ quads.slice(0, quads.length / 2), quads.slice(quads.length / 2) ],
+    // Interleaved, so that subjects and objects are spread over parts
+    [ 0, 1, 2 ].map(part => quads.filter((quad, i) => i % 3 === part)),
+    // Overlapping, so that triples must be deduplicated
+    [ quads.slice(0, (quads.length * 2) / 3), quads.slice(quads.length / 3) ],
+    // With empty parts
+    [[], quads, []],
+  ];
+}
+
 describe('catHdt', () => {
   it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('merges parts of %s like writing them at once', async(name) => {
     const quads = await quadsOf(name);
     const expected = await collect(serializeHdt(quads, { issued }));
-    const splits: RDF.Quad[][][] = [
-      [ quads ],
-      [ quads.slice(0, quads.length / 2), quads.slice(quads.length / 2) ],
-      // Interleaved, so that subjects and objects are spread over parts
-      [ 0, 1, 2 ].map(part => quads.filter((quad, i) => i % 3 === part)),
-      // Overlapping, so that triples must be deduplicated
-      [ quads.slice(0, (quads.length * 2) / 3), quads.slice(quads.length / 3) ],
-      // With empty parts
-      [[], quads, []],
-    ];
     const storages: (IChunkStorage | undefined)[] = [ undefined, new ChunkStorageMemory(), new ChunkStorageFile() ];
-    for (const parts of splits) {
+    for (const parts of splitsOf(quads)) {
       const documents = await Promise.all(parts.map(async part =>
         HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
       for (const storage of storages) {
@@ -53,6 +68,16 @@ describe('catHdt', () => {
     }
     for (const storage of storages) {
       await storage?.close();
+    }
+  });
+
+  it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('merges parts of %s with compact maps of ids', async(name) => {
+    const quads = await quadsOf(name);
+    const expected = await collect(serializeHdt(quads, { issued }));
+    for (const parts of splitsOf(quads)) {
+      const documents = await Promise.all(parts.map(async part =>
+        HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
+      await expect(collect(catHdt(documents, { issued, maxIdMapBytes: 0 }))).resolves.toEqual(expected);
     }
   });
 
@@ -113,8 +138,10 @@ describe('catHdt', () => {
       const expected = await collect(serializeHdt(quads, { issued }));
       const documents = await Promise.all(parts.map(async part =>
         HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
-      await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted })))
-        .resolves.toEqual(expected);
+      for (const maxIdMapBytes of [ undefined, 0 ]) {
+        await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted, maxIdMapBytes })))
+          .resolves.toEqual(expected);
+      }
     }
 
     it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('edits parts of %s like writing the result', async(name) => {
@@ -201,6 +228,8 @@ describe('catHdt', () => {
       stream.push(null);
       await expect(collect(catHdt(documents, { issued, delete: stream, insert: inserted })))
         .resolves.toEqual(expected);
+      await expect(collect(catHdt(documents, { issued, delete: deleted, insert: inserted, maxIdMapBytes: 0 })))
+        .resolves.toEqual(expected);
     });
 
     it('edits files of hdt-cpp', async() => {
@@ -251,6 +280,45 @@ describe('findTripleOf', () => {
     ], { issued })));
     const positions = await Promise.all(Array.from({ length: 5 }, (value, i) => findTripleOf(source, i, target)));
     expect(positions.filter(position => position >= 0)).toHaveLength(1);
+  });
+});
+
+describe('mergeDictionaries', () => {
+  it('maps ids compactly if arrays would take more than the given bytes', async() => {
+    const quads = await quadsOf('synthetic');
+    const documents = await Promise.all([ quads.slice(0, 100), quads.slice(100) ].map(async part =>
+      HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
+    const ids = documents.reduce((sum, { dictionary }) =>
+      sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings + 3, 0);
+    const arrays = await mergeDictionaries(documents, [ undefined, undefined ], undefined, ids * 4);
+    const compact = await mergeDictionaries(documents, [ undefined, undefined ], undefined, (ids * 4) - 1);
+    expect([ ...arrays.shared, ...arrays.subjects, ...arrays.objects ].every(map => map instanceof Int32Array))
+      .toBe(true);
+    expect([ ...compact.shared, ...compact.subjects, ...compact.objects ].every(map => map instanceof CompactIdMap))
+      .toBe(true);
+    expect(compact.predicates).toEqual(arrays.predicates);
+    for (const kind of <const> [ 'shared', 'subjects', 'objects' ]) {
+      for (const [ input, map ] of (<Int32Array[]> arrays[kind]).entries()) {
+        const mapped = <CompactIdMap> compact[kind][input];
+        expect(Array.from({ length: map.length - 1 }, (_, i) => mapped.get(i + 1))).toEqual([ ...map.subarray(1) ]);
+      }
+    }
+  });
+  it('sizes the bitmaps of compact maps by the merged terms, not by the terms of all documents', async() => {
+    const document = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    const { shared, subjects, objects } = document.dictionary;
+    const terms = shared.numStrings + subjects.numStrings + objects.numStrings;
+    const arrays = await mergeDictionaries([ document, document ], [ undefined, undefined ]);
+    const compact = await mergeDictionaries([ document, document ], [ undefined, undefined ], undefined, 0);
+    const words = (<{ merged: { sharedWords: Uint32Array }}> <unknown> compact.shared[0]).merged.sharedWords;
+    expect(words.length).toBeLessThan(Math.ceil(((2 * terms) + 1) / 32) + 2);
+    expect(words.length).toBeGreaterThanOrEqual(Math.ceil((terms + 1) / 32) + 2);
+    for (const kind of <const> [ 'shared', 'subjects', 'objects' ]) {
+      for (const [ input, map ] of (<Int32Array[]> arrays[kind]).entries()) {
+        const mapped = <CompactIdMap> compact[kind][input];
+        expect(Array.from({ length: map.length - 1 }, (_, i) => mapped.get(i + 1))).toEqual([ ...map.subarray(1) ]);
+      }
+    }
   });
 });
 
