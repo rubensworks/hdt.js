@@ -1,5 +1,15 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
@@ -367,10 +377,12 @@ describe('HdtDataset', () => {
     isolation: string,
     mode: string,
     compaction = 'inline',
+    preload: string[] = [],
   ): Promise<void> {
     const script = join(__dirname, 'concurrent-writer.cjs');
+    const args = [ ...preload.flatMap(file => [ '-r', join(__dirname, file) ]), script ];
     await Promise.all(Array.from({ length: writers }, (value, id) => new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, [ script, dir, String(id), String(count), isolation, mode, compaction ], {
+      const child = spawn(process.execPath, [ ...args, dir, String(id), String(count), isolation, mode, compaction ], {
         stdio: [ 'ignore', 'ignore', 'inherit' ],
       });
       child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Writer ${id} exited with ${code}`)));
@@ -400,10 +412,17 @@ describe('HdtDataset', () => {
       .toBe((await dataset.source.match().toArray()).length);
   }, 120_000);
 
-  it('runs serializable updates that read the dataset in multiple processes one after another', async() => {
+  it.each([
+    [ '', []],
+    // Writers then find locks of writers that exited abandoned, while other writers acquired them since
+    [ ' while their locks are read slowly', [ 'slow-locks.cjs' ]],
+  ])('runs serializable updates that read the dataset in multiple processes one after another%s', async(
+    _name,
+    preload,
+  ) => {
     const dir = directory();
     await HdtDataset.create(dir, [ DF.quad(DF.namedNode(`${EX}counter`), DF.namedNode(`${EX}value`), DF.literal('0')) ]);
-    await runWriters(dir, 4, 5, 'serializable', 'counter');
+    await runWriters(dir, 4, 5, 'serializable', 'counter', 'inline', preload);
     const dataset = await HdtDataset.open(dir);
     // No increment is lost
     await expect(dataset.source.match(DF.namedNode(`${EX}counter`)).toArray()).resolves
@@ -544,7 +563,8 @@ describe('HdtDataset files and instances', () => {
     const dir = directory();
     const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
     // A held lock only blocks serializable updates
-    writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
+    mkdirSync(join(dir, 'LOCK'));
+    writeFileSync(join(dir, 'LOCK', '0a1b2c3d'), JSON.stringify({ pid: process.pid, host: hostname() }));
     await expect(dataset.update({ insert: [ quad(2, 2) ]}, { isolation: 'snapshot' })).resolves.toBe(true);
     await expect(dataset.update({ insert: [ quad(3, 3) ]})).rejects.toThrow('Timed out');
   });
@@ -660,72 +680,171 @@ describe('HdtDataset files and instances', () => {
   });
 
   describe('locks', () => {
-    it('takes over locks of processes that no longer exist', async() => {
+    const alive = { pid: process.pid, host: hostname() };
+
+    // Locks are directories with a file of their holder
+    function lockDirectory(dir: string, holder: object | string, name = '0a1b2c3d'): void {
+      mkdirSync(join(dir, 'LOCK'));
+      writeFileSync(join(dir, 'LOCK', name), typeof holder === 'string' ? holder : JSON.stringify(holder));
+    }
+
+    // Locks of earlier versions are files with their holder
+    function lockFile(dir: string, holder: object | string): void {
+      writeFileSync(join(dir, 'LOCK'), typeof holder === 'string' ? holder : JSON.stringify(holder));
+    }
+
+    async function exited(): Promise<{ pid: number; host: string }> {
+      const child = spawn(process.execPath, [ '-e', '0' ]);
+      await new Promise(resolve => child.on('exit', resolve));
+      return { pid: child.pid!, host: hostname() };
+    }
+
+    function mock(name: string, implementation: (original: any, path: any, ...args: any[]) => any): jest.SpyInstance {
+      const fs = require('node:fs/promises');
+      const original = fs[name];
+      return jest.spyOn(fs, name).mockImplementation((path: any, ...args: any[]) =>
+        implementation(original, path, ...args));
+    }
+
+    it.each([
+      [ 'directories', lockDirectory ],
+      [ 'files of earlier versions', lockFile ],
+    ])('takes over lock %s of processes that no longer exist', async(_name, lock) => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ]);
-      const exited = spawn(process.execPath, [ '-e', '0' ]);
-      await new Promise(resolve => exited.on('exit', resolve));
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: exited.pid, host: hostname() }));
+      lock(dir, await exited());
       await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
-      expect(readdirSync(dir)).not.toContain('LOCK');
+      expect(readdirSync(dir).filter(name => name.startsWith('LOCK'))).toEqual([]);
     });
 
     it.each([
-      [ 'a process that exists', () => ({ pid: process.pid, host: hostname() }) ],
-      [ 'another host', () => ({ pid: 1, host: `${hostname()}-other` }) ],
-    ])('waits for locks of %s', async(_name, holder) => {
+      [ 'a process that exists', lockDirectory, alive ],
+      [ 'another host', lockDirectory, { pid: 1, host: `${hostname()}-other` }],
+      [ 'a process that exists, of earlier versions', lockFile, alive ],
+    ])('waits for locks of %s', async(_name, lock, holder) => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify(holder()));
+      lock(dir, holder);
       await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('Timed out waiting for the lock');
     });
 
     it('waits for locks until they are released', async() => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
-      setTimeout(() => rmSync(join(dir, 'LOCK')), 300);
+      lockDirectory(dir, alive);
+      setTimeout(() => rmSync(join(dir, 'LOCK'), { recursive: true }), 300);
       await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
     });
 
-    it('takes over corrupt locks, which writers that stopped while creating them do not leave', async() => {
+    it('keeps locks that are acquired after their previous holder was read', async() => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
-      writeFileSync(join(dir, 'LOCK'), '');
-      await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
-      expect(readdirSync(dir)).not.toContain('LOCK');
-      // A writer that stops while creating a lock leaves a temporary file, which is garbage
-      writeFileSync(join(dir, 'LOCK.tmp-00aa11bb'), '{');
-      const past = new Date(Date.now() - 120_000);
-      utimesSync(join(dir, 'LOCK.tmp-00aa11bb'), past, past);
-      (<any> dataset).lastGarbageCollection = Number.NEGATIVE_INFINITY;
-      await (<any> dataset).collectGarbage();
-      expect(readdirSync(dir)).not.toContain('LOCK.tmp-00aa11bb');
+      lockDirectory(dir, await exited(), 'aaaaaaaa');
+      // The holder releases the lock and exits, and another writer acquires the lock, after the holder was read
+      const read = mock('readFile', async(original, path, ...args) => {
+        const contents = await original(path, ...args);
+        if (String(path).endsWith('aaaaaaaa')) {
+          rmSync(join(dir, 'LOCK'), { recursive: true });
+          lockDirectory(dir, alive, 'cccccccc');
+        }
+        return contents;
+      });
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('Timed out');
+      } finally {
+        read.mockRestore();
+      }
+      expect(readdirSync(join(dir, 'LOCK'))).toEqual([ 'cccccccc' ]);
     });
 
-    it('retries locks that are released while they are read', async() => {
+    it.each([
+      [ 'corrupt locks, which only crashes of the machine leave', (dir: string) => lockDirectory(dir, '') ],
+      [ 'locks without holder, which writers that stop while releasing them leave', (dir: string) =>
+        mkdirSync(join(dir, 'LOCK')) ],
+      [ 'corrupt lock files of earlier versions', (dir: string) => lockFile(dir, '') ],
+    ])('takes over %s', async(_name, lock) => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
+      lock(dir);
+      await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      expect(readdirSync(dir)).not.toContain('LOCK');
+    });
+
+    it('removes temporary files of writers that stopped while creating a lock', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ]);
+      mkdirSync(join(dir, 'LOCK.tmp-00aa11bb'));
+      writeFileSync(join(dir, 'LOCK.tmp-00aa11bb', '00aa11bb'), '{');
+      // Of earlier versions
+      writeFileSync(join(dir, 'LOCK.tmp-22cc33dd'), '{');
+      const past = new Date(Date.now() - 120_000);
+      utimesSync(join(dir, 'LOCK.tmp-00aa11bb'), past, past);
+      utimesSync(join(dir, 'LOCK.tmp-22cc33dd'), past, past);
+      (<any> dataset).lastGarbageCollection = Number.NEGATIVE_INFINITY;
+      await (<any> dataset).collectGarbage();
+      expect(readdirSync(dir).filter(name => name.startsWith('LOCK'))).toEqual([]);
+    });
+
+    it.each([
+      [ 'directories, while their holder is listed', lockDirectory, 'readdir' ],
+      [ 'directories, while their holder is read', lockDirectory, 'readFile' ],
+      [ 'files of earlier versions', lockFile, 'readFile' ],
+    ])('retries lock %s that are released while they are read', async(_name, lock, name) => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
-      const fs = require('node:fs/promises');
-      const { open } = fs;
-      const spy = jest.spyOn(fs, 'open').mockImplementation(async(path: any, ...args: any[]) => {
-        if (String(path).endsWith('LOCK')) {
-          rmSync(path, { force: true });
+      lock(dir, alive);
+      const read = mock(name, (original, path, ...args) => {
+        if (String(path).startsWith(join(dir, 'LOCK'))) {
+          rmSync(join(dir, 'LOCK'), { recursive: true, force: true });
         }
-        return open(path, ...args);
+        return original(path, ...args);
       });
       try {
         await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
       } finally {
-        spy.mockRestore();
+        read.mockRestore();
       }
+    });
+
+    it('retries lock files of earlier versions that are replaced by lock directories while they are read', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
+      lockFile(dir, alive);
+      const holder = await exited();
+      const read = mock('readFile', (original, path, ...args) => {
+        if (String(path) === join(dir, 'LOCK')) {
+          rmSync(join(dir, 'LOCK'));
+          lockDirectory(dir, holder);
+        }
+        return original(path, ...args);
+      });
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      } finally {
+        read.mockRestore();
+      }
+    });
+
+    it('releases locks that are removed while they are held', async() => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ]);
+      const { applyUpdate } = <any> dataset;
+      const applied = jest.spyOn(<any> dataset, 'applyUpdate').mockImplementation(function(this: any, ...args: any[]) {
+        rmSync(join(dir, 'LOCK'), { recursive: true });
+        return applyUpdate.apply(this, args);
+      });
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      } finally {
+        applied.mockRestore();
+      }
+      expect(readdirSync(dir)).not.toContain('LOCK');
     });
 
     it('waits for locks of processes that can not be signaled', async() => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 50 });
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: 123_456_789, host: hostname() }));
+      lockDirectory(dir, { pid: 123_456_789, host: hostname() });
       const kill = jest.spyOn(process, 'kill').mockImplementation(() => {
         throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
       });
@@ -733,31 +852,50 @@ describe('HdtDataset files and instances', () => {
       kill.mockRestore();
     });
 
-    it('rejects locks that can not be created or read', async() => {
+    it.each([
+      [ 'of processes that no longer exist', async(dir: string) => lockDirectory(dir, await exited()) ],
+      [ 'without holder', async(dir: string) => mkdirSync(join(dir, 'LOCK')) ],
+    ])('takes over locks %s on Windows, which does not replace directories', async(_name, lock) => {
+      const dir = directory();
+      const dataset = await HdtDataset.create(dir, [ quad(1, 1) ], { lockTimeout: 1_000 });
+      await lock(dir);
+      const renamed = mock('rename', (original, from, to) => to === join(dir, 'LOCK') && existsSync(to) ?
+        Promise.reject(Object.assign(new Error('not permitted'), { code: 'EPERM' })) :
+        original(from, to));
+      try {
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).resolves.toBe(true);
+      } finally {
+        renamed.mockRestore();
+      }
+    });
+
+    it.each([
+      [ 'created', 'mkdir', undefined ],
+      [ 'renamed', 'rename', undefined ],
+      [ 'renamed, without permission', 'rename', undefined, 'EPERM' ],
+      [ 'listed', 'readdir', lockDirectory ],
+      [ 'read', 'readFile', lockDirectory ],
+      [ 'released', 'unlink', undefined ],
+      [ 'removed', 'rmdir', undefined ],
+      [ 'removed, as files of earlier versions', 'unlink', lockFile ],
+    ])('rejects locks that can not be %s', async(
+      _name,
+      name,
+      lock?: (dir: string, holder: object) => void,
+      code = 'EACCES',
+    ) => {
       const dir = directory();
       const dataset = await HdtDataset.create(dir, [ quad(1, 1) ]);
-      const fs = require('node:fs/promises');
-      const { link, open } = fs;
-      const linked = jest.spyOn(fs, 'link').mockImplementation((from: any, to: any) =>
-        String(to).endsWith('LOCK') ?
-          Promise.reject(Object.assign(new Error('read-only'), { code: 'EROFS' })) :
-          link(from, to));
+      lock?.(dir, await exited());
+      const failed = mock(name, (original, path, ...args) => String(path).startsWith(join(dir, 'LOCK')) ?
+        Promise.reject(Object.assign(new Error('not accessible'), { code })) :
+        original(path, ...args));
       try {
-        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('read-only');
+        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('not accessible');
       } finally {
-        linked.mockRestore();
+        failed.mockRestore();
       }
-      writeFileSync(join(dir, 'LOCK'), JSON.stringify({ pid: process.pid, host: hostname() }));
-      const opened = jest.spyOn(fs, 'open').mockImplementation((path: any, ...args: any[]) =>
-        String(path).endsWith('LOCK') ?
-          Promise.reject(Object.assign(new Error('not readable'), { code: 'EACCES' })) :
-          open(path, ...args));
-      try {
-        await expect(dataset.update({ insert: [ quad(2, 2) ]})).rejects.toThrow('not readable');
-      } finally {
-        opened.mockRestore();
-      }
-      expect(readdirSync(dir).filter(name => name.startsWith('LOCK.tmp-'))).toEqual([]);
+      expect(readdirSync(dir).filter(file => file.startsWith('LOCK.tmp-'))).toEqual([]);
     });
   });
 });

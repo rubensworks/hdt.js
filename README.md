@@ -542,7 +542,8 @@ A merge that is interrupted, for example because the process stops, is lost, and
 
 An update is durable once its promise resolves, even if the process or machine crashes afterwards.
 Multiple processes, such as the workers of a SPARQL endpoint, can safely query and update the same dataset.
-With the default `serializable` isolation, updates run one after another, by holding a lock file.
+With the default `serializable` isolation, updates run one after another, by holding a lock, the directory `LOCK` of the dataset.
+The lock of a process that stopped on the same machine is taken over.
 With `snapshot` isolation, updates run in parallel, and retry if another process committed first.
 Locks are only reliable on local file systems.
 
