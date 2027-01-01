@@ -28,12 +28,11 @@ export function ensure(shared: SharedArrayBuffer, bytes: number, message: string
     throw new Error(message);
   }
   while (buffer.byteLength < bytes) {
-    const before = buffer.byteLength;
     try {
       buffer.grow(bytes);
     } catch (error: unknown) {
-      // Unless another thread grew it meanwhile
-      if (buffer.byteLength === before) {
+      // Growing to less than another thread grew it to meanwhile throws
+      if (buffer.byteLength < bytes) {
         throw error;
       }
     }
