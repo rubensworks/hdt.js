@@ -90,6 +90,16 @@ describe('Bitmap', () => {
     expect(bitmap.rank1(bits)).toBe(ones.length);
     expect(bitmap.select1(ones.length + 1)).toBe(bits);
     expect(bitmap.nextOne(bits)).toBe(bits);
+    for (let position = 0; position < bits; position += 7) {
+      const before = expectedRank[position] - (expectedAccess[position] ? 1 : 0);
+      for (const k of [ 1, 2, 5 ]) {
+        for (const maxWords of [ 1, 3 ]) {
+          const one = ones[before + k - 1];
+          const near = one !== undefined && Math.floor(one / 32) < Math.floor(position / 32) + maxWords;
+          expect(bitmap.nextOnes(position, k, maxWords)).toBe(near ? one : -1);
+        }
+      }
+    }
   });
 
   it('counts superblocks without WebAssembly', () => {

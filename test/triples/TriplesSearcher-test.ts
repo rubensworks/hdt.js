@@ -70,6 +70,33 @@ describe('TriplesSearcher', () => {
     }
   });
 
+  it('decodes the triples of subjects and of subjects and predicates at once if they fit one batch', async() => {
+    const all = await collect(document.searcher, 0, 0, 0);
+    const patterns = new Map<string, number[]>();
+    for (let i = 0; i < all.length; i += 3) {
+      for (const key of [ `${all[i]} 0`, `${all[i]} ${all[i + 1]}` ]) {
+        patterns.set(key, [ ...patterns.get(key) ?? [], all[i], all[i + 1], all[i + 2] ]);
+      }
+    }
+    const batchSize = all.length;
+    for (const [ key, expected ] of patterns) {
+      const [ s, p ] = key.split(' ').map(Number);
+      const sizer = { size: batchSize };
+      const lengths: number[] = [];
+      const found: number[] = [];
+      for await (const batch of document.searcher.search(s, p, 0, { offset: 0, limit: batchSize, batchSize, sizer })) {
+        lengths.push(batch.length);
+        for (let i = 0; i < batch.length; i++) {
+          found.push(batch.subjects[i], batch.predicates[i], batch.objects[i]);
+        }
+      }
+      expect(found).toEqual(expected);
+      expect(lengths).toEqual([ expected.length / 3 ]);
+      // Like a scan of one chunk
+      expect(sizer.size).toBe(Math.min((expected.length / 3) * 4, batchSize));
+    }
+  });
+
   it('produces nothing for offsets beyond the results', async() => {
     await expect(collect(document.searcher, 0, 0, 1, { offset: 1_000_000 })).resolves.toEqual([]);
     await expect(collect(document.searcher, 0, 1, 0, { offset: 1_000_000 })).resolves.toEqual([]);
