@@ -29,6 +29,11 @@ export interface ISerializeHdtOptions extends IHdtHeaderOptions {
    * The storage of chunks. Defaults to temporary files in Node.js, and to memory otherwise.
    */
   chunkStorage?: IChunkStorage;
+  /**
+   * The bytes that arrays that map ids may take when merging chunks, beyond which the maps are compact.
+   * Defaults to half of the memory budget, or to half of the memory of the system if that is more.
+   */
+  maxIdMapBytes?: number;
 }
 
 /**
@@ -163,7 +168,7 @@ export async function* mergeChunks(
   options: ISerializeHdtOptions,
 ): AsyncGenerator<Uint8Array> {
   const factor = Math.max(2, options.mergeFactor ?? 20);
-  const maxIdMapBytes = idMapBytes(budget);
+  const maxIdMapBytes = options.maxIdMapBytes ?? idMapBytes(budget);
   // Chunks are read once from start to end, so they need few pages in memory
   const documentOptions = {
     index: <const> false,

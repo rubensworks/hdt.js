@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const fsPromises = require('node:fs/promises');
 const os = require('node:os');
 const threads = require('node:worker_threads');
+const partsModule = require('../../lib/cli/parts');
 const catHdtModule = require('../../lib/write/catHdt');
 
 const { Worker } = threads;
@@ -323,8 +324,13 @@ describe('serializeInputs', () => {
     expect(allocate).toHaveBeenCalledTimes(1);
     // Maps of ids of the files of threads are compact beyond half of the memory, or of the memory budget if more
     const cat = jest.spyOn(catHdtModule, 'catHdt');
+    // Files of threads are written at the same time, so they share that memory
+    const writePart = jest.spyOn(partsModule, 'writePart');
     await expect(serialize([ data ], { threads: 2, memoryBudget: 100_000 })).resolves.toEqual(expected);
     expect(cat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maxIdMapBytes: totalMemory() / 2 }));
+    const [[ , , share, maxIdMapBytes ]] = <[string, string, number, number][]> writePart.mock.calls;
+    expect(share).toBeLessThan(100_000);
+    expect(maxIdMapBytes).toBeCloseTo(totalMemory() / 2 * share / 100_000);
   });
 
   it('reports errors of writing chunks of workers that exceed their memory budget', async() => {
@@ -486,9 +492,13 @@ describe('parts', () => {
     const data = join(directory, 'data.nt');
     const text = ntriples(30);
     await writeFile(data, text);
-    const task = { output: join(directory, 'part.hdt'), directory, memoryBudget: 1_000_000, inputOptions: {
-      command: 'create',
-    }};
+    const task = {
+      output: join(directory, 'part.hdt'),
+      directory,
+      memoryBudget: 1_000_000,
+      maxIdMapBytes: 1_000_000,
+      inputOptions: { command: 'create' },
+    };
     await expect(writePieces(task, async() => undefined)).resolves.toBe(false);
     await expect(readdir(directory)).resolves.toEqual([ 'data.nt' ]);
     const middle = text.indexOf('\n', 100) + 1;
@@ -520,9 +530,13 @@ describe('parts', () => {
 
   it('write HDT files of the bytes of pieces of streams', async() => {
     const text = ntriples(30);
-    const task = { output: join(directory, 'part.hdt'), directory, memoryBudget: 1_000_000, inputOptions: {
-      command: 'create',
-    }};
+    const task = {
+      output: join(directory, 'part.hdt'),
+      directory,
+      memoryBudget: 1_000_000,
+      maxIdMapBytes: 1_000_000,
+      inputOptions: { command: 'create' },
+    };
     const middle = text.indexOf('\n', 100) + 1;
     const pieces: IPiece[] = [
       { input: '-', bytes: Buffer.from(text.slice(0, middle)), line: 0 },

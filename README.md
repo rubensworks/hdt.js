@@ -374,6 +374,9 @@ Terms and triples are collected in memory up to a `memoryBudget` in bytes,
 which defaults to half of the maximum size of the JavaScript heap.
 Beyond it, the collected triples are written to a chunk, and all chunks are merged at the end,
 `mergeFactor` (default 20) at a time.
+Merges map the ids of chunks with arrays up to `maxIdMapBytes`, beyond which the maps are compact, which takes
+several times less memory but is slower. It defaults to half of the memory budget, or of the memory of the system
+if that is more.
 
 ### Merging HDT files
 

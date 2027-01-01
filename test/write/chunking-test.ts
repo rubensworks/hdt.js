@@ -55,6 +55,10 @@ describe('serializeHdt with a memory budget', () => {
     const budgets = cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes);
     expect(budgets.length).toBeGreaterThan(1);
     expect(new Set(budgets)).toEqual(new Set([ totalMemory() / 2 ]));
+    cat.mockClear();
+    await expect(write(quads, { memoryBudget: 30_000, mergeFactor: 4, maxIdMapBytes: 0 })).resolves.toEqual(expected);
+    expect(new Set(cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes)))
+      .toEqual(new Set([ 0 ]));
     cat.mockRestore();
     expect(idMapBytes(4 * totalMemory())).toBe(2 * totalMemory());
   });
