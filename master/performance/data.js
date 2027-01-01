@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798792686092,
+  "lastUpdate": 1798792732735,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Performance": [
@@ -8224,6 +8224,220 @@ window.BENCHMARK_DATA = {
           {
             "name": "hdt-js create from 1M N-Triples with 1 thread: peak memory",
             "value": 150.8,
+            "unit": "MiB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "rubensworks@users.noreply.github.com",
+            "name": "Ruben Taelman",
+            "username": "rubensworks"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5ce737131fa6b754b63b4d708b4211b68ad344e4",
+          "message": "Pin loaded pages of arrays directly, and binary search loaded ranges without steps (#44)",
+          "timestamp": "2027-01-01T09:37:36+01:00",
+          "tree_id": "221f6396a5a346d740a21288143b245a26c9ce08",
+          "url": "https://github.com/rubensworks/hdt.js/commit/5ce737131fa6b754b63b4d708b4211b68ad344e4"
+        },
+        "date": 1798792732281,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "write 1M triples",
+            "value": 642,
+            "unit": "ms"
+          },
+          {
+            "name": "write 1M triples in chunks of 16 MB, merged via temporary files",
+            "value": 804.4,
+            "unit": "ms"
+          },
+          {
+            "name": "merge 2 files of 500k triples",
+            "value": 175.5,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index in memory",
+            "value": 60.6,
+            "unit": "ms"
+          },
+          {
+            "name": "generate index on disk",
+            "value": 80.4,
+            "unit": "ms"
+          },
+          {
+            "name": "open file with index",
+            "value": 1.5,
+            "unit": "ms"
+          },
+          {
+            "name": "lookup S??, up to 100 quads",
+            "value": 4.542,
+            "unit": "us"
+          },
+          {
+            "name": "lookup SPO, up to 100 quads",
+            "value": 2.011,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ??O, up to 100 quads",
+            "value": 20.022,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?PO, up to 100 quads",
+            "value": 20.345,
+            "unit": "us"
+          },
+          {
+            "name": "lookup ?P? (first 100), up to 100 quads",
+            "value": 10.363,
+            "unit": "us"
+          },
+          {
+            "name": "scan ?P?, 375k quads",
+            "value": 36.7,
+            "unit": "ms"
+          },
+          {
+            "name": "scan ???, 1M quads",
+            "value": 105.2,
+            "unit": "ms"
+          },
+          {
+            "name": "bindings ?P?, 375k",
+            "value": 99.6,
+            "unit": "ms"
+          },
+          {
+            "name": "bindings SP?",
+            "value": 5.001,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?PO, in the order of subjects",
+            "value": 41.028,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? with an unused subject, up to 100",
+            "value": 13.197,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ?P? from an offset, 10",
+            "value": 804.172,
+            "unit": "us"
+          },
+          {
+            "name": "bindings ??? from an offset, 10",
+            "value": 5.085,
+            "unit": "us"
+          },
+          {
+            "name": "count S?O",
+            "value": 2.153,
+            "unit": "us"
+          },
+          {
+            "name": "count ?PO",
+            "value": 1.849,
+            "unit": "us"
+          },
+          {
+            "name": "count ??O",
+            "value": 1.052,
+            "unit": "us"
+          },
+          {
+            "name": "distinct subjects and objects of each predicate",
+            "value": 54.4,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate",
+            "value": 13.4,
+            "unit": "ms"
+          },
+          {
+            "name": "distinct objects of one predicate, with a counts file",
+            "value": 0.1,
+            "unit": "ms"
+          },
+          {
+            "name": "open over HTTP: requests",
+            "value": 9,
+            "unit": "requests"
+          },
+          {
+            "name": "open over HTTP: bytes",
+            "value": 241014,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP: requests",
+            "value": 51,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP: bytes",
+            "value": 6678664,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP, 10 ms per request",
+            "value": 316,
+            "unit": "ms"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: requests",
+            "value": 130,
+            "unit": "requests"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages: bytes",
+            "value": 1833624,
+            "unit": "bytes"
+          },
+          {
+            "name": "60 patterns over HTTP with small pages, 10 ms per request",
+            "value": 956.7,
+            "unit": "ms"
+          },
+          {
+            "name": "dataset update of one quad",
+            "value": 3.1,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples",
+            "value": 781,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples: peak memory",
+            "value": 239.8,
+            "unit": "MiB"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples with 1 thread",
+            "value": 678.9,
+            "unit": "ms"
+          },
+          {
+            "name": "hdt-js create from 1M N-Triples with 1 thread: peak memory",
+            "value": 149.5,
             "unit": "MiB"
           }
         ]
