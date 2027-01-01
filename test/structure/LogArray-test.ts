@@ -227,4 +227,20 @@ describe('LogArray', () => {
     expect(array.ensureIndexes(indexes, 0, 3)).toBeUndefined();
     expect(LogArray.fromValues(values, 8, cache).ensureIndexes(indexes, 0, 3)).toBeUndefined();
   });
+
+  it('pins the loaded pages of ranges once, and skips empty ranges', async() => {
+    const values = Array.from({ length: 100 }, (_, i) => i);
+    const data = serialize(LogArray.fromValues(values, 8, cache));
+    const reader = new WindowReader(new PagedRegion(new ByteSourceBuffer(data), cache, 0, data.length, 64));
+    const { array } = await LogArray.read(reader, 0, new PageCache(1_000), 16);
+    await array.ensureRanges([ 0, 100 ]);
+    const pins = new PinSet();
+    expect(array.ensureRanges([ 10, 10, 0, 3, 2, 5, 20, 21 ], pins)).toBeUndefined();
+    expect(array.region.page(0).pins).toBe(1);
+    expect(array.region.page(1).pins).toBe(1);
+    expect(array.region.page(2).pins).toBe(0);
+    pins.release();
+    expect(array.region.page(0).pins).toBe(0);
+    expect(LogArray.fromValues(values, 8, cache).ensureRanges([ 0, 100 ])).toBeUndefined();
+  });
 });

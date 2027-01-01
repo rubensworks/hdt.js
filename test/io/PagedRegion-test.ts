@@ -44,6 +44,7 @@ describe('PagedRegion', () => {
     const region = PagedRegion.fromBytes(DATA, new PageCache(Number.POSITIVE_INFINITY));
     expect(region.resident).toBe(true);
     expect(region.ensure(0, 100)).toBeUndefined();
+    expect(region.ensureRanges([ 0, 10, 20, 30 ])).toBeUndefined();
     expect(region.bytes(10, 13)).toEqual(new Uint8Array([ 10, 11, 12 ]));
     expect(region.page(0).words[0]).toBe(0x03020100);
   });
