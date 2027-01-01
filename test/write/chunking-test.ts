@@ -77,6 +77,54 @@ describe('serializeHdt with a memory budget', () => {
     expect(readdirSync(parent).map(directory => readdirSync(join(parent, directory)))).toEqual([[]]);
   });
 
+  it('removes chunks once they are merged, before the merged files are written', async() => {
+    const events: string[] = [];
+    const memory = new ChunkStorageMemory();
+    let count = 0;
+    const storage: IChunkStorage = {
+      async store(bytes) {
+        const id = count++;
+        const chunk = await memory.store((async function* () {
+          for await (const part of bytes) {
+            events.push('write');
+            yield part;
+          }
+        })());
+        return {
+          open(options) {
+            events.push(`open ${id}`);
+            return chunk.open(options);
+          },
+          async remove() {
+            events.push(`remove ${id}`);
+            await chunk.remove();
+          },
+        };
+      },
+      close: () => memory.close(),
+    };
+    const options = { issued, memoryBudget: 30_000, mergeFactor: 2, chunkStorage: storage };
+    for await (const part of serializeHdt(quads, options)) {
+      expect(part.length).toBeGreaterThan(0);
+      events.push('write');
+    }
+    // Whenever anything is written, no chunk is open that is not removed yet
+    const open = new Set<string>();
+    const openWhileWriting: number[] = [];
+    for (const event of events) {
+      const [ kind, id ] = event.split(' ');
+      if (kind === 'open') {
+        open.add(id);
+      } else if (kind === 'remove') {
+        open.delete(id);
+      } else {
+        openWhileWriting.push(open.size);
+      }
+    }
+    expect(openWhileWriting.filter(size => size > 0)).toEqual([]);
+    expect(events.filter(event => event.startsWith('open')).length).toBeGreaterThan(2);
+  });
+
   it('removes chunks and closes its storage on errors', async() => {
     const chunks: string[] = [];
     const storage = new ChunkStorageMemory();

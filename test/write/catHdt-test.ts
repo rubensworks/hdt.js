@@ -56,6 +56,42 @@ describe('catHdt', () => {
     }
   });
 
+  it('releases documents once merged, and removes temporary files once they are read', async() => {
+    const quads = await quadsOf('synthetic');
+    const documents = await Promise.all([ quads.slice(0, 100), quads.slice(100) ].map(async part =>
+      HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
+    const events: string[] = [];
+    const memory = new ChunkStorageMemory();
+    const storage: IChunkStorage = {
+      store: bytes => memory.store(bytes),
+      async createFile() {
+        const file = await memory.createFile();
+        return {
+          ...file,
+          async remove() {
+            events.push('remove');
+            await file.remove();
+          },
+        };
+      },
+      close: () => memory.close(),
+    };
+    const release = async(): Promise<void> => {
+      events.push('release');
+    };
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of catHdt(documents, { issued, storage, release })) {
+      events.push('write');
+      chunks.push(chunk);
+    }
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from(await collect(serializeHdt(quads, { issued }))));
+    expect(events.filter(event => event === 'release')).toHaveLength(1);
+    expect(events.indexOf('release')).toBeLessThan(events.indexOf('write'));
+    // The texts and block offsets of 4 dictionary sections, and 4 parts of triples, each removed once
+    expect(events.filter(event => event === 'remove')).toHaveLength(12);
+    expect(events.indexOf('remove')).toBeLessThan(events.lastIndexOf('write'));
+  });
+
   it('merges lazily loaded documents', async() => {
     const quads = await quadsOf('synthetic');
     const expected = await collect(serializeHdt(quads, { issued }));

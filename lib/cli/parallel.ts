@@ -669,15 +669,21 @@ async function* mergeParts(
   };
   const documents: HdtDocument[] = [];
   const storage = new ChunkStorageFile(directory);
+  // Parts are removed once, as soon as they are merged, before the merged file is written
+  let released: Promise<void> | undefined;
+  const release = (): Promise<void> => released ??= (async() => {
+    for (const document of documents) {
+      await document.close();
+    }
+    await Promise.all(parts.map(part => rm(part, { force: true })));
+  })();
   try {
     for (const part of parts) {
       documents.push(await HdtDocument.fromFile(part, documentOptions));
     }
-    yield* catHdt(documents, { storage, baseIri: header.baseIri, issued: header.issued });
+    yield* catHdt(documents, { storage, release, baseIri: header.baseIri, issued: header.issued });
   } finally {
-    for (const document of documents) {
-      await document.close();
-    }
+    await release();
     await storage.close();
   }
 }

@@ -74,6 +74,11 @@ export interface ICatHdtOptions extends IHdtHeaderOptions {
    * so that memory does not grow with the size of the result. By default, they are kept in memory.
    */
   storage?: IChunkStorage;
+  /**
+   * Releases the documents once their triples are merged, before the result is written,
+   * such as by closing them and removing their files.
+   */
+  release?: () => Promise<void>;
 }
 
 /**
@@ -118,7 +123,7 @@ export async function* catHdt(
   const createFile = options.storage?.createFile;
   const create = createFile ?
     async(): Promise<ITemporaryFile> => {
-      const file = await createFile.call(options.storage);
+      const file = removedOnceRead(await createFile.call(options.storage));
       files.push(file);
       return file;
     } :
@@ -126,12 +131,29 @@ export async function* catHdt(
   try {
     const dictionary = await mergeDictionaries(inputs, usages, create);
     const parts = await mergeTriples(inputs, dictionary, deletions, usages, create);
+    await options.release?.();
     yield* writeHdt(dictionary.writers, parts, options);
   } finally {
     for (const file of files) {
       await file.remove();
     }
   }
+}
+
+/**
+ * A temporary file that is removed once it is read, as it is read once, into the result.
+ */
+function removedOnceRead(file: ITemporaryFile): ITemporaryFile {
+  let removal: Promise<void> | undefined;
+  const remove = (): Promise<void> => removal ??= file.remove();
+  return {
+    append: bytes => file.append(bytes),
+    async* read() {
+      yield* file.read();
+      await remove();
+    },
+    remove,
+  };
 }
 
 /**

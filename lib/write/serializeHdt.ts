@@ -159,34 +159,35 @@ export async function* mergeChunks(
     generateIndex: false,
     cacheSize: Math.max(4_194_304, Math.floor(budget / (4 * factor))),
   };
-  const open = (group: IStoredChunk[]): Promise<HdtDocument[]> =>
-    Promise.all(group.map(chunk => chunk.open(documentOptions)));
-  const release = async(group: IStoredChunk[], documents: HdtDocument[]): Promise<void> => {
-    for (const document of documents) {
-      await document.close();
-    }
-    for (const chunk of group) {
-      chunks.splice(chunks.indexOf(chunk), 1);
-      await chunk.remove();
-    }
+  // Chunks are released once, as soon as they are merged, before the merged file is written
+  const open = async(group: IStoredChunk[]): Promise<{ documents: HdtDocument[]; release: () => Promise<void> }> => {
+    const documents = await Promise.all(group.map(chunk => chunk.open(documentOptions)));
+    let released: Promise<void> | undefined;
+    const release = (): Promise<void> => released ??= (async() => {
+      for (const document of documents) {
+        await document.close();
+      }
+      for (const chunk of group) {
+        chunks.splice(chunks.indexOf(chunk), 1);
+        await chunk.remove();
+      }
+    })();
+    return { documents, release };
   };
   while (chunks.length > factor) {
     const level = [ ...chunks ];
     for (let i = 0; i < level.length; i += factor) {
       const group = level.slice(i, i + factor);
       if (group.length > 1) {
-        const documents = await open(group);
-        const merged = await storage.store(catHdt(documents, { storage }));
-        await release(group, documents);
-        chunks.push(merged);
+        const { documents, release } = await open(group);
+        chunks.push(await storage.store(catHdt(documents, { storage, release })));
       }
     }
   }
-  const group = [ ...chunks ];
-  const documents = await open(group);
+  const { documents, release } = await open([ ...chunks ]);
   try {
-    yield* catHdt(documents, { ...options, storage });
+    yield* catHdt(documents, { ...options, storage, release });
   } finally {
-    await release(group, documents);
+    await release();
   }
 }
