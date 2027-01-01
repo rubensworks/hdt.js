@@ -49,14 +49,14 @@ describe('serializeHdt with a memory budget', () => {
     await expect(write(quads, { memoryBudget: 30_000, mergeFactor, chunkStorage })).resolves.toEqual(expected);
   });
 
-  it('merges chunks with compact maps of ids beyond half of the memory, or the memory budget if more', async() => {
+  it('merges chunks with compact maps of ids beyond half of the memory, or of the memory budget if more', async() => {
     const cat = jest.spyOn(catHdtModule, 'catHdt');
     await expect(write(quads, { memoryBudget: 30_000, mergeFactor: 4 })).resolves.toEqual(expected);
     const budgets = cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes);
     expect(budgets.length).toBeGreaterThan(1);
     expect(new Set(budgets)).toEqual(new Set([ totalMemory() / 2 ]));
     cat.mockRestore();
-    expect(idMapBytes(totalMemory())).toBe(totalMemory());
+    expect(idMapBytes(4 * totalMemory())).toBe(2 * totalMemory());
   });
 
   it('writes the same file for each kind of quad source', async() => {

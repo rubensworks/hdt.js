@@ -20,8 +20,8 @@ describe('serializeHdt without Node.js', () => {
     expect(defaultMemoryBudget()).toBe(500);
   });
 
-  it('merges with maps of ids within the memory budget, since the memory of the system is unknown', () => {
-    expect(idMapBytes(500)).toBe(500);
+  it('merges with maps of ids within half of the memory budget, since the memory of the system is unknown', () => {
+    expect(idMapBytes(500)).toBe(250);
   });
 
   it('stores chunks in memory', async() => {

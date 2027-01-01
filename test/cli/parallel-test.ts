@@ -321,7 +321,7 @@ describe('serializeInputs', () => {
     });
     await expect(serialize([ data ], { threads: 2 })).resolves.toEqual(expected);
     expect(allocate).toHaveBeenCalledTimes(1);
-    // Maps of ids of the files of threads are compact beyond half of the memory, or the memory budget if more
+    // Maps of ids of the files of threads are compact beyond half of the memory, or of the memory budget if more
     const cat = jest.spyOn(catHdtModule, 'catHdt');
     await expect(serialize([ data ], { threads: 2, memoryBudget: 100_000 })).resolves.toEqual(expected);
     expect(cat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maxIdMapBytes: totalMemory() / 2 }));

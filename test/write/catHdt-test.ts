@@ -304,6 +304,22 @@ describe('mergeDictionaries', () => {
       }
     }
   });
+  it('sizes the bitmaps of compact maps by the merged terms, not by the terms of all documents', async() => {
+    const document = await HdtDocument.fromBuffer(readAsset('synthetic.hdt'));
+    const { shared, subjects, objects } = document.dictionary;
+    const terms = shared.numStrings + subjects.numStrings + objects.numStrings;
+    const arrays = await mergeDictionaries([ document, document ], [ undefined, undefined ]);
+    const compact = await mergeDictionaries([ document, document ], [ undefined, undefined ], undefined, 0);
+    const words = (<{ merged: { sharedWords: Uint32Array }}> <unknown> compact.shared[0]).merged.sharedWords;
+    expect(words.length).toBeLessThan(Math.ceil(((2 * terms) + 1) / 32) + 2);
+    expect(words.length).toBeGreaterThanOrEqual(Math.ceil((terms + 1) / 32) + 2);
+    for (const kind of <const> [ 'shared', 'subjects', 'objects' ]) {
+      for (const [ input, map ] of (<Int32Array[]> arrays[kind]).entries()) {
+        const mapped = <CompactIdMap> compact[kind][input];
+        expect(Array.from({ length: map.length - 1 }, (_, i) => mapped.get(i + 1))).toEqual([ ...map.subarray(1) ]);
+      }
+    }
+  });
 });
 
 describe('createIdMap', () => {

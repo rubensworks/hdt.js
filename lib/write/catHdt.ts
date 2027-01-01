@@ -83,6 +83,7 @@ export interface ICatHdtOptions extends IHdtHeaderOptions {
   /**
    * The bytes that arrays that map the ids of the terms of the documents to merged ids may take,
    * beyond which the maps are compact, which take several times less memory but make merging slower.
+   * This only chooses between the two kinds of maps: compact maps take about a byte per id, whatever this is.
    * By default, they are arrays.
    */
   maxIdMapBytes?: number;
@@ -482,8 +483,9 @@ function idArrayFor(maximum: number): Int32ArrayConstructor | Float64ArrayConstr
  */
 class MergedPositions {
   public length = 0;
-  private readonly sharedWords: Uint32Array;
-  private readonly objectWords: Uint32Array;
+  private sharedWords: Uint32Array;
+  private objectWords: Uint32Array;
+  private readonly maxWords: number;
   private shared = new Bitmap(0, new Uint32Array(1));
   private objects = this.shared;
   private numShared = 0;
@@ -492,7 +494,9 @@ class MergedPositions {
    * @param capacity The maximum number of merged terms.
    */
   public constructor(capacity: number) {
-    this.sharedWords = new Uint32Array(Math.ceil((capacity + 1) / 32) + 2);
+    // Bitmaps grow with the merged terms, which are fewer than the terms of all documents where these share terms
+    this.maxWords = Math.ceil((capacity + 1) / 32) + 2;
+    this.sharedWords = new Uint32Array(Math.min(this.maxWords, 16));
     this.objectWords = new Uint32Array(this.sharedWords.length);
   }
 
@@ -502,8 +506,13 @@ class MergedPositions {
   public add(subject: boolean, object: boolean): number {
     const position = ++this.length;
     const bit = position & 31;
+    const word = (position - bit) / 32;
+    // Bitmaps have two words beyond their bits
+    if (word + 3 > this.sharedWords.length) {
+      this.grow(word + 3);
+    }
     if (object) {
-      (subject ? this.sharedWords : this.objectWords)[(position - bit) / 32] |= 1 << bit;
+      (subject ? this.sharedWords : this.objectWords)[word] |= 1 << bit;
     }
     return position;
   }
@@ -529,6 +538,16 @@ class MergedPositions {
       return this.numShared + objects.rank1(position);
     }
     return this.numShared + position - shared.rank1(position) - objects.rank1(position);
+  }
+
+  private grow(words: number): void {
+    const length = Math.min(this.maxWords, Math.max(words, this.sharedWords.length * 2));
+    const sharedWords = new Uint32Array(length);
+    sharedWords.set(this.sharedWords);
+    this.sharedWords = sharedWords;
+    const objectWords = new Uint32Array(length);
+    objectWords.set(this.objectWords);
+    this.objectWords = objectWords;
   }
 }
 
