@@ -206,11 +206,14 @@ async function measure(root: string): Promise<IEntry[]> {
     const halves = [ 0, 1 ]
       .map(half => collect(library.serializeHdt(quads(half * PEOPLE / 2, (half + 1) * PEOPLE / 2))));
     const [ first, second ] = await Promise.all(halves);
-    add('merge 2 files of 500k triples', await time(3, async() => {
-      const documents = await Promise.all([ first, second ]
-        .map(part => library.HdtDocument.fromBuffer(part, { index: false })));
-      await collect(library.catHdt(documents, { issued: new Date(0) }));
-    }));
+    // Maps of ids are arrays unless they would exceed the memory of the system
+    for (const [ suffix, maxIdMapBytes ] of <const> [[ '', undefined ], [ ', with compact maps of ids', 0 ]]) {
+      add(`merge 2 files of 500k triples${suffix}`, await time(3, async() => {
+        const documents = await Promise.all([ first, second ]
+          .map(part => library.HdtDocument.fromBuffer(part, { index: false })));
+        await collect(library.catHdt(documents, { issued: new Date(0), maxIdMapBytes }));
+      }));
+    }
     add('generate index in memory', await time(3, async() => {
       const document = await library.HdtDocument.fromBuffer(bytes, { index: false });
       await document.getIndex();
