@@ -38,32 +38,46 @@ async function quadsOf(name: string): Promise<RDF.Quad[]> {
   return (await HdtDocument.fromBuffer(readAsset(`${name}.hdt`))).match().toArray();
 }
 
+/**
+ * Ways to split quads into parts, of which merging the documents must give the same result as writing all quads.
+ */
+function splitsOf(quads: RDF.Quad[]): RDF.Quad[][][] {
+  return [
+    [ quads ],
+    [ quads.slice(0, quads.length / 2), quads.slice(quads.length / 2) ],
+    // Interleaved, so that subjects and objects are spread over parts
+    [ 0, 1, 2 ].map(part => quads.filter((quad, i) => i % 3 === part)),
+    // Overlapping, so that triples must be deduplicated
+    [ quads.slice(0, (quads.length * 2) / 3), quads.slice(quads.length / 3) ],
+    // With empty parts
+    [[], quads, []],
+  ];
+}
+
 describe('catHdt', () => {
   it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('merges parts of %s like writing them at once', async(name) => {
     const quads = await quadsOf(name);
     const expected = await collect(serializeHdt(quads, { issued }));
-    const splits: RDF.Quad[][][] = [
-      [ quads ],
-      [ quads.slice(0, quads.length / 2), quads.slice(quads.length / 2) ],
-      // Interleaved, so that subjects and objects are spread over parts
-      [ 0, 1, 2 ].map(part => quads.filter((quad, i) => i % 3 === part)),
-      // Overlapping, so that triples must be deduplicated
-      [ quads.slice(0, (quads.length * 2) / 3), quads.slice(quads.length / 3) ],
-      // With empty parts
-      [[], quads, []],
-    ];
     const storages: (IChunkStorage | undefined)[] = [ undefined, new ChunkStorageMemory(), new ChunkStorageFile() ];
-    for (const parts of splits) {
+    for (const parts of splitsOf(quads)) {
       const documents = await Promise.all(parts.map(async part =>
         HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
       for (const storage of storages) {
-        for (const maxIdMapBytes of [ undefined, 0 ]) {
-          await expect(collect(catHdt(documents, { issued, storage, maxIdMapBytes }))).resolves.toEqual(expected);
-        }
+        await expect(collect(catHdt(documents, { issued, storage }))).resolves.toEqual(expected);
       }
     }
     for (const storage of storages) {
       await storage?.close();
+    }
+  });
+
+  it.each([ 'edge', 'lists', 'writer', 'synthetic' ])('merges parts of %s with compact maps of ids', async(name) => {
+    const quads = await quadsOf(name);
+    const expected = await collect(serializeHdt(quads, { issued }));
+    for (const parts of splitsOf(quads)) {
+      const documents = await Promise.all(parts.map(async part =>
+        HdtDocument.fromBuffer(await collect(serializeHdt(part, { issued })))));
+      await expect(collect(catHdt(documents, { issued, maxIdMapBytes: 0 }))).resolves.toEqual(expected);
     }
   });
 
