@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798812007147,
+  "lastUpdate": 1798820184399,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -255,6 +255,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 66991,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "728118f98c8c345f9006d986d442b55d3552018e",
+          "message": "Share the memory for arrays of ids among files of threads written at once\n\nWithout shared buffers, each thread writes a file from its share of the\nmemory budget, and merges its chunks, at about the same time as the other\nthreads. Each merge allowed arrays of ids of half of the memory of the\nsystem, so together they could take that per thread. serializeHdtStrings\nnow takes maxIdMapBytes, which writePart passes on, set to an equal share\nof the memory for arrays of ids per thread.",
+          "timestamp": "2027-01-01T16:13:12Z",
+          "tree_id": "8d823e8a7f4fb62853c3b6cf9a76a26517c8d7a7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/728118f98c8c345f9006d986d442b55d3552018e"
+        },
+        "date": 1798820184038,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 223510,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 64870,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 226211,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 67052,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 223537,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 64892,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 226069,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 66996,
             "unit": "bytes"
           }
         ]
