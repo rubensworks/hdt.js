@@ -46,6 +46,17 @@ describe('EliasFano', () => {
     expect(values.map((value, index) => sequence.get(index))).toEqual(values);
   });
 
+  it('reads numbers after gaps in their high parts, of which some are wider than a block', () => {
+    const values = [
+      ...numbers(500, 2_000, 1),
+      ...Array.from({ length: 100 }, () => 30_000),
+      ...numbers(400, 4_000, 2).map(value => 60_000 + value),
+      200_000,
+    ];
+    const sequence = encode(values, 200_001);
+    expect(values.map((value, index) => sequence.get(index))).toEqual(values);
+  });
+
   it('holds no numbers', () => {
     expect(encode([], 10)).toHaveLength(0);
     expect(encode([], 0)).toHaveLength(0);

@@ -2,6 +2,9 @@ import { popcount32, selectInWord32 } from '../util/Bits';
 
 // Numbers per sample of the position of the high part of a number
 const SAMPLE_NUMBERS = 64;
+// Words of high parts per count of the ones before them, by which numbers after a gap are found without scanning it
+const BLOCK_WORDS = 16;
+const BLOCK_BITS = BLOCK_WORDS * 32;
 
 /**
  * Non-decreasing numbers in the Elias-Fano encoding, which takes about 3 + log2(universe / length) bits per number,
@@ -16,6 +19,9 @@ export class EliasFano {
   // Bits at the high part of each number plus its index
   private readonly highs: Uint32Array;
   private readonly samples: Float64Array;
+  private readonly blockRanks: Float64Array;
+  private blocks = 0;
+  private last = 0;
 
   /**
    * @param capacity The maximum number of numbers.
@@ -29,6 +35,7 @@ export class EliasFano {
     this.lows = new Uint32Array(Math.ceil((capacity * this.lowBits) / 32) + 1);
     this.highs = new Uint32Array(Math.ceil((capacity + Math.floor(universe / this.lowFactor) + 1) / 32) + 1);
     this.samples = new Float64Array(Math.ceil(capacity / SAMPLE_NUMBERS));
+    this.blockRanks = new Float64Array(Math.ceil(this.highs.length / BLOCK_WORDS));
   }
 
   /**
@@ -39,7 +46,13 @@ export class EliasFano {
     const high = Math.floor(value / this.lowFactor);
     const position = high + index;
     const bit = position & 31;
-    this.highs[(position - bit) / 32] |= 1 << bit;
+    const word = (position - bit) / 32;
+    this.highs[word] |= 1 << bit;
+    // Blocks without ones before this one start after as many ones as the numbers before it
+    for (const block = Math.floor(word / BLOCK_WORDS); this.blocks <= block;) {
+      this.blockRanks[this.blocks++] = index;
+    }
+    this.last = position;
     if (index % SAMPLE_NUMBERS === 0) {
       this.samples[index / SAMPLE_NUMBERS] = position;
     }
@@ -47,10 +60,10 @@ export class EliasFano {
       const low = value - (high * this.lowFactor);
       const offset = index * this.lowBits;
       const shift = offset & 31;
-      const word = (offset - shift) / 32;
-      this.lows[word] |= low << shift;
+      const lowWord = (offset - shift) / 32;
+      this.lows[lowWord] |= low << shift;
       if (shift + this.lowBits > 32) {
-        this.lows[word + 1] |= low >>> (32 - shift);
+        this.lows[lowWord + 1] |= low >>> (32 - shift);
       }
     }
   }
@@ -59,15 +72,39 @@ export class EliasFano {
    * The number at the given 0-based index.
    */
   public get(index: number): number {
-    const { highs } = this;
-    // The high part of a number is the position of its one after the sampled one, minus its index
-    const skip = index % SAMPLE_NUMBERS;
-    const sampled = this.samples[(index - skip) / SAMPLE_NUMBERS];
-    const bit = sampled & 31;
-    let word = (sampled - bit) / 32;
-    let bits = highs[word] >>> bit;
-    let base = bit;
-    let rank = skip + 1;
+    const { highs, blockRanks } = this;
+    // The high part of a number is the position of its one, minus its index
+    const sample = Math.floor(index / SAMPLE_NUMBERS);
+    const first = sample * SAMPLE_NUMBERS;
+    const sampled = this.samples[sample];
+    const next = first + SAMPLE_NUMBERS < this.length ? this.samples[sample + 1] : this.last;
+    let word: number;
+    let bits: number;
+    let base: number;
+    let rank: number;
+    if (next - sampled < BLOCK_BITS) {
+      const bit = sampled & 31;
+      word = (sampled - bit) / 32;
+      bits = highs[word] >>> bit;
+      base = bit;
+      rank = index - first + 1;
+    } else {
+      // Ones across a gap are found in the last block that starts with at most as many ones before it as the index
+      let from = Math.floor(sampled / BLOCK_BITS);
+      let to = Math.floor(next / BLOCK_BITS);
+      while (from < to) {
+        const middle = Math.floor((from + to + 1) / 2);
+        if (blockRanks[middle] <= index) {
+          from = middle;
+        } else {
+          to = middle - 1;
+        }
+      }
+      word = from * BLOCK_WORDS;
+      bits = highs[word];
+      base = 0;
+      rank = index - blockRanks[from] + 1;
+    }
     let count = popcount32(bits);
     while (count < rank) {
       rank -= count;
