@@ -479,6 +479,7 @@ So if you want to update an HDT file, you have to rewrite it completely.
 If your use case requires frequent updates, you can create an updatable dataset,
 which keeps a directory of HDT files that can be (automatically) merged at a later point in time.
 This also still supports SPARQL querying with engines such as Comunica.
+[docs/datasets.md](docs/datasets.md) explains how datasets work, and which guarantees they give.
 
 ```typescript
 import { HdtDataset, HdtDatasetSource } from 'hdt-js';
