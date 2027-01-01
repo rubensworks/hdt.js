@@ -392,7 +392,7 @@ export class Bitmap implements IBitmap {
 
   /**
    * Position of the k-th (1-based) one-bit at or after the given position,
-   * or -1 if it is not in the given number of words from that position, of which the bits must exist.
+   * or -1 if it is not in the given number of words from that position.
    * Scanning a few words is faster than `select1` for ones that are near.
    */
   public nextOnes(position: number, k: number, maxWords: number): number {
