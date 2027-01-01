@@ -619,11 +619,11 @@ The [`comparison/`](comparison/) directory compares hdt.js with [hdt-cpp](https:
 
 Summary of findings:
 
-- **Lookups with encoded terms**, the ids of all triples matching 1,286 triple patterns, take 6.09 s, about as long as in hdt-cpp (5.96 s).
-  qEndpoint takes 0.93 times as long, hdt-java 1.18 times and the `hdt` crate 1.32 times.
-- **Lookups with decoded terms**, the same triples as RDF/JS quads, take 52.1 s.
-  hdt-cpp takes 1.14 times as long, qEndpoint and hdt-java 4 to 5 times, and the `hdt` crate 0.72 times.
-- **Opening** the file and its index takes 58 ms, against 25 ms for hdt-cpp, about 0.5 s for hdt-java and qEndpoint, and 11.6 s for the `hdt` crate, which builds its index on each open.
+- **Lookups with encoded terms**, the ids of all triples matching 1,286 triple patterns, take 5.57 s.
+  qEndpoint takes 1.27 times as long, hdt-cpp 1.33 times, hdt-java 1.68 times and the `hdt` crate 1.94 times.
+- **Lookups with decoded terms**, the same triples as RDF/JS quads, take 57.3 s.
+  hdt-cpp takes 1.18 times as long, qEndpoint and hdt-java 4 to 5 times, and the `hdt` crate 0.76 times.
+- **Opening** the file and its index takes 64 ms, against 17 ms for hdt-cpp, 0.5 to 0.6 s for hdt-java and qEndpoint, and 11.1 s for the `hdt` crate, which builds its index on each open.
 - **Creating** an HDT file of WatDiv 300 (33 million triples) takes 19.6 s with 4 threads and 44 s with 1, against 21 s for the `hdt` crate, about 50 s for hdt-java and qEndpoint with their faster parser, and 214 s for hdt-cpp.
 
 ## Command line
