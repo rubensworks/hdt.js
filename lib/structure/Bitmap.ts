@@ -16,8 +16,14 @@ const WORDS_PER_SUPER = 2_048;
  * The number of 32-bit words per superblock of rank directories.
  */
 export const SUPERBLOCK_WORDS = WORDS_PER_SUPER;
-// Select directory: the word of every n-th one
-const ONES_PER_SAMPLE = 512;
+// Blocks of words of which bitmaps store the ranks, of which a cache line holds the words
+const BLOCK_SHIFT = 3;
+const BLOCK_WORDS = 2 ** BLOCK_SHIFT;
+const BLOCKS_PER_SUPER_SHIFT = 8;
+const BLOCKS_PER_SUPER = 2 ** BLOCKS_PER_SUPER_SHIFT;
+// Select directory: the block of every n-th one
+const ONES_PER_SAMPLE_SHIFT = 9;
+const ONES_PER_SAMPLE = 2 ** ONES_PER_SAMPLE_SHIFT;
 // Bitmaps of more words than this compute their ranks lazily, so that loading them does not count every word
 const LARGE_BITMAP_WORDS = 16_777_216;
 const PAIRS_PER_SUPER = WORDS_PER_SUPER / 2;
@@ -202,8 +208,12 @@ export class Bitmap implements IBitmap {
   public readonly superRanks: Float64Array;
   public readonly location?: IBitmapLocation;
   protected readonly numWords: number;
-  private readonly wordRanks: Uint16Array;
-  private readonly selectSamples: Float64Array;
+  // Ones before each block of BLOCK_WORDS words, followed by the total, which fit 32 bits for bitmaps of this class
+  private readonly blockRanks: Uint32Array;
+  // Ones before each word within its block
+  private readonly wordRanks: Uint8Array;
+  // Block of every ONES_PER_SAMPLE-th one
+  private readonly selectSamples: Uint32Array;
 
   /**
    * @param bits The number of bits.
@@ -220,40 +230,47 @@ export class Bitmap implements IBitmap {
     if (knownSuperRanks) {
       this.superRanks = knownSuperRanks;
       this.ones = knownSuperRanks.at(-1)!;
-      this.wordRanks = new Uint16Array(0);
-      this.selectSamples = new Float64Array(0);
+      this.blockRanks = new Uint32Array(0);
+      this.wordRanks = new Uint8Array(0);
+      this.selectSamples = new Uint32Array(0);
       return;
     }
-    this.superRanks = new Float64Array(Math.ceil(this.numWords / WORDS_PER_SUPER) + 1);
-    this.wordRanks = new Uint16Array(this.numWords + 1);
-    const { numWords, superRanks, wordRanks } = this;
+    const { numWords } = this;
+    const numBlocks = Math.ceil(numWords / BLOCK_WORDS);
+    const superRanks = new Float64Array(Math.ceil(numWords / WORDS_PER_SUPER) + 1);
+    const blockRanks = new Uint32Array(numBlocks + 1);
+    const wordRanks = new Uint8Array(numWords + 1);
     // At most one sample per ONES_PER_SAMPLE bits
-    const samples = new Float64Array(Math.floor(bits / ONES_PER_SAMPLE) + 1);
+    const samples = new Uint32Array(Math.floor(bits / ONES_PER_SAMPLE) + 1);
     let numSamples = 0;
     let nextSample = 1;
     let total = 0;
-    for (let first = 0; first < numWords; first += WORDS_PER_SUPER) {
-      superRanks[first / WORDS_PER_SUPER] = total;
-      const end = Math.min(numWords, first + WORDS_PER_SUPER);
+    const fullBlocks = Math.floor(numWords / BLOCK_WORDS);
+    for (let block = 0; block < numBlocks; block++) {
+      const first = block << BLOCK_SHIFT;
+      if ((block & (BLOCKS_PER_SUPER - 1)) === 0) {
+        superRanks[block >>> BLOCKS_PER_SUPER_SHIFT] = total;
+      }
+      blockRanks[block] = total;
+      const end = block < fullBlocks ? first + BLOCK_WORDS : numWords;
       let relative = 0;
       for (let word = first; word < end; word++) {
         wordRanks[word] = relative;
         relative += popcount32(words[word]);
       }
-      // The word of each sampled one is the last of which the rank is smaller, and samples only increase
-      let word = first;
-      while (nextSample <= total + relative) {
-        const target = nextSample - total;
-        while (word + 1 < end && wordRanks[word + 1] < target) {
-          word++;
-        }
-        samples[numSamples++] = word;
+      total += relative;
+      // The block of each sampled one
+      while (nextSample <= total) {
+        samples[numSamples++] = block;
         nextSample += ONES_PER_SAMPLE;
       }
-      total += relative;
     }
+    blockRanks[numBlocks] = total;
+    superRanks[superRanks.length - 1] = total;
+    this.superRanks = superRanks;
+    this.blockRanks = blockRanks;
+    this.wordRanks = wordRanks;
     this.selectSamples = samples.slice(0, numSamples);
-    this.superRanks[this.superRanks.length - 1] = total;
     this.ones = total;
   }
 
@@ -312,7 +329,7 @@ export class Bitmap implements IBitmap {
       const bit = one & 31;
       words[(one - bit) / 32] |= 1 << bit;
     }
-    return new Bitmap(bits, words);
+    return Bitmap.create(bits, words);
   }
 
   /**
@@ -330,12 +347,10 @@ export class Bitmap implements IBitmap {
     if (position >= this.bits) {
       return this.ones;
     }
-    // Exact for all safe integers, and int32 arithmetic for small ones
+    // Exact for the sizes of bitmaps of this class, which are below 2^32 bits
     const bit = position & 31;
     const word = (position - bit) / 32;
-    return this.superRanks[(word - (word & (WORDS_PER_SUPER - 1))) / WORDS_PER_SUPER] +
-      this.wordRanks[word] +
-      popcount32(this.words[word] << (31 - bit));
+    return this.blockRanks[word >>> BLOCK_SHIFT] + this.wordRanks[word] + popcount32(this.words[word] << (31 - bit));
   }
 
   /**
@@ -346,28 +361,29 @@ export class Bitmap implements IBitmap {
       return this.bits;
     }
 
-    // The word of the k-th one lies in between the words of the surrounding samples
-    const sample = Math.floor((k - 1) / ONES_PER_SAMPLE);
-    let low = this.selectSamples[sample];
-    let high = sample + 1 < this.selectSamples.length ? this.selectSamples[sample + 1] : this.numWords - 1;
+    // The block of the k-th one lies in between the blocks of the surrounding samples
+    const { blockRanks, wordRanks, selectSamples } = this;
+    const sample = (k - 1) >>> ONES_PER_SAMPLE_SHIFT;
+    let low = selectSamples[sample];
+    let high = sample + 1 < selectSamples.length ? selectSamples[sample + 1] : blockRanks.length - 2;
 
-    // Last word with fewer than k ones before it
+    // Last block with fewer than k ones before it
     while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (this.rankBeforeWord(mid) < k) {
+      const mid = (low + high + 1) >>> 1;
+      if (blockRanks[mid] < k) {
         low = mid;
       } else {
         high = mid - 1;
       }
     }
-    return (low * 32) + selectInWord32(this.words[low], k - this.rankBeforeWord(low));
-  }
-
-  /**
-   * Number of one-bits before the given word.
-   */
-  private rankBeforeWord(word: number): number {
-    return this.superRanks[(word - (word & (WORDS_PER_SUPER - 1))) / WORDS_PER_SUPER] + this.wordRanks[word];
+    // Last word of the block with fewer than k ones before it
+    const target = k - blockRanks[low];
+    let word = low << BLOCK_SHIFT;
+    const end = Math.min(this.numWords, word + BLOCK_WORDS);
+    while (word + 1 < end && wordRanks[word + 1] < target) {
+      word++;
+    }
+    return (word * 32) + selectInWord32(this.words[word], target - wordRanks[word]);
   }
 
   public ensureBits(): undefined {
