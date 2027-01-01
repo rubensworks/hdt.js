@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798809278274,
+  "lastUpdate": 1798812007147,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -191,6 +191,70 @@ window.BENCHMARK_DATA = {
           {
             "name": "HdtDocument only (vite) - gzipped",
             "value": 66919,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "7ef9f31f661f8d01c4259f394267d0082ee8b991",
+          "message": "Allow arrays of ids half of the memory budget, and size bitmaps by merged terms\n\nThe documents and the merged result take memory beside the maps of ids,\nso arrays may now take half of the memory budget, or half of the memory\nof the system if that is more. Compact maps are not bounded by it, which\nthe option now says. The bitmaps of the categories of merged terms grow\nwith the merged terms, instead of being sized by the terms of all\ndocuments, which are more where documents share terms.",
+          "timestamp": "2027-01-01T13:57:13Z",
+          "tree_id": "befacb28a9f699e00f858a901da9b135ceeabe05",
+          "url": "https://github.com/rubensworks/hdt.js/commit/7ef9f31f661f8d01c4259f394267d0082ee8b991"
+        },
+        "date": 1798812006565,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 223493,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 64866,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 226194,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 67047,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 223520,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 64887,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 226052,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 66991,
             "unit": "bytes"
           }
         ]
