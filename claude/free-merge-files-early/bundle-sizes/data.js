@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798807419993,
+  "lastUpdate": 1798811658726,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -87,6 +87,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/d0ea82033c1f56e4b23dc32caefcf0eca09783b2"
         },
         "date": 1798807419508,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 220351,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 63883,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 223078,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 65958,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 220378,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 63900,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 222935,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 65917,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "f4880fb764fe34a65eab9c03a0bc51879de52d9d",
+          "message": "Document that parts of HDT files are read at most once\n\nParts in temporary files are removed once they are read, so a second read\nwould give no bytes, or fail.",
+          "timestamp": "2027-01-01T13:51:02Z",
+          "tree_id": "89bb5049cdf0d0d45c833bcb912b55c835ccb4f7",
+          "url": "https://github.com/rubensworks/hdt.js/commit/f4880fb764fe34a65eab9c03a0bc51879de52d9d"
+        },
+        "date": 1798811658369,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
