@@ -66,7 +66,7 @@ export class LogArray {
   private readonly mask: number;
   private readonly highMask: number;
   private readonly wordsPerPage: number;
-  // The inverse of the words per page if that is a power of two, of which products are exact, or else 0
+  // The inverse of the words per page if that is a power of two
   private readonly pagesPerWord: number;
   // Likewise, the inverse of the bits per page, or 0
   private readonly pagesPerBit: number;
