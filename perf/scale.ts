@@ -1,17 +1,31 @@
 /* eslint-disable no-console */
 import { execFile } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
+import type { IChunkStorage, IStoredChunk, ITemporaryFile } from '..';
 
 /**
  * Benchmarks over a generated dataset of about a million triples, for tracking performance in CI,
  * in the format of the customSmallerIsBetter tool of github-action-benchmark.
  * Most are timings, which vary with the machine.
  * Reads over HTTP are also counted in requests and bytes, which do not.
+ * Peak memory and disk are of temporary files and results of writing, which vary less than timings.
  *
  * node perf/scale.js measure [library root] > results.json
  * node perf/scale.js min <results.json>... > results.json
@@ -44,6 +58,8 @@ const SMALL_PAGES = { pageSize: 1_024, dictionaryPageSize: 4_096, readCost: 16_3
 const COUNTS = new Set([ 'requests', 'bytes' ]);
 // The unit of peak memory, which varies less than timings
 const MEMORY = 'MiB';
+// The unit of peak disk usage, of temporary files and results together
+const DISK = 'MiB on disk';
 const type = DF.namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type');
 const person = DF.namedNode('http://xmlns.com/foaf/0.1/Person');
 const name = DF.namedNode('http://xmlns.com/foaf/0.1/name');
@@ -132,6 +148,92 @@ function serve(files: Map<string, Uint8Array>): { fetch: typeof fetch; counts: {
   return { fetch: <typeof fetch> <unknown> serveFile, counts };
 }
 
+interface ICountedFile {
+  add: (bytes: number) => void;
+  remove: () => Promise<void>;
+}
+
+/**
+ * Chunk storage that counts the bytes of its files, of which the peak also counts the bytes of results so far.
+ */
+class DiskUsage implements IChunkStorage {
+  public peak = 0;
+  private bytes = 0;
+
+  public constructor(private readonly storage: IChunkStorage) {}
+
+  /**
+   * Count bytes that are written, or removed if negative.
+   */
+  public add(bytes: number): void {
+    this.bytes += bytes;
+    this.peak = Math.max(this.peak, this.bytes);
+  }
+
+  public async store(chunk: AsyncIterable<Uint8Array>): Promise<IStoredChunk> {
+    const file = this.counted({ remove: async() => {} });
+    const stored = await this.storage.store((async function* () {
+      for await (const bytes of chunk) {
+        file.add(bytes.length);
+        yield bytes;
+      }
+    })());
+    return { open: options => stored.open(options), remove: () => file.remove().then(() => stored.remove()) };
+  }
+
+  public async createFile(): Promise<ITemporaryFile> {
+    const created = await this.storage.createFile!();
+    const file = this.counted(created);
+    return {
+      append: (bytes) => {
+        file.add(bytes.length);
+        created.append(bytes);
+      },
+      read: () => created.read(),
+      remove: () => file.remove(),
+    };
+  }
+
+  public close(): Promise<void> {
+    return this.storage.close();
+  }
+
+  /**
+   * A file of which the bytes are counted until it is removed.
+   */
+  private counted(file: { remove: () => Promise<void> }): ICountedFile {
+    let size = 0;
+    return {
+      add: (bytes) => {
+        size += bytes;
+        this.add(bytes);
+      },
+      remove: () => {
+        this.add(-size);
+        size = 0;
+        return file.remove();
+      },
+    };
+  }
+}
+
+/**
+ * The bytes of the files in a directory, of which files may be removed meanwhile.
+ */
+function directorySize(path: string): number {
+  let total = 0;
+  try {
+    for (const entry of readdirSync(path, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) {
+        total += statSync(join(entry.parentPath, entry.name), { throwIfNoEntry: false })?.size ?? 0;
+      }
+    }
+  } catch {
+    // A directory was removed while it was listed
+  }
+  return total;
+}
+
 async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array<ArrayBuffer>> {
   const parts: Uint8Array[] = [];
   let length = 0;
@@ -191,7 +293,8 @@ async function measure(root: string): Promise<IEntry[]> {
   const library = <Library> require(resolve(root));
   const entries: IEntry[] = [];
   const add = (entryName: string, value: number, unit = 'ms'): void => {
-    entries.push({ name: entryName, unit, value: Number(value.toFixed(unit === 'ms' || unit === MEMORY ? 1 : 3)) });
+    const decimals = unit === 'ms' || unit === MEMORY || unit === DISK ? 1 : 3;
+    entries.push({ name: entryName, unit, value: Number(value.toFixed(decimals)) });
     console.error(`${entryName}: ${COUNTS.has(unit) ? value : value.toFixed(3)} ${unit}`);
   };
   const directory = mkdtempSync(join(tmpdir(), 'hdt-js-scale-'));
@@ -203,6 +306,12 @@ async function measure(root: string): Promise<IEntry[]> {
     add('write 1M triples in chunks of 16 MB, merged via temporary files', await time(3, async() => {
       await collect(library.serializeHdt(quads(), { issued: new Date(0), memoryBudget: 16_777_216 }));
     }));
+    const disk = new DiskUsage(new library.ChunkStorageFile(directory));
+    for await (const bytes of library.serializeHdt(quads(), { memoryBudget: 16_777_216, chunkStorage: disk })) {
+      disk.add(bytes.length);
+    }
+    await disk.close();
+    add('write 1M triples in chunks of 16 MB: peak disk of temporary files and result', disk.peak / 1_048_576, DISK);
     const halves = [ 0, 1 ]
       .map(half => collect(library.serializeHdt(quads(half * PEOPLE / 2, (half + 1) * PEOPLE / 2))));
     const [ first, second ] = await Promise.all(halves);
@@ -398,18 +507,39 @@ async function measure(root: string): Promise<IEntry[]> {
         `    .writeFileSync(${JSON.stringify(report)}, String(process.resourceUsage().maxRSS)));`,
         '}\n',
       ].join('\n'));
-      const output = join(directory, 'created.hdt');
-      for (const [ suffix, args ] of <const> [[ '', []], [ ' with 1 thread', [ '--threads', '1' ]]]) {
+      // Temporary files and the result, of which the size is sampled while writing
+      const files = join(directory, 'create');
+      const temporary = join(files, 'tmp');
+      mkdirSync(temporary, { recursive: true });
+      const output = join(files, 'created.hdt');
+      for (const [ suffix, args, chunked ] of <const> [
+        [ '', [], false ],
+        [ ' with 1 thread', [ '--threads', '1' ], false ],
+        [ ' in chunks of 16 MB', [ '--memory-budget', '16M' ], true ],
+      ]) {
         let kibibytes = 0;
+        let peak = 0;
         add(`hdt-js create from 1M N-Triples${suffix}`, await time(1, async() => {
           rmSync(output, { force: true });
-          await promisify(execFile)(
-            process.execPath,
-            [ '--require', preload, cli, 'create', ntriples, '-o', output, ...args ],
-          );
+          const sampling = setInterval(() => {
+            peak = Math.max(peak, directorySize(files));
+          }, 1);
+          try {
+            await promisify(execFile)(
+              process.execPath,
+              [ '--require', preload, cli, 'create', ntriples, '-o', output, ...args ],
+              // eslint-disable-next-line ts/naming-convention
+              { env: { ...process.env, TMPDIR: temporary }},
+            );
+          } finally {
+            clearInterval(sampling);
+          }
           kibibytes = Number(readFileSync(report, 'utf8'));
         }));
         add(`hdt-js create from 1M N-Triples${suffix}: peak memory`, kibibytes / 1024, MEMORY);
+        if (chunked) {
+          add(`hdt-js create from 1M N-Triples${suffix}: peak disk, sampled every ms`, peak / 1_048_576, DISK);
+        }
       }
     }
   } finally {
@@ -445,7 +575,9 @@ function compare(
     }
     const ratio = entry.value / previous.value;
     // Counts do not vary between runs, so any change is flagged
-    const [ worse, better ] = COUNTS.has(entry.unit) ? [ 1, 1 ] : (entry.unit === MEMORY ? [ 1.1, 0.9 ] : [ 1.2, 0.8 ]);
+    const [ worse, better ] = COUNTS.has(entry.unit) ?
+        [ 1, 1 ] :
+        (entry.unit === MEMORY || entry.unit === DISK ? [ 1.1, 0.9 ] : [ 1.2, 0.8 ]);
     const change = ratio > worse ? 'worse' : (ratio < better ? 'better' : undefined);
     const flag = change === 'worse' ? ' :warning:' : (change === 'better' ? ' :rocket:' : '');
     return {
@@ -454,7 +586,8 @@ function compare(
       row: `| ${entry.name} | ${format(entry)} | ${format(previous)} | ${ratio.toFixed(2)}${flag} |`,
     };
   });
-  const kind = (unit: string): string => COUNTS.has(unit) ? 'counts' : (unit === MEMORY ? 'memory' : 'timings');
+  const kinds: Record<string, string> = { [MEMORY]: 'memory', [DISK]: 'disk' };
+  const kind = (unit: string): string => COUNTS.has(unit) ? 'counts' : (kinds[unit] ?? 'timings');
   const summary = (of: string, worse: string, better: string): string => {
     const compared = rows.filter(({ entry }) => kind(entry.unit) === of &&
       base.some(other => other.name === entry.name));
@@ -467,6 +600,7 @@ function compare(
     '<!-- performance-comparison -->\n\n# Performance\n\n',
     `Timings: ${summary('timings', 'more than 20% slower', 'more than 20% faster')}.\n`,
     `Peak memory: ${summary('memory', 'more than 10% higher', 'more than 10% lower')}.\n`,
+    `Peak disk: ${summary('disk', 'more than 10% higher', 'more than 10% lower')}.\n`,
     `Requests and bytes over HTTP: ${summary('counts', 'more', 'fewer')}.\n\n`,
     changed.length > 0 ? `${header}${changed.map(({ row }) => row).join('\n')}\n\n` : '',
     `<details><summary>All ${rows.length} benchmarks</summary>\n\n${header}`,

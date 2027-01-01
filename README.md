@@ -702,7 +702,9 @@ CI tracks performance and bundle sizes, which are stored per branch on the `gh-p
 with alerts on regressions, and compared with their base commit in a comment on pull requests.
 `node perf/scale.js measure` times writing, merging, indexing, opening, searching, scanning, matching bindings, counting,
 and updating a generated dataset of a million triples, and `hdt-js create` from its N-Triples, after `yarn run build`.
-It runs `hdt-js create` with the default number of threads and with one, and also measures its peak memory.
+It runs `hdt-js create` with the default number of threads, with one, and in chunks of 16 MB that are merged,
+and also measures its peak memory, and for chunks its peak disk usage of temporary files and the result.
+Writing in chunks with the library also counts that peak disk usage exactly.
 It also reads the dataset over simulated HTTP, and counts the requests and bytes, which do not vary between runs,
 so that pull requests show any change in them.
 `node test/browser/sizes.js measure` measures the sizes of bundles of the packed package with webpack and vite.
