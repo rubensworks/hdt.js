@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798801736964,
+  "lastUpdate": 1798802387470,
   "repoUrl": "https://github.com/rubensworks/hdt.js",
   "entries": {
     "Bundle sizes": [
@@ -23,6 +23,70 @@ window.BENCHMARK_DATA = {
           "url": "https://github.com/rubensworks/hdt.js/commit/b96e2515a0d4c635136d1de455e1169b6b1682b4"
         },
         "date": 1798801736320,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "everything (webpack) - minified",
+            "value": 222654,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (webpack) - gzipped",
+            "value": 64600,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - minified",
+            "value": 225377,
+            "unit": "bytes"
+          },
+          {
+            "name": "everything (vite) - gzipped",
+            "value": 66771,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - minified",
+            "value": 222681,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (webpack) - gzipped",
+            "value": 64622,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - minified",
+            "value": 225235,
+            "unit": "bytes"
+          },
+          {
+            "name": "HdtDocument only (vite) - gzipped",
+            "value": 66717,
+            "unit": "bytes"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "committer": {
+            "email": "noreply@anthropic.com",
+            "name": "Claude",
+            "username": "claude"
+          },
+          "distinct": true,
+          "id": "55d6dcdd5d908c4e61e563b5ad9fb58e144cf9fc",
+          "message": "Test merging with compact maps of ids in tests of their own\n\nMerging all test files with both kinds of maps in one test took twice as\nlong, which exceeded the timeout of 5 s on CI. Compact maps do not depend\non the storage, so they are tested once per split instead.",
+          "timestamp": "2027-01-01T11:16:58Z",
+          "tree_id": "fa9967fc4b6752c9a2cc1dd32f407ce3bafb9fd3",
+          "url": "https://github.com/rubensworks/hdt.js/commit/55d6dcdd5d908c4e61e563b5ad9fb58e144cf9fc"
+        },
+        "date": 1798802387135,
         "tool": "customSmallerIsBetter",
         "benches": [
           {
