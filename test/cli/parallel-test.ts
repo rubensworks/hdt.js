@@ -9,6 +9,7 @@ import type { IParallelOptions } from '../../lib/cli/parallel';
 import { Pieces, serializeInputs } from '../../lib/cli/parallel';
 import type { IPiece } from '../../lib/cli/parts';
 import { countLines, deserializeError, readBytes, readRange, serializeError, writePieces } from '../../lib/cli/parts';
+import { totalMemory } from '../../lib/dataset/files';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
 import { SharedTermTable } from '../../lib/write/SharedTermTable';
@@ -320,10 +321,10 @@ describe('serializeInputs', () => {
     });
     await expect(serialize([ data ], { threads: 2 })).resolves.toEqual(expected);
     expect(allocate).toHaveBeenCalledTimes(1);
-    // Maps of ids of the files of threads are compact beyond the memory budget
+    // Maps of ids of the files of threads are compact beyond half of the memory, or the memory budget if more
     const cat = jest.spyOn(catHdtModule, 'catHdt');
     await expect(serialize([ data ], { threads: 2, memoryBudget: 100_000 })).resolves.toEqual(expected);
-    expect(cat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maxIdMapBytes: 100_000 }));
+    expect(cat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maxIdMapBytes: totalMemory() / 2 }));
   });
 
   it('reports errors of writing chunks of workers that exceed their memory budget', async() => {

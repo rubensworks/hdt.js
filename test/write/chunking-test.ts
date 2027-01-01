@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type * as RDF from '@rdfjs/types';
+import { totalMemory } from '../../lib/dataset/files';
 import { HdtDocument } from '../../lib/HdtDocument';
 import type { QuadSource } from '../../lib/write/buildHdt';
 import type { ICatHdtOptions } from '../../lib/write/catHdt';
 import type { IChunkStorage } from '../../lib/write/ChunkStorage';
 import { ChunkStorageMemory } from '../../lib/write/ChunkStorage';
 import { ChunkStorageFile, heapSizeLimit } from '../../lib/write/ChunkStorageFile';
-import { defaultMemoryBudget, serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
+import { defaultMemoryBudget, idMapBytes, serializeHdt, serializeHdtStrings } from '../../lib/write/serializeHdt';
 import type { ISerializeHdtOptions } from '../../lib/write/serializeHdt';
 import { readAsset, tripleStrings } from '../util';
 
@@ -48,13 +49,14 @@ describe('serializeHdt with a memory budget', () => {
     await expect(write(quads, { memoryBudget: 30_000, mergeFactor, chunkStorage })).resolves.toEqual(expected);
   });
 
-  it('merges chunks with compact maps of ids beyond the memory budget', async() => {
+  it('merges chunks with compact maps of ids beyond half of the memory, or the memory budget if more', async() => {
     const cat = jest.spyOn(catHdtModule, 'catHdt');
     await expect(write(quads, { memoryBudget: 30_000, mergeFactor: 4 })).resolves.toEqual(expected);
     const budgets = cat.mock.calls.map((call: unknown[]) => (<ICatHdtOptions> call[1]).maxIdMapBytes);
     expect(budgets.length).toBeGreaterThan(1);
-    expect(new Set(budgets)).toEqual(new Set([ 30_000 ]));
+    expect(new Set(budgets)).toEqual(new Set([ totalMemory() / 2 ]));
     cat.mockRestore();
+    expect(idMapBytes(totalMemory())).toBe(totalMemory());
   });
 
   it('writes the same file for each kind of quad source', async() => {

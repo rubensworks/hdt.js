@@ -9,7 +9,7 @@ import { buildSharedHdt } from '../write/buildSharedHdt';
 import { catHdt } from '../write/catHdt';
 import type { IStoredChunk } from '../write/ChunkStorage';
 import { ChunkStorageFile } from '../write/ChunkStorageFile';
-import { defaultMemoryBudget, mergeChunks, serializeHdtStrings } from '../write/serializeHdt';
+import { defaultMemoryBudget, idMapBytes, mergeChunks, serializeHdtStrings } from '../write/serializeHdt';
 import { SharedTermTable } from '../write/SharedTermTable';
 import type { ILastBlock } from '../write/SharedTriples';
 import { SharedTriples } from '../write/SharedTriples';
@@ -675,7 +675,7 @@ async function* mergeParts(
     }
     yield* catHdt(documents, {
       storage,
-      maxIdMapBytes: memoryBudget,
+      maxIdMapBytes: idMapBytes(memoryBudget),
       baseIri: header.baseIri,
       issued: header.issued,
     });
