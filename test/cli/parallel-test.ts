@@ -321,6 +321,21 @@ describe('serializeInputs', () => {
     expect(allocate).toHaveBeenCalledTimes(1);
   });
 
+  it('removes the files of threads once they are merged, before writing the result', async() => {
+    const data = join(directory, 'data.nt');
+    await writeFile(data, ntriples(3_000));
+    jest.spyOn(SharedTermTable, 'allocate').mockImplementation(() => {
+      throw new RangeError('Array buffer allocation failed');
+    });
+    const left: string[][] = [];
+    for await (const chunk of serializeInputs([ data ], inputOptions(), { threads: 2, issued, pieceSize: 512 })) {
+      expect(chunk.length).toBeGreaterThan(0);
+      left.push((await readdir(temporary, { recursive: true })).filter(file => /part-[^/]+\.hdt$/u.test(file)));
+    }
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.flat()).toEqual([]);
+  });
+
   it('reports errors of writing chunks of workers that exceed their memory budget', async() => {
     const data = join(directory, 'data.nt');
     await writeFile(data, ntriples(3_000));

@@ -8,6 +8,9 @@ import type { ITemporaryFile } from './ChunkStorage';
  */
 export interface IHdtPart {
   length: number;
+  /**
+   * The bytes of the part, which are read at most once, since parts in temporary files are removed once read.
+   */
   chunks: () => AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
 }
 
