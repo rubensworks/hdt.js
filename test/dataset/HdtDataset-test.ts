@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'rdf-data-factory';
 import { parseDeletions, serializeDeletions } from '../../lib/dataset/DeletionFile';
-import { ConcurrentCommitError, HdtDataset } from '../../lib/dataset/HdtDataset';
+import { ConcurrentCommitError, HdtDataset, UpdateConflictError } from '../../lib/dataset/HdtDataset';
 import { TermConverter } from '../../lib/dictionary/TermConverter';
 import { HdtDocument } from '../../lib/HdtDocument';
 import { ChunkStorageFile } from '../../lib/write/ChunkStorageFile';
@@ -439,6 +439,16 @@ describe('HdtDataset', () => {
       await opened.close();
     }
   }, 60_000);
+
+  it('runs snapshot updates that read the dataset in multiple processes again if they conflict', async() => {
+    const dir = directory();
+    await HdtDataset.create(dir, [ DF.quad(DF.namedNode(`${EX}counter`), DF.namedNode(`${EX}value`), DF.literal('0')) ]);
+    await runWriters(dir, 4, 5, 'snapshot', 'counter');
+    const dataset = await HdtDataset.open(dir);
+    // No increment is lost
+    await expect(dataset.source.match(DF.namedNode(`${EX}counter`)).toArray()).resolves
+      .toEqual([ DF.quad(DF.namedNode(`${EX}counter`), DF.namedNode(`${EX}value`), DF.literal('20')) ]);
+  }, 120_000);
 });
 
 describe('HdtDataset files and instances', () => {
@@ -532,10 +542,10 @@ describe('HdtDataset files and instances', () => {
 
   it('retries commits of snapshot updates after other writers committed first', async() => {
     const dir = directory();
-    await HdtDataset.create(dir, [ quad(0, 0) ]);
-    const writers = await Promise.all([ 1, 2, 3 ].map(() => HdtDataset.open(dir, { isolation: 'snapshot' })));
+    await HdtDataset.create(dir, Array.from({ length: 15 }, (value, i) => quad(0, i)));
+    const writers = await Promise.all([ 0, 1, 2 ].map(() => HdtDataset.open(dir, { isolation: 'snapshot' })));
     await Promise.all(writers.map((dataset, i) => Promise.all(Array.from({ length: 5 }, (value, j) =>
-      dataset.update({ insert: [ quad(10 + i, j) ], delete: [ quad(0, 0) ]})))));
+      dataset.update({ insert: [ quad(10 + i, j) ], delete: [ quad(0, (5 * i) + j) ]})))));
     const result = await HdtDataset.open(dir);
     await expect(contents(result)).resolves.toHaveLength(15);
   });
@@ -1161,5 +1171,112 @@ describe('deletion files', () => {
     const corrupt = new Uint8Array(bytes);
     corrupt[20] ^= 1;
     expect(() => parseDeletions(corrupt, 'c')).toThrow('Corrupt deletion file c');
+  });
+});
+
+describe('HdtDataset isolation', () => {
+  /**
+   * Run an update that reads the quads that it deletes, while another update commits.
+   */
+  function updateWhile(
+    dataset: HdtDataset,
+    quads: { delete?: RDF.Quad[]; insert?: RDF.Quad[] },
+    isolation: 'serializable' | 'snapshot',
+    meanwhile: () => Promise<unknown>,
+  ): Promise<boolean> {
+    async function* read(): AsyncGenerator<RDF.Quad> {
+      await meanwhile();
+      yield* quads.delete ?? [];
+    }
+    return dataset.update({ delete: read(), insert: quads.insert }, { isolation });
+  }
+
+  async function writers(): Promise<HdtDataset[]> {
+    const dir = directory();
+    const first = await HdtDataset.create(dir, [ quad(1, 1), quad(2, 2) ]);
+    return [ first, await HdtDataset.open(dir) ];
+  }
+
+  it('fails updates of which another writer deleted a deleted triple since', async() => {
+    const [ first, second ] = await writers();
+    const update = updateWhile(second, { delete: [ quad(1, 1) ], insert: [ quad(3, 3) ]}, 'snapshot', () =>
+      first.update({ delete: [ quad(1, 1) ], insert: [ quad(4, 4) ]}));
+    await expect(update).rejects.toThrow(UpdateConflictError);
+    await expect(update).rejects.toMatchObject({
+      generation: 1,
+      message: 'Another writer changed triples of the update after generation 1, from which it read its quads',
+    });
+    // The update has no effect
+    await second.refresh();
+    await expect(contents(second)).resolves.toEqual([ key(quad(2, 2)), key(quad(4, 4)) ]);
+  });
+
+  it('fails updates of which another writer inserted an inserted triple since', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, { insert: [ quad(3, 3) ]}, 'snapshot', () =>
+      first.update({ insert: [ quad(3, 3) ]}))).rejects.toThrow(UpdateConflictError);
+  });
+
+  it('fails updates of which another writer deleted a triple since that they delete and insert again', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, { delete: [ quad(1, 1) ], insert: [ quad(1, 1) ]}, 'snapshot', () =>
+      first.update({ delete: [ quad(1, 1) ]}))).rejects.toThrow(UpdateConflictError);
+    await second.refresh();
+    await expect(contents(second)).resolves.toEqual([ key(quad(2, 2)) ]);
+  });
+
+  it('fails serializable updates that conflict with snapshot updates of other writers', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, { delete: [ quad(1, 1) ]}, 'serializable', () =>
+      first.update({ delete: [ quad(1, 1) ]}, { isolation: 'snapshot' }))).rejects.toThrow(UpdateConflictError);
+  });
+
+  it('commits updates onto the newest generation if other writers changed other triples', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, { delete: [ quad(1, 1) ], insert: [ quad(3, 3) ]}, 'snapshot', () =>
+      first.update({ delete: [ quad(2, 2) ], insert: [ quad(4, 4) ]}))).resolves.toBe(true);
+    await expect(contents(second)).resolves.toEqual([ key(quad(3, 3)), key(quad(4, 4)) ]);
+    await first.refresh();
+    await expect(contents(first)).resolves.toEqual([ key(quad(3, 3)), key(quad(4, 4)) ]);
+  });
+
+  it('leaves triples alone that updates delete or insert without effect in the generation that they read', async() => {
+    const [ first, second ] = await writers();
+    // The second writer deletes a triple that is not in the dataset yet, and inserts one that is in it
+    await expect(updateWhile(second, { delete: [ quad(5, 5) ], insert: [ quad(1, 1), quad(3, 3) ]}, 'snapshot', () =>
+      first.update({ delete: [ quad(1, 1) ], insert: [ quad(5, 5) ]}))).resolves.toBe(true);
+    await expect(contents(second)).resolves.toEqual([ key(quad(2, 2)), key(quad(3, 3)), key(quad(5, 5)) ]);
+  });
+
+  it('only changes triples once if they occur several times in an update', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, {
+      delete: [ quad(1, 1), DF.quad(quad(1, 1).subject, quad(1, 1).predicate, quad(1, 1).object, DF.namedNode(EX)) ],
+      insert: [ quad(3, 3), quad(3, 3) ],
+    }, 'snapshot', () => first.update({ insert: [ quad(4, 4) ]}))).resolves.toBe(true);
+    await expect(contents(second)).resolves.toEqual([ key(quad(2, 2)), key(quad(3, 3)), key(quad(4, 4)) ]);
+  });
+
+  it('reads the quads of updates from the generation in which they started', async() => {
+    const [ first, second ] = await writers();
+    let read: string[] = [];
+    await expect(updateWhile(second, { delete: [ quad(2, 2) ]}, 'snapshot', async() => {
+      await first.update({ delete: [ quad(1, 1) ]});
+      // Newer generations can be loaded meanwhile, for example by queries
+      await expect(second.refresh()).resolves.toBe(true);
+      read = await contents(second);
+    })).resolves.toBe(true);
+    expect(read).toEqual([ key(quad(1, 1)), key(quad(2, 2)) ]);
+    await expect(contents(second)).resolves.toEqual([]);
+  });
+
+  it('reads the newest generation again after updates that fail while reading their quads', async() => {
+    const [ first, second ] = await writers();
+    await expect(updateWhile(second, {}, 'snapshot', async() => {
+      await first.update({ delete: [ quad(1, 1) ]});
+      await second.refresh();
+      throw new Error('read failed');
+    })).rejects.toThrow('read failed');
+    await expect(contents(second)).resolves.toEqual([ key(quad(2, 2)) ]);
   });
 });
