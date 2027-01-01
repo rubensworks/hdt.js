@@ -4,6 +4,7 @@ import { HdtDocument } from '../HdtDocument';
 import { PageCache, PinSet } from '../io/PageCache';
 import { PagedRegion } from '../io/PagedRegion';
 import { Bitmap } from '../structure/Bitmap';
+import { EliasFano } from '../structure/EliasFano';
 import { LogArray } from '../structure/LogArray';
 import type { BitmapTriples } from '../triples/BitmapTriples';
 import { TripleDeletions } from '../triples/TripleDeletions';
@@ -28,6 +29,11 @@ import { writeHdt } from './writeHdt';
 export type IdMap = Int32Array | Float64Array;
 
 /**
+ * A map of ids of a dictionary section of an input, as an array, or compact.
+ */
+export type SectionIdMap = IdMap | CompactIdMap;
+
+/**
  * The merged dictionary, and per input how its ids map to merged ids.
  */
 interface IMergedDictionary {
@@ -36,9 +42,9 @@ interface IMergedDictionary {
   numSubjects: number;
   numObjects: number;
   numPredicates: number;
-  shared: IdMap[];
-  subjects: IdMap[];
-  objects: IdMap[];
+  shared: SectionIdMap[];
+  subjects: SectionIdMap[];
+  objects: SectionIdMap[];
   predicates: IdMap[];
 }
 
@@ -74,6 +80,12 @@ export interface ICatHdtOptions extends IHdtHeaderOptions {
    * so that memory does not grow with the size of the result. By default, they are kept in memory.
    */
   storage?: IChunkStorage;
+  /**
+   * The bytes that arrays that map the ids of the terms of the documents to merged ids may take,
+   * beyond which the maps are compact, which take several times less memory but make merging slower.
+   * By default, they are arrays.
+   */
+  maxIdMapBytes?: number;
 }
 
 /**
@@ -124,7 +136,7 @@ export async function* catHdt(
     } :
     undefined;
   try {
-    const dictionary = await mergeDictionaries(inputs, usages, create);
+    const dictionary = await mergeDictionaries(inputs, usages, create, options.maxIdMapBytes);
     const parts = await mergeTriples(inputs, dictionary, deletions, usages, create);
     yield* writeHdt(dictionary.writers, parts, options);
   } finally {
@@ -334,11 +346,13 @@ async function findUsage(document: HdtDocument, deleted: TripleDeletions): Promi
  * @param documents The documents.
  * @param usages Per document, the terms that are still used, or undefined if all are.
  * @param create Creates temporary files for the merged sections, or undefined to keep them in memory.
+ * @param maxIdMapBytes The bytes that arrays that map ids may take, beyond which the maps are compact.
  */
 export async function mergeDictionaries(
   documents: HdtDocument[],
   usages: (IUsage | undefined)[],
   create?: () => Promise<ITemporaryFile>,
+  maxIdMapBytes = Number.POSITIVE_INFINITY,
 ): Promise<IMergedDictionary> {
   const sections: PfcWriter[] = [];
   for (let section = 0; section < 4; section++) {
@@ -347,17 +361,20 @@ export async function mergeDictionaries(
   const writers = <IDictionaryWriters> sections;
   const total = documents.reduce((sum, { dictionary }) =>
     sum + dictionary.shared.numStrings + dictionary.subjects.numStrings + dictionary.objects.numStrings, 0);
-  const createMap = (length: number): IdMap => createIdMap(length, total);
-  const maps: IdMap[][] = [[], [], []];
+  const arrayBytes = (total + (3 * documents.length)) * idArrayFor(total).BYTES_PER_ELEMENT;
+  const positions = arrayBytes > maxIdMapBytes ? new MergedPositions(total) : undefined;
+  const maps: SectionIdMap[][] = [[], [], []];
   const predicates: IdMap[] = [];
   const nodeEntries: ICursorEntry[] = [];
   const predicateEntries: ICursorEntry[] = [];
   for (const [ input, { dictionary }] of documents.entries()) {
     for (const [ kind, section ] of [ dictionary.shared, dictionary.subjects, dictionary.objects ].entries()) {
-      maps[kind].push(createMap(section.numStrings));
+      maps[kind].push(positions ?
+        new CompactIdMap(section.numStrings, total + 1, positions) :
+        createIdMap(section.numStrings, total));
       nodeEntries.push({ cursor: new PfcCursor(section), input, kind });
     }
-    predicates.push(createMap(dictionary.predicates.numStrings));
+    predicates.push(createIdMap(dictionary.predicates.numStrings, total));
     predicateEntries.push({ cursor: new PfcCursor(dictionary.predicates), input, kind: 0 });
   }
 
@@ -378,7 +395,12 @@ export async function mergeDictionaries(
     }
     let id: number;
     if (!subject && !object) {
-      // Only used by deleted triples
+      // Only used by deleted triples, at the last position in compact maps, which have a position for each id
+      if (positions) {
+        for (const { input, kind } of group) {
+          (<CompactIdMap> maps[kind][input]).push(positions.length);
+        }
+      }
       return;
     }
     if (subject && object) {
@@ -391,14 +413,25 @@ export async function mergeDictionaries(
       writers[3].add(bytes);
       id = -(++numObjects);
     }
+    if (positions) {
+      const position = positions.add(subject, object);
+      for (const { input, kind } of group) {
+        (<CompactIdMap> maps[kind][input]).push(position);
+      }
+      return;
+    }
     for (const { cursor, input, kind } of group) {
-      maps[kind][input][cursor.id] = id;
+      (<IdMap> maps[kind][input])[cursor.id] = id;
     }
   });
-  for (const map of [ ...maps[SHARED], ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
-    for (let i = 1; i < map.length; i++) {
-      if (map[i] < 0) {
-        map[i] = numShared - map[i];
+  if (positions) {
+    positions.finish();
+  } else {
+    for (const map of <IdMap[]> [ ...maps[SHARED], ...maps[SUBJECTS], ...maps[OBJECTS] ]) {
+      for (let i = 1; i < map.length; i++) {
+        if (map[i] < 0) {
+          map[i] = numShared - map[i];
+        }
       }
     }
   }
@@ -433,7 +466,103 @@ export async function mergeDictionaries(
  * Ids that are not shared are stored as negative numbers while merging.
  */
 export function createIdMap(length: number, maximum: number): IdMap {
-  return maximum < 2_147_483_647 ? new Int32Array(length + 1) : new Float64Array(length + 1);
+  return new (idArrayFor(maximum))(length + 1);
+}
+
+/**
+ * The kind of array for ids that are smaller than the given maximum.
+ */
+function idArrayFor(maximum: number): Int32ArrayConstructor | Float64ArrayConstructor {
+  return maximum < 2_147_483_647 ? Int32Array : Float64Array;
+}
+
+/**
+ * The sections of merged terms, by their positions in the order of all merged terms, from which compact maps
+ * derive merged ids.
+ */
+class MergedPositions {
+  public length = 0;
+  private readonly sharedWords: Uint32Array;
+  private readonly objectWords: Uint32Array;
+  private shared = new Bitmap(0, new Uint32Array(1));
+  private objects = this.shared;
+  private numShared = 0;
+
+  /**
+   * @param capacity The maximum number of merged terms.
+   */
+  public constructor(capacity: number) {
+    this.sharedWords = new Uint32Array(Math.ceil((capacity + 1) / 32) + 2);
+    this.objectWords = new Uint32Array(this.sharedWords.length);
+  }
+
+  /**
+   * Add the next merged term, which is shared if it is both a subject and an object, and return its position.
+   */
+  public add(subject: boolean, object: boolean): number {
+    const position = ++this.length;
+    const bit = position & 31;
+    if (object) {
+      (subject ? this.sharedWords : this.objectWords)[(position - bit) / 32] |= 1 << bit;
+    }
+    return position;
+  }
+
+  /**
+   * Count the terms per section, once all are added.
+   */
+  public finish(): void {
+    this.shared = Bitmap.create(this.length + 1, this.sharedWords);
+    this.objects = Bitmap.create(this.length + 1, this.objectWords);
+    this.numShared = this.shared.ones;
+  }
+
+  /**
+   * The merged id of the term at the given position.
+   */
+  public id(position: number): number {
+    const { shared, objects } = this;
+    if (shared.access(position)) {
+      return shared.rank1(position);
+    }
+    if (objects.access(position)) {
+      return this.numShared + objects.rank1(position);
+    }
+    return this.numShared + position - shared.rank1(position) - objects.rank1(position);
+  }
+}
+
+/**
+ * A map of 1-based local ids of a dictionary section of an input to merged ids, which takes a few bits per id,
+ * by the positions of their terms among all merged terms, which increase with the local ids.
+ */
+export class CompactIdMap {
+  private readonly positions: EliasFano;
+  private readonly merged: MergedPositions;
+
+  /**
+   * @param length The number of ids.
+   * @param universe A number larger than all positions.
+   * @param merged The positions of all merged terms.
+   */
+  public constructor(length: number, universe: number, merged: MergedPositions) {
+    this.positions = new EliasFano(length, universe);
+    this.merged = merged;
+  }
+
+  /**
+   * Map the next id to the term at the given position.
+   */
+  public push(position: number): void {
+    this.positions.push(position);
+  }
+
+  /**
+   * The merged id of the given id.
+   */
+  public get(id: number): number {
+    return this.merged.id(this.positions.get(id - 1));
+  }
 }
 
 /**
@@ -508,7 +637,7 @@ interface ISubjectCursor {
   /**
    * The local ids of the subjects and their merged ids, or undefined for shared subjects.
    */
-  map: IdMap;
+  map: SectionIdMap;
   offset: number;
   /**
    * If the merged ids must be shared, or not, or either.
@@ -623,7 +752,7 @@ function advanceSubject(cursor: ISubjectCursor, numShared: number): boolean {
     if (used && used[cursor.subject] === 0) {
       continue;
     }
-    const merged = map[cursor.subject - offset];
+    const merged = map instanceof CompactIdMap ? map.get(cursor.subject - offset) : map[cursor.subject - offset];
     if (shared === undefined || (merged <= numShared) === shared) {
       cursor.merged = merged;
       return true;
@@ -703,8 +832,8 @@ export class TriplesOutput {
     yFrom: number,
     yTo: number,
     predicateMap: IdMap,
-    sharedMap: IdMap,
-    objectMap: IdMap,
+    sharedMap: SectionIdMap,
+    objectMap: SectionIdMap,
     numShared: number,
     deleted?: TripleDeletions,
   ): void {
@@ -712,6 +841,7 @@ export class TriplesOutput {
     let zTo = triples.zStart(yFrom);
     // The next deleted position, which deletions find faster than checking every position
     let nextDeleted = deleted ? deleted.next(zTo) : Number.POSITIVE_INFINITY;
+    const start = this.length;
     for (let y = yFrom; y < yTo; y++) {
       const predicate = predicateMap[arrayY.get(y)];
       const zFrom = zTo;
@@ -724,9 +854,21 @@ export class TriplesOutput {
           nextDeleted = deleted!.next(z + 1);
           continue;
         }
-        const object = arrayZ.get(z);
         this.predicates[this.length] = predicate;
-        this.objects[this.length++] = object <= numShared ? sharedMap[object] : objectMap[object - numShared];
+        this.objects[this.length++] = arrayZ.get(z);
+      }
+    }
+    // Objects are mapped afterwards, so that each loop accesses a single kind of map
+    const { objects, length } = this;
+    if (sharedMap instanceof CompactIdMap) {
+      for (let i = start; i < length; i++) {
+        const object = objects[i];
+        objects[i] = object <= numShared ? sharedMap.get(object) : (<CompactIdMap> objectMap).get(object - numShared);
+      }
+    } else {
+      for (let i = start; i < length; i++) {
+        const object = objects[i];
+        objects[i] = object <= numShared ? sharedMap[object] : (<IdMap> objectMap)[object - numShared];
       }
     }
   }

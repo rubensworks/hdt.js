@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const fsPromises = require('node:fs/promises');
 const os = require('node:os');
 const threads = require('node:worker_threads');
+const catHdtModule = require('../../lib/write/catHdt');
 
 const { Worker } = threads;
 const issued = new Date('2026-01-01T00:00:00Z');
@@ -319,6 +320,10 @@ describe('serializeInputs', () => {
     });
     await expect(serialize([ data ], { threads: 2 })).resolves.toEqual(expected);
     expect(allocate).toHaveBeenCalledTimes(1);
+    // Maps of ids of the files of threads are compact beyond the memory budget
+    const cat = jest.spyOn(catHdtModule, 'catHdt');
+    await expect(serialize([ data ], { threads: 2, memoryBudget: 100_000 })).resolves.toEqual(expected);
+    expect(cat).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maxIdMapBytes: 100_000 }));
   });
 
   it('reports errors of writing chunks of workers that exceed their memory budget', async() => {

@@ -673,7 +673,12 @@ async function* mergeParts(
     for (const part of parts) {
       documents.push(await HdtDocument.fromFile(part, documentOptions));
     }
-    yield* catHdt(documents, { storage, baseIri: header.baseIri, issued: header.issued });
+    yield* catHdt(documents, {
+      storage,
+      maxIdMapBytes: memoryBudget,
+      baseIri: header.baseIri,
+      issued: header.issued,
+    });
   } finally {
     for (const document of documents) {
       await document.close();
