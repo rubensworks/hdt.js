@@ -31,10 +31,11 @@ async function run(document, mode, s, p, o, variables) {
   let start = performance.now();
   if (mode === 'ids') {
     const ids = await Promise.all([ s, p, o ].map((term, role) => document.termToIds(term, role)));
+    const combinations = product(ids);
     const scan = performance.now();
     lookup = scan - start;
     start = scan;
-    for (const [ ps, pp, po ] of product(ids)) {
+    for (const [ ps, pp, po ] of combinations) {
       for (const step of document.searcher.searchSteps(ps, pp, po, SEARCH)) {
         if (step instanceof Promise) {
           await step;
